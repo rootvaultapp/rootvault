@@ -1,0 +1,12 @@
+/target
+/dist/
+/WORKING-ON.md
+/.aws/
+/.codex/
+.env
+.env.*
+!.env.example
+credentials.env
+*.keystore
+*.jks
+signing.properties

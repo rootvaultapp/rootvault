@@ -1,0 +1,331 @@
+use std::collections::BTreeMap;
+
+use super::*;
+use crate::crypto::KdfProfile;
+use crate::flows::{self, AddVault, Added, UnlockChoice};
+use crate::store::StoreSpec;
+use crate::{App, Home};
+
+/// A network list in memory.
+#[derive(Default)]
+struct Fake {
+    nets: BTreeMap<String, (Network, bool)>,
+    next: u32,
+    reads: usize,
+    fail_add: bool,
+}
+
+impl Fake {
+    fn put(&mut self, net: Network, needs_admin: bool) -> String {
+        self.next += 1;
+        let id = format!("uuid-{}", self.next);
+        self.nets.insert(id.clone(), (net, needs_admin));
+        id
+    }
+
+    fn by_ssid(&self, ssid: &str) -> Option<&Network> {
+        self.nets.values().map(|(n, _)| n).find(|n| n.ssid == ssid)
+    }
+}
+
+impl System for Fake {
+    fn list(&mut self) -> SysResult<Vec<Saved>> {
+        let mut v: Vec<Saved> = self
+            .nets
+            .iter()
+            .map(|(id, (n, admin))| Saved { id: id.clone(), name: n.name.clone(), ssid: n.ssid.clone(), security: Some(n.security), hidden: n.hidden, needs_admin: *admin })
+            .collect();
+        v.push(Saved { id: "eap".into(), name: "eduroam".into(), ssid: "eduroam".into(), security: None, hidden: false, needs_admin: false });
+        Ok(v)
+    }
+    fn password(&mut self, saved: &Saved) -> SysResult<Zeroizing<String>> {
+        self.reads += 1;
+        self.nets.get(&saved.id).map(|(n, _)| n.password.clone()).ok_or_else(|| "gone".to_string())
+    }
+    fn add(&mut self, net: &Network) -> SysResult<String> {
+        if self.fail_add {
+            return Err("permission denied".into());
+        }
+        Ok(self.put(net.clone(), false))
+    }
+    fn update(&mut self, id: &str, net: &Network) -> SysResult<()> {
+        let e = self.nets.get_mut(id).ok_or("no such network")?;
+        e.0 = net.clone();
+        Ok(())
+    }
+    fn remove(&mut self, id: &str) -> SysResult<()> {
+        self.nets.remove(id).map(|_| ()).ok_or_else(|| "no such network".into())
+    }
+}
+
+fn net(name: &str, ssid: &str, pw: &str) -> Network {
+    Network { name: name.into(), ssid: ssid.into(), security: if pw.is_empty() { Security::Open } else { Security::Wpa }, password: Zeroizing::new(pw.into()), hidden: false }
+}
+
+struct Env {
+    _dir: tempfile::TempDir,
+    app: App,
+    s: Session,
+}
+
+fn env() -> Env {
+    let dir = tempfile::tempdir().unwrap();
+    let home = Home::new(dir.path().join("home"));
+    let mut app: App = flows::setup(&home, KdfProfile::insecure_test(), UnlockChoice::Separate, b"pin", false).unwrap();
+    let store = StoreSpec::local(&dir.path().join("store")).unwrap();
+    let Added::Created(s, _) = flows::add_vault(&mut app, AddVault::Create { store: &store, name: "Home" }, "Laptop", b"pw").unwrap() else { unreachable!() };
+    Env { _dir: dir, app, s }
+}
+
+fn set(s: &mut Session, import: bool, export: bool) {
+    let mut w = s.wifi_sync().clone();
+    w.set_directions(import, export);
+    s.set_wifi_sync(w).unwrap();
+}
+
+fn add_item(s: &mut Session, title: &str, fields: &[(&str, &str)]) -> String {
+    s.edit(|st, clk| {
+        let id = st.add_item(clk, TEMPLATE, title)?;
+        for (k, v) in fields {
+            st.set_value(clk, &id, k, v, None)?;
+        }
+        Ok(id)
+    })
+    .unwrap()
+}
+
+fn value(s: &Session, id: &str, key: &str) -> String {
+    s.state().unwrap().item(id).unwrap().field(key).map(|f| f.value.clone()).unwrap_or_default()
+}
+
+fn wifi_items(s: &Session) -> Vec<(String, String)> {
+    let st = s.state().unwrap();
+    st.items.iter().filter(|(_, i)| i.template == TEMPLATE && !i.is_trashed()).map(|(id, i)| (id.clone(), i.title.val.clone())).collect()
+}
+
+#[test]
+fn security_values() {
+    assert_eq!(Security::parse("WPA/WPA2 Personal"), Some(Security::Wpa));
+    assert_eq!(Security::parse("wpa2"), Some(Security::Wpa));
+    assert_eq!(Security::parse("WPA3 Personal"), Some(Security::Wpa3));
+    assert_eq!(Security::parse(" sae "), Some(Security::Wpa3));
+    assert_eq!(Security::parse("none"), Some(Security::Open));
+    assert_eq!(Security::parse("OWE"), Some(Security::EnhancedOpen));
+    assert_eq!(Security::parse("WEP"), Some(Security::Wep));
+    assert_eq!(Security::parse("WPA2 Enterprise"), None);
+    assert_eq!(Security::parse("banana"), None);
+    for s in [Security::Open, Security::EnhancedOpen, Security::Wep, Security::Wpa, Security::Wpa3] {
+        assert_eq!(Security::parse(s.label()), Some(s));
+    }
+    assert!(format!("{:?}", net("a", "b", "hunter2")).find("hunter2").is_none(), "Debug hides the password");
+}
+
+#[test]
+fn the_type_is_built_in() {
+    let e = env();
+    let t = e.s.state().unwrap().template(TEMPLATE).unwrap();
+    assert!(t.builtin);
+    assert_eq!(t.fields.iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), ["ssid", "password", "security", "hidden", "notes"]);
+}
+
+#[test]
+fn off_does_nothing() {
+    let mut e = env();
+    let mut sys = Fake::default();
+    sys.put(net("Home", "home", "secret1"), false);
+    assert_eq!(sync(&mut e.s, &mut sys, false).unwrap(), Report::default());
+    assert_eq!(sys.reads, 0, "no password is read while the sync is off");
+    assert!(wifi_items(&e.s).is_empty());
+}
+
+#[test]
+fn system_to_vault() {
+    let mut e = env();
+    let mut sys = Fake::default();
+    let home = sys.put(net("Home", "home-5G", "secret1"), false);
+    sys.put(Network { hidden: true, ..net("Café", "cafe", "") }, false);
+    set(&mut e.s, true, false);
+    let r = sync(&mut e.s, &mut sys, false).unwrap();
+    assert_eq!((r.added_to_vault, r.unsupported), (2, 1), "{r:?}");
+    assert_eq!(r.summary().unwrap(), "Wi-Fi: 2 networks added to the vault.");
+    let items = wifi_items(&e.s);
+    let id = items.iter().find(|(_, t)| t == "Home").unwrap().0.clone();
+    assert_eq!(value(&e.s, &id, "ssid"), "home-5G");
+    assert_eq!(value(&e.s, &id, "password"), "secret1");
+    assert_eq!(value(&e.s, &id, "security"), "WPA/WPA2 Personal");
+    assert_eq!(value(&e.s, &id, "hidden"), "no");
+    let cafe = items.iter().find(|(_, t)| t == "Café").unwrap().0.clone();
+    assert_eq!((value(&e.s, &cafe, "security").as_str(), value(&e.s, &cafe, "hidden").as_str()), ("Open", "yes"));
+
+    // Nothing changed: nothing happens.
+    assert!(!sync(&mut e.s, &mut sys, false).unwrap().changed());
+    assert_eq!(wifi_items(&e.s).len(), 2);
+
+    // A new password on the system reaches the vault.
+    sys.nets.get_mut(&home).unwrap().0.password = Zeroizing::new("secret2".into());
+    let r = sync(&mut e.s, &mut sys, false).unwrap();
+    assert_eq!(r.updated_in_vault, 1);
+    assert_eq!(value(&e.s, &id, "password"), "secret2");
+
+    // A change in the vault is not reverted, and does not reach the system (one direction).
+    e.s.edit(|st, clk| st.set_value(clk, &id, "password", "from-vault", None)).unwrap();
+    assert!(!sync(&mut e.s, &mut sys, false).unwrap().changed());
+    assert_eq!(value(&e.s, &id, "password"), "from-vault");
+    assert_eq!(*sys.nets[&home].0.password, "secret2");
+
+    // Trashed in the vault: the system keeps it, and it does not come back.
+    e.s.edit(|st, clk| st.delete_item(clk, &id)).unwrap();
+    sync(&mut e.s, &mut sys, false).unwrap();
+    assert!(sys.nets.contains_key(&home));
+    assert_eq!(wifi_items(&e.s).len(), 1);
+    assert!(e.s.wifi_sync().ignored.contains(&home));
+    // Switching the direction on again brings it back.
+    set(&mut e.s, false, false);
+    set(&mut e.s, true, false);
+    assert_eq!(sync(&mut e.s, &mut sys, false).unwrap().added_to_vault, 1);
+}
+
+#[test]
+fn vault_to_system() {
+    let mut e = env();
+    let mut sys = Fake::default();
+    let id = add_item(&mut e.s, "Office", &[("ssid", "office"), ("password", "pw1"), ("security", "wpa3"), ("hidden", "yes")]);
+    add_item(&mut e.s, "Broken", &[("ssid", "x"), ("security", "WPA2 Enterprise")]);
+    add_item(&mut e.s, "No SSID", &[("password", "x")]);
+    set(&mut e.s, false, true);
+    let r = sync(&mut e.s, &mut sys, false).unwrap();
+    assert_eq!(r.added_to_system, 1, "{r:?}");
+    assert_eq!(r.problems.len(), 2, "two items cannot be set up: {:?}", r.problems);
+    let n = sys.by_ssid("office").unwrap();
+    assert_eq!((n.name.as_str(), n.security, n.password.as_str(), n.hidden), ("Office", Security::Wpa3, "pw1", true));
+
+    // Edited in the vault: updated on the system.
+    e.s.edit(|st, clk| st.set_value(clk, &id, "password", "pw2", None)).unwrap();
+    assert_eq!(sync(&mut e.s, &mut sys, false).unwrap().updated_in_system, 1);
+    assert_eq!(*sys.by_ssid("office").unwrap().password, "pw2");
+
+    // Changed on the system only: the vault wins (one direction).
+    let uuid = e.s.wifi_sync().links[&id].id.clone();
+    sys.nets.get_mut(&uuid).unwrap().0.password = Zeroizing::new("local".into());
+    assert_eq!(sync(&mut e.s, &mut sys, false).unwrap().updated_in_system, 1);
+    assert_eq!(*sys.nets[&uuid].0.password, "pw2");
+    assert_eq!(value(&e.s, &id, "password"), "pw2");
+
+    // Removed on the system: stays in the vault and is not added again...
+    sys.nets.remove(&uuid);
+    assert!(!sync(&mut e.s, &mut sys, false).unwrap().changed());
+    assert!(sys.nets.is_empty() && wifi_items(&e.s).len() == 3);
+    // ...until the direction is switched on again.
+    set(&mut e.s, false, false);
+    set(&mut e.s, false, true);
+    assert_eq!(sync(&mut e.s, &mut sys, false).unwrap().added_to_system, 1);
+
+    // Trashed in the vault: removed from the system.
+    e.s.edit(|st, clk| st.delete_item(clk, &id)).unwrap();
+    assert_eq!(sync(&mut e.s, &mut sys, false).unwrap().removed_from_system, 1);
+    assert!(sys.nets.is_empty());
+}
+
+#[test]
+fn both_directions() {
+    let mut e = env();
+    let mut sys = Fake::default();
+    let sys_only = sys.put(net("Phone hotspot", "phone", "hot"), false);
+    let both = sys.put(net("Home", "home", "old"), false);
+    let item = add_item(&mut e.s, "Home (vault)", &[("ssid", "home"), ("password", "new")]);
+    let vault_only = add_item(&mut e.s, "Parents", &[("ssid", "parents"), ("password", "p")]);
+    set(&mut e.s, true, true);
+    let r = sync(&mut e.s, &mut sys, false).unwrap();
+    assert_eq!((r.added_to_vault, r.added_to_system, r.updated_in_system), (1, 1, 1), "{r:?}");
+    // First meeting of the same SSID: the vault wins.
+    assert_eq!(*sys.nets[&both].0.password, "new");
+    assert_eq!(sys.nets[&both].0.name, "Home (vault)");
+    assert!(wifi_items(&e.s).iter().any(|(_, t)| t == "Phone hotspot"));
+    assert!(sys.by_ssid("parents").is_some());
+    assert!(!sync(&mut e.s, &mut sys, false).unwrap().changed());
+
+    // Changed on the system only: reaches the vault.
+    sys.nets.get_mut(&both).unwrap().0.password = Zeroizing::new("sys".into());
+    assert_eq!(sync(&mut e.s, &mut sys, false).unwrap().updated_in_vault, 1);
+    assert_eq!(value(&e.s, &item, "password"), "sys");
+    assert!(!sync(&mut e.s, &mut sys, false).unwrap().changed());
+
+    // Changed on both sides: the vault wins; the system's value is not lost silently,
+    // the vault item's history has the earlier values.
+    sys.nets.get_mut(&both).unwrap().0.password = Zeroizing::new("sys2".into());
+    e.s.edit(|st, clk| st.set_value(clk, &item, "password", "vault2", None)).unwrap();
+    assert_eq!(sync(&mut e.s, &mut sys, false).unwrap().updated_in_system, 1);
+    assert_eq!(*sys.nets[&both].0.password, "vault2");
+
+    // Renamed on the system: the title follows.
+    sys.nets.get_mut(&sys_only).unwrap().0.name = "My phone".into();
+    sync(&mut e.s, &mut sys, false).unwrap();
+    assert!(wifi_items(&e.s).iter().any(|(_, t)| t == "My phone"));
+
+    // Archived in the vault: removed here.
+    e.s.edit(|st, clk| st.set_archived(clk, &vault_only, true)).unwrap();
+    assert_eq!(sync(&mut e.s, &mut sys, false).unwrap().removed_from_system, 1);
+    assert!(sys.by_ssid("parents").is_none());
+}
+
+#[test]
+fn admin_networks_wait_for_a_manual_sync() {
+    let mut e = env();
+    let mut sys = Fake::default();
+    sys.put(net("Shared", "shared", "pw"), true);
+    set(&mut e.s, true, true);
+    let r = sync(&mut e.s, &mut sys, false).unwrap();
+    assert_eq!((r.waiting_for_admin, r.added_to_vault), (1, 0));
+    assert_eq!(sys.reads, 0, "its password is not even read");
+    let r = sync(&mut e.s, &mut sys, true).unwrap();
+    assert_eq!((r.waiting_for_admin, r.added_to_vault), (0, 1));
+}
+
+#[test]
+fn failures_are_reported_and_retried() {
+    let mut e = env();
+    let mut sys = Fake { fail_add: true, ..Default::default() };
+    add_item(&mut e.s, "Office", &[("ssid", "office"), ("password", "pw1")]);
+    set(&mut e.s, false, true);
+    let r = sync(&mut e.s, &mut sys, false).unwrap();
+    assert_eq!(r.problems, ["Could not add \"Office\" to this computer: permission denied"]);
+    sys.fail_add = false;
+    assert_eq!(sync(&mut e.s, &mut sys, false).unwrap().added_to_system, 1);
+}
+
+#[test]
+fn settings_survive_reopening_and_stay_local() {
+    let mut e = env();
+    let mut sys = Fake::default();
+    sys.put(net("Home", "home", "pw"), false);
+    set(&mut e.s, true, false);
+    sync(&mut e.s, &mut sys, false).unwrap();
+    let w = e.s.wifi_sync().clone();
+    assert!(w.import && !w.export && w.links.len() == 1);
+    let again = e.app.open_vault(e.s.local_id()).unwrap();
+    assert_eq!(*again.wifi_sync(), w, "kept in the local state");
+    let mark = vault_mark(e.s.state().unwrap());
+    // The mark changes with the vault's Wi-Fi items only.
+    e.s.edit(|st, clk| st.add_item(clk, "note", "n").map(|_| ())).unwrap();
+    assert_eq!(vault_mark(e.s.state().unwrap()), mark);
+    let id = w.links.keys().next().unwrap().clone();
+    e.s.edit(|st, clk| st.set_value(clk, &id, "hidden", "yes", None).map(|_| ())).unwrap();
+    assert_ne!(vault_mark(e.s.state().unwrap()), mark);
+}
+
+#[test]
+fn one_network_per_ssid() {
+    let mut e = env();
+    let mut sys = Fake::default();
+    add_item(&mut e.s, "Parents", &[("ssid", "parents"), ("password", "a")]);
+    add_item(&mut e.s, "Parents (old)", &[("ssid", "parents"), ("password", "b")]);
+    set(&mut e.s, false, true);
+    let r = sync(&mut e.s, &mut sys, false).unwrap();
+    assert_eq!(r.added_to_system, 1);
+    assert_eq!(sys.nets.len(), 1);
+    assert_eq!(r.problems.len(), 1, "{:?}", r.problems);
+    assert!(r.problems[0].contains("is the same network (parents)"), "{:?}", r.problems);
+    // Stable: the next run adds nothing either.
+    assert_eq!(sync(&mut e.s, &mut sys, false).unwrap().added_to_system, 0);
+    assert_eq!(sys.nets.len(), 1);
+}

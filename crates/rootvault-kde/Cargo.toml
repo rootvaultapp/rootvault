@@ -1,0 +1,34 @@
+[package]
+name = "rootvault-kde"
+description = "Rootvault desktop app for KDE Plasma and other Qt desktops (Qt 6 + Kirigami)"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+async-channel = "2.5.0"
+cxx = "1"
+cxx-qt = "0.10.0"
+cxx-qt-lib = { version = "0.10.0", features = ["qt_full"] }
+base64 = "0.23.1"
+gstreamer = "0.25.4"
+gstreamer-app = "0.25.2"
+qrcode = { version = "0.15.0", default-features = false }
+rqrr = { version = "0.11.0", default-features = false }
+rootvault-core = { version = "0.1.0", path = "../rootvault-core" }
+rootvault-desktop = { version = "0.1.0", path = "../rootvault-desktop" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
+zeroize = "1.9.1"
+
+[build-dependencies]
+cxx-qt-build = { version = "0.10.0", features = ["link_qt_object_files"] }
+
+[features]
+default = ["tpm"]
+tpm = ["rootvault-core/tpm"]
+
+[[bin]]
+name = "rootvault-kde"
+path = "src/main.rs"

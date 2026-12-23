@@ -1,0 +1,24 @@
+[package]
+name = "rootvault-cli"
+description = "Rootvault command-line interface"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+anyhow = "1.0.104"
+arboard = { version = "3.7.0", features = ["wayland-data-control"] }
+clap = { version = "4.6.7", features = ["derive", "env"] }
+rootvault-core = { version = "0.1.0", path = "../rootvault-core" }
+rpassword = "7.5.4"
+tempfile = "3.27.0"
+zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
+zeroize = "1.9.1"
+
+[features]
+default = ["tpm"]
+tpm = ["rootvault-core/tpm"]
+
+[[bin]]
+name = "rootvault"
+path = "src/main.rs"

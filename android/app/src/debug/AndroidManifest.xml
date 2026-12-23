@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: test hooks for the emulator rig (tools/android-test). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Only the adb shell holds DUMP, so no other app can send this. -->
+        <receiver
+            android:name=".DebugReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="io.github.rootvaultapp.rootvault.DEBUG_RELEASE_FOLDERS" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

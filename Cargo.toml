@@ -1,0 +1,8 @@
+[workspace]
+resolver = "3"
+members = ["crates/rootvault-core", "crates/rootvault-cli", "crates/rootvault-tui", "crates/rootvault-gnome", "crates/rootvault-desktop", "crates/rootvault-ffi", "crates/rootvault-native-host", "crates/rootvault-kde"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"

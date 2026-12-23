@@ -1,0 +1,31 @@
+[package]
+name = "rootvault-gnome"
+description = "Rootvault desktop app for GNOME and other GTK desktops (GTK 4 + libadwaita)"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+adw = { package = "libadwaita", version = "0.9.2", features = ["v1_6"] }
+async-channel = "2.5.0"
+gstreamer = "0.25.4"
+gstreamer-app = "0.25.2"
+gtk = { package = "gtk4", version = "0.11.5", features = ["v4_16"] }
+qrcode = { version = "0.15.0", default-features = false }
+rootvault-core = { version = "0.1.0", path = "../rootvault-core" }
+rootvault-desktop = { version = "0.1.0", path = "../rootvault-desktop" }
+rqrr = { version = "0.11.0", default-features = false }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+zeroize = "1.9.1"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[features]
+default = ["tpm"]
+tpm = ["rootvault-core/tpm"]
+
+[[bin]]
+name = "rootvault-gnome"
+path = "src/main.rs"

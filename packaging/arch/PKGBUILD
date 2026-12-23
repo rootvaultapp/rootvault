@@ -1,0 +1,70 @@
+# Maintainer: Wassertester
+# Builds the CLI, TUI, both desktop apps and the browser native host from upstream main.
+# rootvault-git: CLI, TUI, GNOME app (GTK 4 + libadwaita), native host, menu entry.
+# rootvault-kde-git: the KDE Plasma app (Qt 6 + Kirigami); `rootvault gui` starts it on
+# Plasma and LXQt when it is installed.
+pkgbase=rootvault-git
+pkgname=('rootvault-git' 'rootvault-kde-git')
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Serverless post-quantum password manager"
+arch=('x86_64' 'aarch64')
+url="https://github.com/rootvaultapp/rootvault"
+license=('MIT')
+makedepends=('cargo' 'git' 'gtk4' 'libadwaita' 'tpm2-tss' 'gstreamer' 'gst-plugins-base-libs'
+             'qt6-base' 'qt6-declarative' 'kirigami')
+source=("rootvault::git+https://github.com/rootvaultapp/rootvault.git")
+sha256sums=('SKIP')
+_id=io.github.rootvaultapp.Rootvault
+
+pkgver() {
+  cd rootvault
+  printf "0.1.0.r%s.%s" "$(tools/release/build-number.sh)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+  cd rootvault
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd rootvault
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+check() {
+  cd rootvault
+  export RUSTUP_TOOLCHAIN=stable
+  cargo test --frozen --release -p rootvault-core
+}
+
+package_rootvault-git() {
+  pkgdesc="Serverless post-quantum password manager (CLI, TUI and GNOME desktop app)"
+  depends=('gtk4' 'libadwaita' 'tpm2-tss' 'noto-fonts-emoji' 'gstreamer' 'gst-plugins-base' 'gst-plugins-good')
+  optdepends=('rootvault-kde-git: the desktop app for KDE Plasma'
+              'polkit: let the desktop app add you to the TPM group without a terminal'
+              'gst-plugin-pipewire: webcams through PipeWire for scanning pairing QR codes')
+  provides=('rootvault')
+  conflicts=('rootvault')
+  cd rootvault
+  install -Dm755 -t "$pkgdir/usr/bin" target/release/rootvault target/release/rootvault-tui target/release/rootvault-gnome target/release/rootvault-native-host
+  install -Dm644 "packaging/$_id.desktop" "$pkgdir/usr/share/applications/$_id.desktop"
+  install -Dm644 "packaging/$_id.metainfo.xml" "$pkgdir/usr/share/metainfo/$_id.metainfo.xml"
+  install -Dm644 "packaging/icons/hicolor/scalable/apps/$_id.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/$_id.svg"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
+
+package_rootvault-kde-git() {
+  pkgdesc="Serverless post-quantum password manager (KDE Plasma desktop app)"
+  depends=('rootvault-git' 'tpm2-tss' 'qt6-base' 'qt6-declarative' 'qt6-svg' 'kirigami' 'qqc2-desktop-style'
+           'gstreamer' 'gst-plugins-base-libs' 'gst-plugins-good')
+  optdepends=('gst-plugin-pipewire: webcams through PipeWire for scanning pairing QR codes')
+  provides=('rootvault-kde')
+  conflicts=('rootvault-kde')
+  cd rootvault
+  install -Dm755 -t "$pkgdir/usr/bin" target/release/rootvault-kde
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Rootvault
+GenericName=Password Manager
+Comment=Serverless post-quantum password manager
+Exec=rootvault gui
+Icon=io.github.rootvaultapp.Rootvault
+Terminal=false
+Categories=Utility;Security;
+Keywords=password;passwords;secret;vault;totp;2fa;login;
+StartupNotify=true

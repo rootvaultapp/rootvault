@@ -1,0 +1,18 @@
+[package]
+name = "rootvault-native-host"
+description = "Native messaging host that connects the Rootvault browser extension to the desktop app"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+libc = "0.2.191"
+rootvault-core = { version = "0.1.0", path = "../rootvault-core" }
+serde_json = "1.0.154"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[[bin]]
+name = "rootvault-native-host"
+path = "src/main.rs"

@@ -1,0 +1,1163 @@
+package io.github.rootvaultapp.rootvault
+
+import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.fragment.app.FragmentActivity
+import io.github.rootvaultapp.rootvault.core.SshHostKey
+import io.github.rootvaultapp.rootvault.core.StoreLogin
+import io.github.rootvaultapp.rootvault.core.DeviceChange
+import io.github.rootvaultapp.rootvault.core.DeviceRequest
+import io.github.rootvaultapp.rootvault.core.Draft
+import io.github.rootvaultapp.rootvault.core.DraftChanges
+import io.github.rootvaultapp.rootvault.core.Member
+import io.github.rootvaultapp.rootvault.core.NextcloudLogin
+import io.github.rootvaultapp.rootvault.core.Engine
+import io.github.rootvaultapp.rootvault.core.ItemFilterSpec
+import io.github.rootvaultapp.rootvault.core.TypeFieldSpec
+import io.github.rootvaultapp.rootvault.core.AlertView
+import io.github.rootvaultapp.rootvault.core.ForkResolution
+import io.github.rootvaultapp.rootvault.core.ForkView
+import io.github.rootvaultapp.rootvault.core.ItemDetail
+import io.github.rootvaultapp.rootvault.core.Opened
+import io.github.rootvaultapp.rootvault.core.PairingCode
+import io.github.rootvaultapp.rootvault.core.JoinRequest
+import io.github.rootvaultapp.rootvault.core.Joined
+import io.github.rootvaultapp.rootvault.core.QrJoin
+import io.github.rootvaultapp.rootvault.core.SigninFile
+import io.github.rootvaultapp.rootvault.core.SecurityChange
+import io.github.rootvaultapp.rootvault.core.UnlockInfo
+import io.github.rootvaultapp.rootvault.core.RvException
+import io.github.rootvaultapp.rootvault.core.TagView
+import io.github.rootvaultapp.rootvault.core.LinkView
+import io.github.rootvaultapp.rootvault.core.ExportKind
+import io.github.rootvaultapp.rootvault.core.ExportResult
+import io.github.rootvaultapp.rootvault.core.TemplateView
+import io.github.rootvaultapp.rootvault.core.VaultStatus
+import io.github.rootvaultapp.rootvault.core.VaultInfo
+import io.github.rootvaultapp.rootvault.core.VaultView
+import io.github.rootvaultapp.rootvault.security.FolderProblem
+import io.github.rootvaultapp.rootvault.security.QuickUnlock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** What the app shows. */
+sealed interface Screen {
+    data object Loading : Screen
+    /** First launch: nothing is set up on this phone. */
+    data object Welcome : Screen
+    data class AddVault(val join: Boolean, val firstRun: Boolean) : Screen
+    data object Unlock : Screen
+    /** [file]: a join without a shared store, finished by a QR code or a sign-in file. */
+    data class Joining(val code: PairingCode?, val file: Boolean = false) : Screen
+    data object Vault : Screen
+    data class Item(val id: String) : Screen
+    data class Edit(val item: ItemDetail?, val template: TemplateView) : Screen
+    data object Vaults : Screen
+    data object Devices : Screen
+    data object Settings : Screen
+    data object Alerts : Screen
+    data object Watchtower : Screen
+    data object Export : Screen
+    data object Links : Screen
+    data object Travel : Screen
+    data object Generator : Screen
+    data object Trash : Screen
+    data object Archive : Screen
+    data object Tags : Screen
+    data object Types : Screen
+    data class TypeEditor(val id: String?) : Screen
+    data class History(val id: String) : Screen
+    data class Fork(val fork: ForkView) : Screen
+}
+
+/** The vault folder problem behind this error, when it is one (USB stick unplugged, …). */
+fun Throwable.folderProblem(): FolderProblem? = when (this) {
+    is RvException.Offline -> FolderProblem.inText(msg)
+    is RvException.Auth -> FolderProblem.inText(msg)
+    is RvException.Other -> FolderProblem.inText(msg)
+    is RvException.Invalid -> FolderProblem.inText(msg)
+    else -> null
+}
+
+/** A readable message for an error from the core. */
+fun Throwable.userMessage(): String = folderProblem()?.message ?: when (this) {
+    is RvException.WrongPassword -> "Wrong password."
+    is RvException.Offline -> "Cannot reach the vault store: $msg"
+    is RvException.Auth -> "The vault store rejected the login: $msg"
+    is RvException.Invalid -> msg.replaceFirstChar { it.uppercase() }
+    is RvException.ReadOnly -> "The vault is read-only until the security alert is handled."
+    is RvException.Other -> msg.replaceFirstChar { it.uppercase() }
+    else -> message ?: toString()
+}
+
+/** Active items of any type and tag: the vault screen's filter until the user changes it. */
+val DEFAULT_FILTER = ItemFilterSpec(active = true, archived = false, trash = false, types = emptyList(), tags = emptyList(), allTags = true)
+
+/**
+ * App state and the calls into the core. Lives as long as the process; every core call
+ * runs off the main thread (the core's worker serialises them).
+ */
+class Controller(
+    val engine: Engine,
+    val quick: QuickUnlock,
+    val clipboard: Clipboard,
+    private val prefs: SharedPreferences,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    private val unlockGate = UnlockGate(scope)
+    internal var lockGeneration = 0L
+        private set
+
+    var screen by mutableStateOf<Screen>(Screen.Loading)
+        private set
+    private val back = ArrayDeque<Screen>()
+
+    var view by mutableStateOf<VaultView?>(null)
+        private set
+    var vaults by mutableStateOf<List<VaultInfo>>(emptyList())
+        private set
+    var busy by mutableStateOf<String?>(null)
+        private set
+    var error by mutableStateOf<String?>(null)
+    var toast by mutableStateOf<String?>(null)
+    /** After an unlock with the password: offer fingerprint unlock. */
+    var offerQuickUnlock by mutableStateOf(false)
+    /** The fingerprint prompt should open by itself on the unlock screen. */
+    var autoBiometric by mutableStateOf(true)
+    var syncing by mutableStateOf(false)
+        private set
+    /** The vault screen's search filter and the vault it belongs to (tag ids are per vault). */
+    private var filterState by mutableStateOf<Pair<String, ItemFilterSpec>?>(null)
+    /** A failed sync, as a message the user cannot miss (a dialog); null when there is none to show. */
+    var syncFailure by mutableStateOf<String?>(null)
+    /** How long the app may stay out of the screen before the vault locks (Settings). */
+    var lockDelay by mutableStateOf(LockDelay.load(prefs))
+        private set
+    /** When copied secrets are cleared from the clipboard (Settings). */
+    var clipboardClear by mutableStateOf(ClipboardClear.load(prefs).also { clipboard.clearAfter = it })
+        private set
+    /** Whether the vault locks as soon as the screen turns off, i.e. when the phone locks (Settings). */
+    var lockOnScreenOff by mutableStateOf(prefs.getBoolean(LOCK_SCREEN_OFF_KEY, true))
+        private set
+    /** Bumped whenever quick unlock is turned on or off, so screens re-read it. */
+    var quickVersion by mutableStateOf(0)
+        private set
+
+    /** The generator's last settings (for this run of the app). */
+    var genMemory = io.github.rootvaultapp.rootvault.ui.GenMemory.defaults()
+
+    private var foreground = true
+    private var poller: Job? = null
+
+    init {
+        scope.launch {
+            val setUp = io { engine.isSetUp() }
+            screen = if (setUp) Screen.Unlock else Screen.Welcome
+        }
+    }
+
+    private suspend fun <T> io(f: () -> T): T = withContext(Dispatchers.IO) { f() }
+
+    fun navigate(s: Screen) {
+        back.addLast(screen)
+        screen = s
+        error = null
+    }
+
+    /** Back navigation; false when there is nothing to go back to. */
+    fun goBack(): Boolean {
+        val prev = back.removeLastOrNull() ?: return false
+        screen = prev
+        error = null
+        if (prev == Screen.Vault) refreshView()
+        return true
+    }
+
+    private fun replace(s: Screen) {
+        back.clear()
+        screen = s
+        error = null
+    }
+
+    /** Run a core call with a busy indicator; errors land in [error]. */
+    private fun run(label: String, f: suspend () -> Unit) {
+        val generation = lockGeneration
+        scope.launch {
+            if (generation != lockGeneration || unlockGate.locking) return@launch
+            busy = label
+            error = null
+            try {
+                f()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (generation == lockGeneration) error = e.userMessage()
+            } finally {
+                if (generation == lockGeneration) busy = null
+            }
+        }
+    }
+
+    fun foreground(fg: Boolean) {
+        foreground = fg
+    }
+
+    // ---------------------------------------------------------------- lock / unlock
+
+    fun lock() {
+        if (screen == Screen.Welcome || screen is Screen.AddVault && (screen as Screen.AddVault).firstRun) return
+        if (screen == Screen.Loading || unlockGate.locking) return
+        lockGeneration++
+        clipboard.clearNow()
+        poller?.cancel()
+        view = null
+        filterState = null
+        offerQuickUnlock = false
+        autoBiometric = !unlockGate.unlocking && (screen != Screen.Unlock || autoBiometric)
+        replace(Screen.Unlock)
+        busy = "Locking…"
+        unlockGate.lock {
+            try {
+                io { engine.lock() }
+            } finally {
+                busy = null
+            }
+        }
+    }
+
+    val unlockLabel: String get() = if (engine.unlockIsMaster()) "Master password" else "Unlock passphrase"
+
+    fun biometricReady(): Boolean {
+        quickVersion // read for recomposition
+        return quick.available() && quick.isEnrolled() && !quick.passwordDue()
+    }
+
+    fun quickEnrolled(): Boolean {
+        quickVersion
+        return quick.isEnrolled()
+    }
+
+    fun unlockWithPassword(secret: String) = attemptUnlock {
+        busy = "Unlocking…"
+        io { engine.unlock(secret) }
+        quick.notePasswordUnlock()
+        offerQuickUnlock = quick.available() && !quick.isEnrolled() && !quick.declined
+        afterUnlock()
+    }
+
+    fun unlockWithBiometric(activity: FragmentActivity) = attemptUnlock {
+        autoBiometric = false
+        when (val r = quick.unlock(activity)) {
+            is QuickUnlock.Result.Key -> {
+                busy = "Unlocking…"
+                try {
+                    io { engine.unlockWithKey(r.key) }
+                } catch (e: RvException.WrongPassword) {
+                    if (unlockGate.locking) return@attemptUnlock
+                    // The unlock secret changed since: the stored key is useless.
+                    quick.disable()
+                    quickVersion++
+                    throw RvException.Invalid("Fingerprint unlock needs to be set up again. Enter your password.")
+                } finally {
+                    r.key.fill(0)
+                }
+                afterUnlock()
+            }
+            QuickUnlock.Result.Cancelled -> {}
+            QuickUnlock.Result.Invalidated -> {
+                quickVersion++
+                error = "Fingerprint unlock was turned off because the phone's fingerprints changed. Enter your password."
+            }
+            is QuickUnlock.Result.Failed -> error = r.message
+        }
+    }
+
+    private fun attemptUnlock(unlock: suspend () -> Unit) {
+        if (screen != Screen.Unlock) return
+        unlockGate.start {
+            error = null
+            try {
+                unlock()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!unlockGate.locking) error = e.userMessage()
+            } finally {
+                if (!unlockGate.locking) busy = null
+            }
+        }
+    }
+
+    fun enrollQuickUnlock(activity: FragmentActivity) {
+        offerQuickUnlock = false
+        scope.launch {
+            val key = io { engine.quickUnlockKey() } ?: return@launch
+            val problem = quick.enroll(activity, key)
+            quickVersion++
+            toast = if (problem == null) "Fingerprint unlock is on." else if (problem == "cancelled") null else "Fingerprint unlock: $problem"
+        }
+    }
+
+    fun declineQuickUnlock() {
+        offerQuickUnlock = false
+        quick.declined = true
+    }
+
+    private suspend fun afterUnlock() {
+        vaults = io { engine.vaults() }
+        val last = prefs.getString("last_vault", null)
+        val pick = vaults.firstOrNull { it.localId == last } ?: vaults.firstOrNull()
+        if (pick == null) {
+            replace(Screen.AddVault(join = false, firstRun = false))
+            return
+        }
+        open(pick.localId)
+    }
+
+    private suspend fun open(localId: String) {
+        prefs.edit().putString("last_vault", localId).apply()
+        val generation = lockGeneration
+        val o = io { engine.openVault(localId) }
+        if (generation != lockGeneration) return
+        when (o) {
+            // The phone's copy is shown at once; the sync runs behind it (design.md §14).
+            is Opened.Vault -> {
+                showVault(o.view)
+                startSync(SyncKind.Opening)
+            }
+            // Only creating or joining finds another copy.
+            is Opened.Copy -> copyChoice = o
+            is Opened.Joining -> {
+                replace(Screen.Joining(o.code, o.file))
+                if (!o.file) pollJoin()
+            }
+        }
+    }
+
+    private fun showVault(v: VaultView) {
+        view = v
+        scope.launch { masterOutdated = runCatching { io { engine.unlockInfo() }.outdated }.getOrDefault(false) }
+        replace(Screen.Vault)
+        startSyncTimer()
+    }
+
+    // ---------------------------------------------------------------- adding a vault
+
+    /**
+     * Create or join a vault. On the first run this also creates the keystore with the
+     * master password as unlock secret (design.md §14).
+     */
+    // ---------------------------------------------------------------- Nextcloud login
+
+    var ncLogin by mutableStateOf<NextcloudLogin?>(null)
+        private set
+    /** "alice on cloud.example.com" once the browser login was approved. */
+    var ncAccount by mutableStateOf<String?>(null)
+        private set
+    private var ncPoller: Job? = null
+
+    /** Start Nextcloud's browser login; [openUrl] shows the login page. */
+    fun startNextcloudLogin(server: String, openUrl: (String) -> Unit) = run("Contacting Nextcloud…") {
+        ncPoller?.cancel()
+        ncAccount = null
+        val login = io { NextcloudLogin.start(server) }
+        ncLogin = login
+        openUrl(login.loginUrl())
+        ncPoller = scope.launch {
+            // Login Flow v2 tokens are valid for 20 minutes.
+            repeat(600) {
+                delay(2_000)
+                if (ncLogin !== login) return@launch
+                try {
+                    val acc = io { login.poll() }
+                    if (acc != null) {
+                        ncAccount = acc
+                        return@launch
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    error = e.userMessage()
+                    return@launch
+                }
+            }
+        }
+    }
+
+    fun forgetNextcloudLogin() {
+        ncPoller?.cancel()
+        ncLogin = null
+        ncAccount = null
+    }
+
+    /** An SFTP server key the user is asked to check before it is pinned (`HostKeyDialog`). */
+    class HostKeyCheck(val location: String, val key: SshHostKey, val previous: String? = null, val then: () -> Unit)
+
+    var hostKeyCheck by mutableStateOf<HostKeyCheck?>(null)
+
+    /** Fetch the host key of an `sftp://` store and ask the user about it; [then] runs once trusted. */
+    fun checkHostKey(location: String, then: () -> Unit) = run("Connecting to the server…") {
+        val key = io { engine.sftpHostKey(location) }
+        hostKeyCheck = HostKeyCheck(location, key, then = then)
+    }
+
+    /** The open vault's storage login, for Settings (`null` until loaded or without a vault). */
+    var storeLogin by mutableStateOf<StoreLogin?>(null)
+
+    fun loadStoreLogin() = scope.launch { storeLogin = runCatching { io { engine.storeLogin() } }.getOrNull() }
+
+    /** Settings: compare the server's current key with the pinned one; a different one is shown for the user to check. */
+    fun checkStoreKey() = run("Connecting to the server…") {
+        val key = io { engine.currentHostKey() }
+        val pinned = storeLogin?.hostKey
+        if (key.fingerprint == pinned) {
+            toast = "The server's key is unchanged."
+        } else {
+            hostKeyCheck = HostKeyCheck("", key, previous = pinned) { repinHostKey(key) }
+        }
+    }
+
+    private fun repinHostKey(key: SshHostKey) = run("Connecting with the new key…") {
+        view = io { engine.repinHostKey(key.key) }
+        syncFailure = null
+        loadStoreLogin()
+        toast = "The new server key is pinned."
+    }
+
+    fun changeStoreSecret(secret: String) = run("Checking the new password…") {
+        view = io { engine.changeStoreSecret(secret) }
+        syncFailure = null
+        toast = "The storage password is changed."
+    }
+
+    fun trustHostKey(ok: Boolean) {
+        val check = hostKeyCheck ?: return
+        hostKeyCheck = null
+        if (!ok) return
+        if (check.location.isNotEmpty()) try {
+            engine.trustHostKey(check.location, check.key.key)
+        } catch (e: Exception) {
+            error = e.userMessage()
+            return
+        }
+        check.then()
+    }
+
+    fun addVault(join: Boolean, location: String, user: String, secret: String, vaultName: String, device: String, master: String, ncFolder: String? = null) =
+        run(if (join) "Asking to join…" else "Creating the vault…") {
+            if (master.isEmpty() && (!join || !engine.isSetUp())) throw RvException.Invalid("Enter the master password.")
+            if (!engine.isSetUp()) {
+                io { engine.setup(true, master) }
+                quick.notePasswordUnlock()
+                offerQuickUnlock = quick.available() && !quick.isEnrolled()
+            }
+            val nc = if (ncFolder != null) ncLogin?.takeIf { ncAccount != null } ?: throw RvException.Invalid("Log in to Nextcloud first.") else null
+            val opened = if (join) {
+                if (nc != null) io { engine.joinVaultNextcloud(nc, ncFolder!!, device) } else io { engine.joinVault(location, user, secret, device) }
+            } else {
+                if (nc != null) {
+                    io { engine.createVaultNextcloud(nc, ncFolder!!, vaultName, device, master) }
+                } else {
+                    io { engine.createVault(location, user, secret, vaultName, device, master) }
+                }
+            }
+            handleOpened(opened)
+            vaults = io { engine.vaults() }
+            forgetNextcloudLogin()
+        }
+
+    /**
+     * The picked store is another copy of a vault this phone already uses (for example
+     * the folder was copied to a USB stick); a dialog asks which copy to use.
+     */
+    var copyChoice by mutableStateOf<Opened.Copy?>(null)
+        private set
+    /** A message too long for a toast (shown in a dialog with OK). */
+    var notice by mutableStateOf<String?>(null)
+
+    /** Show what creating, joining or choosing a copy led to. */
+    private suspend fun handleOpened(o: Opened) {
+        when (o) {
+            is Opened.Vault -> {
+                prefs.edit().putString("last_vault", o.view.localId).apply()
+                showVault(o.view)
+                if (o.notice.length > 90) notice = o.notice else if (o.notice.isNotEmpty()) toast = o.notice
+            }
+            is Opened.Joining -> {
+                replace(Screen.Joining(o.code, o.file))
+                if (!o.file) pollJoin()
+            }
+            is Opened.Copy -> copyChoice = o
+        }
+    }
+
+    /** The answer to [copyChoice]: use the picked copy from now on, or keep the old location. */
+    fun resolveCopy(usePicked: Boolean) = run(if (usePicked) "Bringing the picked copy up to date…" else "Opening…") {
+        copyChoice = null
+        handleOpened(io { engine.resolveCopy(usePicked) })
+        vaults = io { engine.vaults() }
+    }
+
+    fun dismissCopy() {
+        copyChoice = null
+        scope.launch { io { engine.forgetCopy() } }
+    }
+
+    /**
+     * Why the store cannot be reached while waiting for approval (shown calmly on the
+     * waiting screen, which keeps trying), or null.
+     */
+    var joinHint by mutableStateOf<String?>(null)
+        private set
+    /** The folder problem behind [joinHint], when the store is a folder on the phone. */
+    var joinProblem by mutableStateOf<FolderProblem?>(null)
+        private set
+
+    /** A check the user asked for (pull to refresh on the waiting screen) is running. */
+    var checkingJoin by mutableStateOf(false)
+        private set
+
+    /** Pull to refresh on the waiting screen: look for the approval now, then keep polling. */
+    fun checkJoinNow() {
+        if (screen is Screen.Joining && !checkingJoin) pollJoin(immediate = true)
+    }
+
+    private fun pollJoin(immediate: Boolean = false) {
+        poller?.cancel()
+        joinHint = null
+        joinProblem = null
+        poller = scope.launch {
+            var manual = immediate
+            while (isActive && screen is Screen.Joining) {
+                if (!manual) delay(3_000)
+                if (!manual && !foreground) continue
+                checkingJoin = manual
+                manual = false
+                try {
+                    val j = try { io { engine.pollJoin() } } finally { checkingJoin = false }
+                    joinHint = null
+                    joinProblem = null
+                    if (j == null) {
+                        val waiting = screen as? Screen.Joining
+                        if (waiting?.code != null) {
+                            val status = io { engine.localView() }.status
+                            if (screen == waiting && status == VaultStatus.ACTIVE) {
+                                replace(Screen.Joining(null))
+                            }
+                        }
+                        continue
+                    }
+                    // showVault starts the sync timer in place of this poller.
+                    poller = null
+                    joinedNow(j)
+                    return@launch
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val problem = e.folderProblem()
+                    if (e is RvException.Offline || problem != null) {
+                        // Not reachable for now (network, or the USB stick is out): keep waiting.
+                        joinHint = e.userMessage()
+                        joinProblem = problem
+                    } else {
+                        error = e.userMessage()
+                        return@launch
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun joinedNow(j: Joined) {
+        val v = j.view
+        prefs.edit().putString("last_vault", v.localId).apply()
+        val wrongMaster = j.message.contains("not this vault's master password")
+        if (!wrongMaster) toast = "Joined ${v.name}."
+        vaults = io { engine.vaults() }
+        showVault(v)
+        if (wrongMaster) {
+            error = "The password you typed is not this vault's master password. " +
+                "This phone unlocks with the password you typed; the vault keeps its own master password."
+        }
+    }
+
+    /** Join with QR codes or files: make the request this phone shows or shares. */
+    fun joinWithoutStore(device: String, master: String) = run("Preparing…") {
+        if (master.isEmpty() && !engine.isSetUp()) throw RvException.Invalid("Enter the master password.")
+        if (!engine.isSetUp()) {
+            io { engine.setup(true, master) }
+            quick.notePasswordUnlock()
+            offerQuickUnlock = quick.available() && !quick.isEnrolled()
+        }
+        val r = io { engine.joinWithoutStore(device) }
+        prefs.edit().remove("last_vault").apply()
+        vaults = io { engine.vaults() }
+        replace(Screen.Joining(r.code, file = true))
+    }
+
+    suspend fun joinRequest(): JoinRequest = io { engine.joinRequest() }
+
+    /**
+     * The answer QR code from the other device. [needsFolder] is called with the vault's
+     * folder on the other device when this phone has to pick its own copy of the folder.
+     */
+    fun finishQr(payload: ByteArray, folder: String?, needsFolder: (String) -> Unit) = run("Joining…") {
+        when (val r = io { engine.finishQr(payload, folder) }) {
+            is QrJoin.Joined -> joinedNow(r.joined)
+            is QrJoin.NeedsFolder -> needsFolder(r.location)
+        }
+    }
+
+    suspend fun signinFileStore(bytes: ByteArray): String = io { engine.signinFileStore(bytes) }
+
+    /** Check a sign-in file against the vault's store; [then] gets the code to compare. */
+    fun openSigninFile(bytes: ByteArray, location: String, user: String, secret: String, then: (PairingCode) -> Unit) = run("Checking the sign-in file…") {
+        then(io { engine.openSigninFile(bytes, location, user, secret) })
+    }
+
+    fun confirmSignin() = run("Joining…") { joinedNow(io { engine.confirmSignin() }) }
+
+    /** Approve a new device's request scanned from its screen; [then] gets the answer's QR frames. */
+    fun approveRequestQr(bytes: ByteArray, master: String, then: (List<String>) -> Unit) =
+        run("Signing with the master password, this can take a minute…") {
+            val frames = io { engine.approveRequestQr(bytes, master) }
+            view = io { engine.view() }
+            then(frames)
+        }
+
+    /** Approve a request file; [then] gets `rootvault-signin.txt` and the second code. */
+    fun approveRequestFile(bytes: ByteArray, master: String, then: (SigninFile) -> Unit) =
+        run("Signing with the master password, this can take a minute…") {
+            val f = io { engine.approveRequestFile(bytes, master) }
+            view = io { engine.view() }
+            then(f)
+        }
+
+    fun cancelJoin() = run("Cancelling…") {
+        poller?.cancel()
+        io { engine.cancelJoin() }
+        vaults = io { engine.vaults() }
+        if (vaults.isEmpty()) replace(Screen.AddVault(join = true, firstRun = false)) else afterUnlock()
+    }
+
+    // ---------------------------------------------------------------- vault
+
+    /** Why the open vault's folder cannot be reached right now, or null. */
+    val folderProblem: FolderProblem? get() = FolderProblem.inText(view?.syncError)
+
+    private fun startSyncTimer() {
+        poller?.cancel()
+        poller = scope.launch {
+            while (isActive && view != null) {
+                // While the vault folder is away (USB stick out), look again soon, so the
+                // vault syncs by itself shortly after it is plugged back in.
+                delay(if (folderProblem != null) 5_000 else 30_000)
+                if (foreground && screen == Screen.Vault) sync(quiet = true)
+            }
+        }
+    }
+
+    /**
+     * The user chose the vault folder again (after Android dropped the permission, or the
+     * folder was moved). The caller has taken the persistable permission for [uri].
+     */
+    fun folderChosenAgain(uri: String) = run("Opening the folder…") {
+        val current = io { engine.storeLocation() }
+        if (screen is Screen.Joining) {
+            if (uri != current) {
+                throw RvException.Invalid("That is not the folder this phone asked to join. Choose the same folder again, or cancel and join again.")
+            }
+            // The waiting screen's poller picks it up within a few seconds.
+            joinHint = null
+            joinProblem = null
+            return@run
+        }
+        view = if (uri == current) io { engine.sync() } else io { engine.relocateFolder(uri) }
+        // Still not reachable: the status line keeps saying why.
+        if (folderProblem == null) toast = "The vault folder is back."
+    }
+
+    /** Where the open (or joining) vault is stored, for the folder picker's start. */
+    suspend fun storeLocation(): String? = runCatching { io { engine.storeLocation() } }.getOrNull()
+
+    /**
+     * Sync the open vault. A sync that cannot reach the store is shown as a dialog when the
+     * user asked for it; a background sync shows it once, when the store goes away, so the
+     * dialog does not come back every 30 seconds.
+     */
+    fun sync(quiet: Boolean = false) = startSync(if (quiet) SyncKind.Background else SyncKind.Asked)
+
+    /**
+     * Who started a sync: the user ([Asked]: failures as a dialog), the 30-second timer
+     * ([Background]: the dialog once, when the store goes away), or opening the vault
+     * ([Opening]: the items are already on screen; offline only shows in the status line,
+     * as it did when opening waited for the sync, other errors as usual), or an edit
+     * ([Edit]: the change is already saved on the phone and shown; this uploads it, and the
+     * banner says when that has to wait for the connection).
+     */
+    private enum class SyncKind { Asked, Background, Opening, Edit }
+
+    /** A vault opened, or an edit was saved, while another sync was running; sync once that one is done. */
+    private var syncAfterThis: SyncKind? = null
+
+    /**
+     * Keep a generated value in the generator history. It is uploaded with the next sync
+     * (the item's save, or the vault screen's timer): a sync started here would make the
+     * item's save wait for it.
+     */
+    fun recordGenerated(kind: String, value: String) {
+        scope.launch {
+            try {
+                io { engine.recordGenerated(kind, value) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast = "Could not save the value in the history: ${e.userMessage()}"
+            }
+        }
+    }
+
+    /** Upload an edit the core kept on the phone (design.md §14 "Edits"), behind the screen. */
+    fun uploadSoon() {
+        if (view != null) startSync(SyncKind.Edit)
+    }
+
+    private fun startSync(kind: SyncKind) {
+        if (syncing) {
+            // The running sync may have read the phone's copy before this edit; an opening
+            // sync also checks the master password, so it wins over an edit's.
+            if (kind == SyncKind.Opening || kind == SyncKind.Edit && syncAfterThis == null) syncAfterThis = kind
+            return
+        }
+        scope.launch {
+            syncing = true
+            try {
+                val wasOnline = view?.syncError == null
+                val v = io { engine.sync() }
+                // Locked, or another vault opened meanwhile: this result is stale.
+                if (view?.localId != v.localId) return@launch
+                view = v
+                val dialog = when (kind) {
+                    SyncKind.Asked -> true
+                    SyncKind.Background -> wasOnline
+                    SyncKind.Opening, SyncKind.Edit -> false
+                }
+                if (v.syncError != null && dialog) syncFailure = syncFailureMessage(v)
+                // The sync may have brought a master password change from another device.
+                if (kind == SyncKind.Opening) {
+                    masterOutdated = runCatching { io { engine.unlockInfo() }.outdated }.getOrDefault(masterOutdated)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (kind != SyncKind.Background) error = e.userMessage()
+            } finally {
+                syncing = false
+                syncAfterThis?.let { next ->
+                    syncAfterThis = null
+                    startSync(next)
+                }
+            }
+        }
+    }
+
+    /** The text of the sync dialog: what happened, that nothing is lost, and the folder hint if any. */
+    private fun syncFailureMessage(v: VaultView): String {
+        val reason = v.syncError.orEmpty()
+        val folder = FolderProblem.inText(reason)
+        val what = when {
+            folder != null -> folder.message
+            reason.contains("login failed") -> "The vault store rejected this phone's login. " +
+                "If its password changed, enter the new one in Settings → Storage."
+            else -> "Sync failed. $reason"
+        }
+        val keep = if (v.unsynced) {
+            "Your changes are saved on this phone. Upload is pending."
+        } else {
+            "The vault copy is still on this phone."
+        }
+        return "$what\n\n$keep"
+    }
+
+    /** Remember how long the app may stay in the background before the vault locks. */
+    fun pickLockDelay(d: LockDelay) {
+        lockDelay = d
+        LockDelay.save(prefs, d)
+    }
+
+    fun pickClipboardClear(c: ClipboardClear) {
+        clipboardClear = c
+        clipboard.clearAfter = c
+        ClipboardClear.save(prefs, c)
+    }
+
+    fun pickLockOnScreenOff(on: Boolean) {
+        lockOnScreenOff = on
+        prefs.edit().putBoolean(LOCK_SCREEN_OFF_KEY, on).apply()
+    }
+
+    fun refreshView() {
+        scope.launch { runCatching { view = localView() } }
+    }
+
+    /**
+     * The view from the phone's copy, without waiting for the store: the join requests keep
+     * the last sync's count (the next sync counts them again).
+     */
+    private suspend fun localView(): VaultView {
+        val v = io { engine.localView() }
+        return v.copy(pendingRequests = view?.takeIf { it.localId == v.localId }?.pendingRequests ?: v.pendingRequests)
+    }
+
+    fun switchVault(localId: String) = run("Opening…") { open(localId) }
+
+    fun showVaults() = run("Loading…") {
+        vaults = io { engine.vaults() }
+        navigate(Screen.Vaults)
+    }
+
+    suspend fun item(id: String): ItemDetail = io { engine.item(id) }
+
+    suspend fun fieldValue(id: String, key: String): String = io { engine.fieldValue(id, key) }
+
+    suspend fun totp(id: String, key: String) = io { engine.totp(id, key) }
+
+    fun copyField(id: String, key: String, label: String, sensitive: Boolean, hasFocus: () -> Boolean) {
+        val generation = lockGeneration
+        scope.launch {
+            try {
+                val v = io { engine.fieldValue(id, key) }
+                if (generation != lockGeneration) return@launch
+                if (!clipboard.copy(v, sensitive, hasFocus())) return@launch
+                toast = "$label copied" + clipboard.note(sensitive)
+            } catch (e: Exception) {
+                if (generation == lockGeneration) error = e.userMessage()
+            }
+        }
+    }
+
+    fun copyTotp(id: String, key: String, hasFocus: () -> Boolean) {
+        val generation = lockGeneration
+        scope.launch {
+            try {
+                val c = io { engine.totp(id, key) }
+                if (generation != lockGeneration) return@launch
+                if (!clipboard.copy(c.code, true, hasFocus())) return@launch
+                toast = "One-time code copied" + clipboard.note(true)
+            } catch (e: Exception) {
+                if (generation == lockGeneration) error = e.userMessage()
+            }
+        }
+    }
+
+    fun copyText(label: String, value: String) {
+        if (!clipboard.copy(value, false)) return
+        toast = "$label copied"
+    }
+
+    suspend fun templates(): List<TemplateView> = io { engine.templates() }
+
+    suspend fun tags(): List<TagView> = io { engine.tags() }
+
+    suspend fun audit() = io { engine.audit() }
+
+    suspend fun links() = io { engine.links() }
+
+    /**
+     * Travel Mode for the open vault (design.md §6): afterwards the phone holds only its
+     * other vaults; `forget` gets the store location to drop the folder grant of a phone folder.
+     */
+    fun enterTravel(master: String, new: String, repeat: String, forget: (String) -> Unit) =
+        run("Taking the vault off this phone, this can take a minute…") {
+            val location = storeLocation()
+            val name = view?.name ?: "The vault"
+            io { engine.enterTravel(master, new, repeat) }
+            // The fingerprint key opened the old unlock secret; Travel Mode deletes it (§14).
+            quick.disable()
+            quickVersion++
+            quick.notePasswordUnlock()
+            poller?.cancel()
+            view = null
+            prefs.edit().remove("last_vault").apply()
+            location?.let(forget)
+            afterUnlock()
+            notice = "Travel Mode: $name is off this phone and the unlock secret has changed. To come back: Join your vault → Coming back from Travel Mode."
+        }
+
+    fun returnFromTravel(location: String, user: String, secret: String, master: String, ncFolder: String?) =
+        run("Reconnecting, this can take a minute…") {
+            val nc = if (ncFolder != null) ncLogin?.takeIf { ncAccount != null } ?: throw RvException.Invalid("Log in to Nextcloud first.") else null
+            val opened = if (nc != null) io { engine.returnFromTravelNextcloud(nc, ncFolder!!, master) } else io { engine.returnFromTravel(location, user, secret, master) }
+            handleOpened(opened)
+            vaults = io { engine.vaults() }
+            forgetNextcloudLogin()
+        }
+
+    fun createLink(v: VaultInfo, master: String, then: () -> Unit) = run("Signing with the master password, this can take a minute…") {
+        io { engine.createLink(v.localId, master) }
+        toast = "Linked ${v.name}."
+        then()
+    }
+
+    fun openLink(l: LinkView, then: () -> Unit) = run("Adding this phone to ${l.name}…") {
+        val name = io { engine.openLink(l.id) }
+        toast = "This phone is now a member of $name. Open it from Vaults."
+        then()
+    }
+
+    fun removeLink(l: LinkView, then: () -> Unit) = run("Removing…") {
+        io { engine.removeLink(l.id) }
+        view = io { engine.view() }
+        then()
+    }
+
+    fun export(master: String, query: String, tag: String?, kind: ExportKind, pass: String?, date: String, then: (ExportResult) -> Unit) =
+        run("Checking the master password, this can take a minute…") {
+            then(io { engine.export(master, query, tag, kind, pass, date) })
+        }
+
+    fun importFile(bytes: ByteArray, pass: String?) = run("Importing…") {
+        try {
+            notice = io { engine.importFile(bytes, pass) }
+            view = localView()
+            uploadSoon()
+        } finally {
+            bytes.fill(0)
+        }
+    }
+
+    suspend fun breachCheck() = io { engine.breachCheck() }
+
+    fun newItem(template: TemplateView) = navigate(Screen.Edit(null, template))
+
+    fun editItem(detail: ItemDetail) = run("Opening…") {
+        val t = templates().firstOrNull { it.id == detail.template }
+            ?: TemplateView(detail.template, detail.templateName, emptyList())
+        navigate(Screen.Edit(detail, t))
+    }
+
+    /** Save on the phone and show the item at once; the upload runs behind it. */
+    fun save(draft: Draft, changes: DraftChanges) = run("Saving…") {
+        val id = io { engine.saveItemChanges(draft, changes) }
+        view = localView()
+        // New item: the list stays below it. Edited item: back to its detail screen.
+        screen = if (draft.item == null) {
+            Screen.Item(id)
+        } else {
+            (back.removeLastOrNull() as? Screen.Item) ?: Screen.Item(id)
+        }
+        uploadSoon()
+    }
+
+    fun delete(id: String) = run("Deleting…") {
+        io { engine.deleteItem(id) }
+        view = localView()
+        replace(Screen.Vault)
+        toast = "Moved to the trash"
+        uploadSoon()
+    }
+
+    suspend fun trash() = io { engine.trash() }
+
+    /** The search filter for the open vault (active items of any type and tag until changed). */
+    fun itemFilter(localId: String): ItemFilterSpec = filterState?.takeIf { it.first == localId }?.second ?: DEFAULT_FILTER
+
+    fun setItemFilter(localId: String, f: ItemFilterSpec) {
+        filterState = localId to f
+    }
+
+    suspend fun findItems(query: String, filter: ItemFilterSpec) = io { engine.findItems(query, filter) }
+
+    suspend fun filterChoices() = io { engine.filterChoices() }
+
+    suspend fun generateSshKey(comment: String) = io { engine.generateSshKey(comment) }
+
+    suspend fun nextTagColor() = io { engine.nextTagColor() }
+
+    fun addTag(name: String, color: String, after: () -> Unit = {}) =
+        changeItem("Saving…", "Tag added", { engine.addTag(name, color) }, after)
+
+    fun updateTag(id: String, name: String, color: String, after: () -> Unit = {}) =
+        changeItem("Saving…", "Tag saved", { engine.updateTag(id, name, color) }, after)
+
+    fun removeTag(id: String) = changeItem("Deleting…", "Tag deleted", { engine.removeTag(id) })
+
+    fun saveItemType(id: String?, name: String, fields: List<TypeFieldSpec>, checkPasswords: Boolean, after: () -> Unit = {}) =
+        changeItem("Saving…", "Item type saved", { engine.saveItemType(id, name, fields, checkPasswords) }, after)
+
+    fun removeItemType(id: String, after: () -> Unit = {}) =
+        changeItem("Deleting…", "Item type deleted", { engine.removeItemType(id) }, after)
+
+    suspend fun exportItemTypes(ids: List<String>) = io { engine.exportItemTypes(ids) }
+
+    /** Add the item types of a shared file; the summary shows as a message. */
+    fun importItemTypes(bytes: ByteArray) = run("Importing…") {
+        val summary = io { engine.importItemTypes(bytes) }
+        view = localView()
+        notice = summary
+        uploadSoon()
+    }
+
+    suspend fun itemHistory(id: String) = io { engine.itemHistory(id) }
+
+    suspend fun historyValue(id: String, key: String, version: String) = io { engine.itemHistoryValue(id, key, version) }
+
+    /** Change an item and stay on the screen (it reloads with the view). */
+    private fun changeItem(label: String, done: String?, f: () -> Unit, after: () -> Unit = {}) = run(label) {
+        io { f() }
+        view = localView()
+        done?.let { toast = it }
+        after()
+        uploadSoon()
+    }
+
+    fun restore(id: String, after: () -> Unit = {}) =
+        changeItem("Restoring…", "Restored", { engine.restoreItem(id) }, after)
+
+    fun setArchived(id: String, archived: Boolean) =
+        changeItem("Saving…", if (archived) "Archived. Search still finds it." else "Moved out of the archive", { engine.setArchived(id, archived) })
+
+    /** The note about edits made on two devices at once was read. */
+    fun ackConflict(id: String) = changeItem("Saving…", null, { engine.ackConflict(id) })
+
+    /** Make an earlier version of the title (`key` null) or of a field current again. */
+    fun putBack(id: String, key: String?, version: String, after: () -> Unit = {}) =
+        changeItem("Restoring…", "Earlier version restored", { engine.putBack(id, key, version) }, after)
+
+    /** Copy one version of a field from the item's history. */
+    fun copyHistoryValue(id: String, key: String, version: String, label: String, sensitive: Boolean, hasFocus: () -> Boolean) {
+        val generation = lockGeneration
+        scope.launch {
+            try {
+                val v = io { engine.itemHistoryValue(id, key, version) }
+                if (generation != lockGeneration) return@launch
+                if (!clipboard.copy(v, sensitive, hasFocus())) return@launch
+                toast = "$label copied" + clipboard.note(sensitive)
+            } catch (e: Exception) {
+                if (generation == lockGeneration) error = e.userMessage()
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- devices
+
+    var requests by mutableStateOf<List<DeviceRequest>>(emptyList())
+        private set
+    var members by mutableStateOf<List<Member>>(emptyList())
+        private set
+    var deviceHistory by mutableStateOf<List<DeviceChange>>(emptyList())
+        private set
+
+    fun showDevices() = run("Loading…") {
+        loadDevices()
+        navigate(Screen.Devices)
+    }
+
+    private suspend fun loadDevices() {
+        io { engine.sync() }.also { view = it }
+        requests = io { engine.pendingRequests() }
+        members = io { engine.members() }
+        deviceHistory = io { engine.deviceHistory() }
+    }
+
+    fun approve(r: DeviceRequest, master: String) = run("Signing with the master password, this can take a minute…") {
+        io { engine.approveRequest(r.id, master) }
+        loadDevices()
+        toast = "${r.name} was added."
+    }
+
+    fun reject(r: DeviceRequest) = run("Rejecting…") {
+        io { engine.rejectRequest(r.id) }
+        loadDevices()
+    }
+
+    fun revoke(m: Member, master: String) = run("Signing with the master password, this can take a minute…") {
+        io { engine.revoke(m.id, master) }
+        loadDevices()
+        toast = "${m.name} was removed."
+    }
+
+    // ---------------------------------------------------------------- settings
+
+    var unlockInfo by mutableStateOf<UnlockInfo?>(null)
+        private set
+
+    fun showSettings() = run("Loading…") {
+        unlockInfo = io { engine.unlockInfo() }
+        navigate(Screen.Settings)
+    }
+
+    /** Change the unlock secret or the master password; fingerprint unlock is set up again. */
+    fun changeSecurity(change: SecurityChange, current: String, new: String, repeat: String) =
+        run(if (change == SecurityChange.NEW_UNLOCK) "Changing…" else "Signing with the master password, this can take a minute…") {
+            val msg = io { engine.changeSecurity(change, current, new, repeat) }
+            unlockInfo = io { engine.unlockInfo() }
+            masterOutdated = unlockInfo?.outdated == true
+            unlockSecretChanged()
+            toast = msg
+        }
+
+    /** The stored fingerprint key belongs to the old unlock secret: drop it and offer it again. */
+    private fun unlockSecretChanged() {
+        quick.notePasswordUnlock()
+        if (quick.isEnrolled()) {
+            quick.disable()
+            quickVersion++
+            offerQuickUnlock = quick.available()
+        }
+    }
+
+    // ---------------------------------------------------------------- security alerts
+
+    fun showAlerts() = navigate(Screen.Alerts)
+
+    fun dismissAlert(a: AlertView) = run("Dismissing…") {
+        view = io { engine.dismissAlert(a.id) }
+        if (view?.alerts.isNullOrEmpty()) {
+            goBack()
+            toast = "Alert dismissed."
+        }
+    }
+
+    fun showFork() = run("Reading the fork…") {
+        val f = io { engine.fork() }
+        if (f == null) toast = "There is no fork to resolve." else navigate(Screen.Fork(f))
+    }
+
+    fun resolveFork(choice: ForkResolution, master: String, new: String, repeat: String) =
+        run("Signing with the master password, this can take a minute…") {
+            view = io { engine.resolveFork(choice, master, new, repeat) }
+            if (choice == ForkResolution.Compromised) {
+                unlockInfo = io { engine.unlockInfo() }
+                masterOutdated = unlockInfo?.outdated == true
+                if (unlockInfo?.linked == true) unlockSecretChanged()
+            }
+            back.clear()
+            screen = Screen.Vault
+            toast = "Fork resolved."
+        }
+
+    fun disableQuickUnlock() {
+        quick.disable()
+        quick.declined = true
+        quickVersion++
+    }
+
+    /** The master password was changed on another device; this phone unlocks with the old one. */
+    var masterOutdated by mutableStateOf(false)
+        private set
+
+    private companion object {
+        const val LOCK_SCREEN_OFF_KEY = "lock_screen_off"
+    }
+}

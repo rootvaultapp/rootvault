@@ -1,0 +1,38 @@
+# Smoke test for the demo vault (see README.md): unlock, select an item, open the
+# main dialogs with real clicks and shortcuts, and take a screenshot of each.
+# Coordinates are screen pixels for the default 1100x760 screen, where KWin centers the
+# 1000x680 window at (50,40); window point (x,y) is screen point (x+50, y+40).
+sleep 2000
+shot unlock
+type demo
+key enter
+sleep 3000
+# First item in the list.
+move 125 205
+click
+sleep 1000
+shot vault
+# The + menu (a popup: only a full-screen shot shows it).
+move 112 62
+click
+sleep 1000
+shot new-menu
+key escape
+sleep 500
+key ctrl g
+sleep 1500
+shot generator
+# The generator's close button.
+move 787 82
+click
+sleep 800
+key ctrl n
+sleep 1500
+shot editor
+key escape
+sleep 800
+key ctrl comma
+sleep 1500
+shot preferences
+key escape
+sleep 500

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rootvault settings</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body class="options">
+<main>
+<h1>Rootvault</h1>
+<section>
+<h2>Saving logins</h2>
+<label class="check"><input type="checkbox" id="save"> Offer to save logins I type into websites</label>
+<p class="muted small">When you submit a login form, Rootvault asks whether to save it, or to update a changed password. This needs access to all websites, so the extension can see login forms; the typed values go to the Rootvault app only when you click Save.</p>
+<p id="save-note" class="notice error" role="status"></p>
+</section>
+<section>
+<h2>Pairing</h2>
+<p id="pairing" class="muted">…</p>
+<button id="forget">Forget the pairing</button>
+<p class="muted small">Rootvault keeps a list of paired browsers in its settings, where you can remove this one too.</p>
+</section>
+</main>
+<script src="options.js"></script>
+</body>
+</html>

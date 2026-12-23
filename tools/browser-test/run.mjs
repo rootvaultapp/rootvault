@@ -1,0 +1,641 @@
+#!/usr/bin/env node
+// End-to-end test of the browser extension (design.md §15): a headless browser with a
+// throwaway profile loads the test build of the extension, which talks to the real
+// rootvault-native-host, which talks to a test "app" (core example browser_test_server)
+// holding a test vault. Local test pages stand in for websites.
+//
+//   node tools/browser-test/run.mjs [chromium|firefox|zen|all]   (default: all)
+//     Zen: set ROOTVAULT_TEST_ZEN to its program or AppImage; "all" skips it otherwise.
+//   node tools/browser-test/run.mjs desktop
+//
+// `desktop` runs the real desktop app (debug build) in a hidden KWin (tools/gui-test)
+// with a demo vault and a fake HOME, so the host manifest it writes lands in the
+// temporary directory; Chromium then uses that manifest. The app's in-app script allows
+// the pairing and later locks the app.
+//
+// Nothing outside a new temporary directory is touched: the browser profile, the
+// Rootvault home, the native host manifest (and, for Firefox-based browsers, HOME) all
+// live there, and it is removed at the end (ROOTVAULT_TEST_KEEP=1 keeps it).
+
+import { spawn, execFileSync } from "node:child_process";
+import { createServer } from "node:http";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, openSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createInterface } from "node:readline";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const HOST_NAME = "io.github.rootvaultapp.rootvault";
+const FIREFOX_ID = "rootvault@rootvaultapp.github.io";
+const CHROMIUM_ID = "gdoefenklgcpeddemhaknmaimgfbdddl";
+const FIXED_UUID = "5d1f4c2a-8e0b-4b8e-9c55-7a1d2f3e4b6c";
+const ZEN = process.env.ROOTVAULT_TEST_ZEN || "zen-browser";
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failures = 0;
+function check(cond, what) {
+  console.log(`${cond ? "  ok  " : "  FAIL"} ${what}`);
+  if (!cond) failures++;
+}
+
+async function until(f, what, ms = 15000) {
+  const end = Date.now() + ms;
+  let last;
+  while (Date.now() < end) {
+    try {
+      last = await f();
+      if (last) return last;
+    } catch (e) {
+      last = e;
+    }
+    await sleep(200);
+  }
+  throw new Error(`timed out waiting for ${what} (last: ${last instanceof Error ? last.message : JSON.stringify(last)})`);
+}
+
+// ---------------------------------------------------------------- build
+
+function buildAll() {
+  console.log("building extension (test build), native host, test server…");
+  execFileSync("node", ["build.mjs", "--test"], { cwd: join(ROOT, "browser"), stdio: "inherit" });
+  execFileSync("cargo", ["build", "-q", "-p", "rootvault-native-host", "--bin", "rootvault-native-host", "-p", "rootvault-core", "--example", "browser_test_server"], { cwd: ROOT, stdio: "inherit" });
+}
+
+// ---------------------------------------------------------------- test web pages
+
+const LOGIN = `<!doctype html><title>Login</title><h1>Log in</h1>
+<form method="post" action="/welcome"><input name="user" autocomplete="username" placeholder="User">
+<input name="pass" type="password" autocomplete="current-password" placeholder="Password">
+<button id="go">Log in</button></form>`;
+
+function pages() {
+  const server = createServer((req, res) => {
+    const port = server.address().port;
+    const html = (b) => {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(b);
+    };
+    const path = req.url.split("?")[0];
+    if (path === "/login") return html(LOGIN);
+    if (path === "/welcome") return req.resume().on("end", () => html("<!doctype html><title>Welcome</title><h1>Welcome</h1>"));
+    if (path === "/signup") return html(`<!doctype html><title>Sign up</title><form method="post" action="/welcome"><input name="user" autocomplete="username"><input type="password" name="new" autocomplete="new-password"><input type="password" name="again" autocomplete="new-password"><button>Sign up</button></form>`);
+    if (path === "/otp") return html(`<!doctype html><title>Code</title><input id="code" autocomplete="one-time-code" inputmode="numeric">`);
+    if (path === "/frame-other") return html(`<!doctype html><title>Frame</title><p>embedded</p><iframe src="http://localhost:${port}/login" width="600" height="300"></iframe>`);
+    if (path === "/frame-same") return html(`<!doctype html><title>Frame</title><p>embedded</p><iframe src="/login" width="600" height="300"></iframe>`);
+    res.writeHead(404).end();
+  });
+  return new Promise((r) => server.listen(0, "127.0.0.1", () => r(server)));
+}
+
+// ---------------------------------------------------------------- the test "app"
+
+class App {
+  constructor(home, port) {
+    this.lines = [];
+    this.waiters = [];
+    const bin = join(ROOT, "target/debug/examples/browser_test_server");
+    this.proc = spawn(bin, [String(port)], { env: { ...process.env, ROOTVAULT_HOME: home }, stdio: ["pipe", "pipe", "inherit"] });
+    createInterface({ input: this.proc.stdout }).on("line", (l) => {
+      const v = JSON.parse(l);
+      this.lines.push(v);
+      this.waiters = this.waiters.filter((w) => !w(v));
+    });
+  }
+  next(pred, what, ms = 15000) {
+    const found = this.lines.find(pred);
+    if (found) {
+      this.lines.splice(this.lines.indexOf(found), 1);
+      return Promise.resolve(found);
+    }
+    return new Promise((res, rej) => {
+      const t = setTimeout(() => rej(new Error(`app did not report ${what}`)), ms);
+      this.waiters.push((v) => {
+        if (!pred(v)) return false;
+        clearTimeout(t);
+        this.lines.splice(this.lines.indexOf(v), 1);
+        res(v);
+        return true;
+      });
+    });
+  }
+  send(cmd) {
+    this.proc.stdin.write(cmd + "\n");
+  }
+  async dump() {
+    this.send("dump");
+    return (await this.next((v) => v.dump, "dump")).dump;
+  }
+  /** End it by closing its input, so it removes its socket on the way out. */
+  async stop() {
+    this.proc.stdin.end();
+    await Promise.race([new Promise((r) => this.proc.once("exit", r)), sleep(3000)]);
+    this.proc.kill();
+  }
+}
+
+// ---------------------------------------------------------------- drivers
+
+/** Chromium over the DevTools protocol. */
+class Cdp {
+  static async launch(tmp, env, profile = join(tmp, "chromium")) {
+    if (!existsSync(join(profile, "NativeMessagingHosts", `${HOST_NAME}.json`))) {
+      mkdirSync(join(profile, "NativeMessagingHosts"), { recursive: true });
+      writeFileSync(
+        join(profile, "NativeMessagingHosts", `${HOST_NAME}.json`),
+        JSON.stringify({ name: HOST_NAME, description: "test", path: join(ROOT, "target/debug/rootvault-native-host"), type: "stdio", allowed_origins: [`chrome-extension://${CHROMIUM_ID}/`] }),
+      );
+    }
+    const ext = join(ROOT, "browser/dist-test/chromium");
+    const proc = spawn(
+      "chromium",
+      ["--headless=new", `--user-data-dir=${profile}`, "--remote-debugging-port=0", `--load-extension=${ext}`, `--disable-extensions-except=${ext}`, "--no-first-run", "--no-default-browser-check", "--disable-gpu", "about:blank"],
+      { env, stdio: ["ignore", "ignore", "pipe"] },
+    );
+    const ws = await new Promise((res, rej) => {
+      let err = "";
+      proc.stderr.on("data", (d) => {
+        err += d;
+        const m = err.match(/DevTools listening on (ws:\/\/\S+)/);
+        if (m) res(m[1]);
+      });
+      proc.on("exit", () => rej(new Error("chromium exited: " + err.slice(-500))));
+    });
+    const d = new Cdp(proc, new WebSocket(ws));
+    await new Promise((r) => d.ws.addEventListener("open", r));
+    d.extBase = `chrome-extension://${CHROMIUM_ID}/`;
+    // The extension's worker has to be up before its pages answer.
+    await until(async () => (await d.cmd("Target.getTargets")).targetInfos.some((t) => t.url.startsWith(d.extBase)), "the extension to load");
+    return d;
+  }
+  constructor(proc, ws) {
+    this.proc = proc;
+    this.ws = ws;
+    this.id = 0;
+    this.pending = new Map();
+    ws.addEventListener("message", (e) => {
+      const m = JSON.parse(e.data);
+      const p = this.pending.get(m.id);
+      if (p) {
+        this.pending.delete(m.id);
+        m.error ? p.rej(new Error(m.error.message)) : p.res(m.result);
+      }
+    });
+  }
+  cmd(method, params = {}, sessionId) {
+    const id = ++this.id;
+    this.ws.send(JSON.stringify({ id, method, params, sessionId }));
+    return new Promise((res, rej) => this.pending.set(id, { res, rej }));
+  }
+  async open(url) {
+    const { targetId } = await this.cmd("Target.createTarget", { url });
+    const { sessionId } = await this.cmd("Target.attachToTarget", { targetId, flatten: true });
+    await until(async () => (await this.evalIn({ sessionId }, "document.readyState")) === "complete", `${url} to load`);
+    return { sessionId, targetId };
+  }
+  async evalIn(h, expression) {
+    const r = await this.cmd("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, h.sessionId);
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+    return r.result.value;
+  }
+  async click(h, x, y) {
+    await this.cmd("Page.bringToFront", {}, h.sessionId);
+    for (const type of ["mousePressed", "mouseReleased"]) await this.cmd("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }, h.sessionId);
+  }
+  async close(h) {
+    await this.cmd("Target.closeTarget", { targetId: h.targetId }).catch(() => {});
+  }
+  async quit() {
+    this.proc.kill();
+  }
+}
+
+/** Firefox (and Firefox-based browsers) over WebDriver BiDi. */
+class Bidi {
+  static async launch(tmp, env, binary) {
+    const fakeHome = join(tmp, "home-dir");
+    const profile = join(tmp, "firefox-profile");
+    mkdirSync(profile, { recursive: true });
+    writeFileSync(
+      join(profile, "user.js"),
+      [
+        `user_pref("extensions.webextensions.uuids", ${JSON.stringify(JSON.stringify({ [FIREFOX_ID]: FIXED_UUID }))});`,
+        `user_pref("browser.shell.checkDefaultBrowser", false);`,
+        `user_pref("datareporting.policy.dataSubmissionEnabled", false);`,
+        `user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);`,
+        `user_pref("browser.startup.homepage_override.mstone", "ignore");`,
+      ].join("\n"),
+    );
+    // Firefox and Zen read ~/.mozilla/native-messaging-hosts.
+    const manifest = JSON.stringify({ name: HOST_NAME, description: "test", path: join(ROOT, "target/debug/rootvault-native-host"), type: "stdio", allowed_extensions: [FIREFOX_ID] });
+    // ROOTVAULT_TEST_MANIFEST_DIRS (comma-separated) checks which folder a browser reads.
+    const dirs = process.env.ROOTVAULT_TEST_MANIFEST_DIRS?.split(",") ?? [".mozilla/native-messaging-hosts"];
+    for (const dir of dirs) {
+      mkdirSync(join(fakeHome, dir), { recursive: true });
+      writeFileSync(join(fakeHome, dir, `${HOST_NAME}.json`), manifest);
+    }
+    const proc = spawn(binary, ["--headless", "--no-remote", "--remote-debugging-port", "0", "--profile", profile, "about:blank"], {
+      // System access: BiDi may then run scripts in the extension's own pages (throwaway profile only).
+      env: { ...env, HOME: fakeHome, MOZ_HEADLESS: "1", MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const url = await new Promise((res, rej) => {
+      let out = "";
+      const on = (d) => {
+        out += d;
+        const m = out.match(/WebDriver BiDi listening on (ws:\/\/\S+)/);
+        if (m) res(m[1]);
+      };
+      proc.stdout.on("data", on);
+      proc.stderr.on("data", on);
+      proc.on("exit", () => rej(new Error(`${binary} exited: ${out.slice(-800)}`)));
+    });
+    const d = new Bidi(proc, new WebSocket(`${url}/session`));
+    await new Promise((r) => d.ws.addEventListener("open", r));
+    await d.cmd("session.new", { capabilities: {} });
+    await d.cmd("webExtension.install", { extensionData: { type: "path", path: join(ROOT, "browser/dist-test/firefox") } });
+    d.extBase = `moz-extension://${FIXED_UUID}/`;
+    return d;
+  }
+  constructor(proc, ws) {
+    this.proc = proc;
+    this.ws = ws;
+    this.id = 0;
+    this.pending = new Map();
+    ws.addEventListener("message", (e) => {
+      const m = JSON.parse(e.data);
+      const p = this.pending.get(m.id);
+      if (p) {
+        this.pending.delete(m.id);
+        m.type === "error" ? p.rej(new Error(`${m.error}: ${m.message}`)) : p.res(m.result);
+      }
+    });
+  }
+  cmd(method, params = {}) {
+    const id = ++this.id;
+    this.ws.send(JSON.stringify({ id, method, params }));
+    return new Promise((res, rej) => this.pending.set(id, { res, rej }));
+  }
+  async open(url) {
+    if (url.startsWith(this.extBase)) return this.openExtensionPage(url);
+    const { context } = await this.cmd("browsingContext.create", { type: "tab" });
+    await this.cmd("browsingContext.navigate", { context, url, wait: "complete" });
+    return { context };
+  }
+  /** BiDi may not navigate to extension pages: the extension's own page opens them. */
+  async openExtensionPage(url) {
+    const find = async (u) => {
+      const { contexts } = await this.cmd("browsingContext.getTree", {});
+      return contexts.find((c) => c.url === u && !this.used?.has(c.context));
+    };
+    this.used ??= new Set();
+    if (!this.helper) {
+      // The test build opens options.html?test when it is installed.
+      const c = await until(() => find(`${this.extBase}options.html?test`), "the extension's own page");
+      this.helper = { context: c.context };
+      this.used.add(c.context);
+      if (url === `${this.extBase}options.html`) return this.helper;
+    }
+    await this.evalIn(this.helper, `chrome.tabs.create({ url: ${JSON.stringify(url)} }).then(() => true)`);
+    const c = await until(() => find(url), `${url} to open`);
+    this.used.add(c.context);
+    const h = { context: c.context };
+    await until(async () => (await this.evalIn(h, "document.readyState")) === "complete", `${url} to load`);
+    return h;
+  }
+  async evalIn(h, expression) {
+    const r = await this.cmd("script.evaluate", { expression, target: { context: h.context }, awaitPromise: true, serializationOptions: { maxObjectDepth: 4 } });
+    if (r.type === "exception") throw new Error(r.exceptionDetails.text);
+    return fromRemote(r.result);
+  }
+  async click(h, x, y) {
+    await this.cmd("browsingContext.activate", { context: h.context });
+    await this.cmd("input.performActions", {
+      context: h.context,
+      actions: [{ type: "pointer", id: "mouse", parameters: { pointerType: "mouse" }, actions: [{ type: "pointerMove", x: Math.round(x), y: Math.round(y) }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }] }],
+    });
+  }
+  async close(h) {
+    if (h === this.helper) return;
+    await this.cmd("browsingContext.close", { context: h.context }).catch(() => {});
+  }
+  async quit() {
+    this.proc.kill();
+  }
+}
+
+function fromRemote(v) {
+  if (!v) return undefined;
+  switch (v.type) {
+    case "undefined":
+    case "null":
+      return null;
+    case "string":
+    case "number":
+    case "boolean":
+      return v.value;
+    case "array":
+      return (v.value ?? []).map(fromRemote);
+    case "object":
+      return Object.fromEntries((v.value ?? []).map(([k, x]) => [typeof k === "string" ? k : fromRemote(k), fromRemote(x)]));
+    default:
+      return v.value;
+  }
+}
+
+// ---------------------------------------------------------------- the scenario
+
+const text = (b, h) => b.evalIn(h, "document.body.innerText");
+const clickText = (b, h, label) =>
+  b.evalIn(h, `(() => { const b = [...document.querySelectorAll("button")].find(b => b.textContent.trim() === ${JSON.stringify(label)}); if (!b) return false; b.click(); return true; })()`);
+
+async function popupFor(b, helper, url) {
+  const tabId = await until(() => b.evalIn(helper, `chrome.tabs.query({}).then(t => t.find(x => x.url === ${JSON.stringify(url)})?.id ?? null)`), `a tab with ${url}`);
+  return b.open(`${b.extBase}popup.html?tab=${tabId}`);
+}
+
+async function scenario(b, app, web) {
+  const helper = await b.open(`${b.extBase}options.html`);
+
+  // Pairing: refused once, then allowed.
+  const loginUrl = `${web}/login`;
+  const login = await b.open(loginUrl);
+  let popup = await popupFor(b, helper, loginUrl);
+  await until(async () => (await text(b, popup)).includes("Pair this browser"), "the pairing screen");
+  app.send("deny");
+  await clickText(b, popup, "Pair");
+  const denied = await app.next((v) => v.pair, "a pairing request");
+  check(/^[A-Z]{5}-[A-Z]{5}-[A-Z]{5}$/.test(denied.pair) && denied.emojis?.length === 9 && denied.allowed === false, "the app is asked with the emoji grid and letters");
+  await until(async () => (await text(b, popup)).includes("not allowed"), "the refusal");
+  check(true, "a refused pairing says so");
+  app.send("allow");
+  await clickText(b, popup, "Pair");
+  const asked = await app.next((v) => v.pair, "a pairing request");
+  check(asked.allowed, "pairing allowed in the app");
+  await until(async () => (await text(b, popup)).includes("Test vault"), "the vault screen");
+  const shown = await text(b, popup);
+  check(shown.includes("Test Login") && !shown.includes("Other Site"), "matches list only the login for this site");
+
+  // Fill.
+  await clickText(b, popup, "Fill");
+  const code = await app.next((v) => v.copy !== undefined, "the one-time code copy");
+  check(/^\d{6}$/.test(code.copy), "filling copies the one-time code");
+  const values = await until(async () => {
+    const v = await b.evalIn(login, `[document.querySelector("[name=user]").value, document.querySelector("[name=pass]").value]`);
+    return v[1] ? v : null;
+  }, "filled fields");
+  check(values[0] === "alice" && values[1] === "correct horse", "user name and password filled");
+  await b.close(popup);
+
+  // A login for another site asks first and fills nothing.
+  await b.evalIn(login, `document.querySelector("[name=pass]").value = ""`);
+  popup = await popupFor(b, helper, loginUrl);
+  await until(async () => (await text(b, popup)).includes("Test Login"), "the list");
+  await b.evalIn(popup, `(() => { const s = document.querySelector("input[type=search]"); s.value = "other"; s.dispatchEvent(new Event("input")); })()`);
+  await until(async () => (await text(b, popup)).includes("Other Site"), "search results");
+  await clickText(b, popup, "Fill");
+  await until(async () => (await text(b, popup)).includes("This login is for other.example.com"), "the question");
+  check((await b.evalIn(login, `document.querySelector("[name=pass]").value`)) === "", "nothing filled before the answer");
+
+  // Copy through the app.
+  await b.evalIn(popup, `(() => { const s = document.querySelector("input[type=search]"); s.value = ""; s.dispatchEvent(new Event("input")); })()`);
+  await until(async () => {
+    const t = await text(b, popup);
+    return !t.includes("Other Site") && t.includes("Test Login");
+  }, "the matches again");
+  check(await clickText(b, popup, "Copy password"), "the copy menu entry is there");
+  check((await app.next((v) => v.copy !== undefined, "a copy")).copy === "correct horse", "copy goes through the app");
+  await b.close(popup);
+
+  // One-time code field.
+  const otpUrl = `${web}/otp`;
+  const otp = await b.open(otpUrl);
+  popup = await popupFor(b, helper, otpUrl);
+  await until(async () => (await text(b, popup)).includes("Test Login"), "the list");
+  await clickText(b, popup, "Fill one-time code");
+  const otpValue = await until(() => b.evalIn(otp, `document.getElementById("code").value || null`), "the code");
+  check(/^\d{6}$/.test(otpValue), "one-time code filled");
+  await b.close(popup);
+  await b.close(otp);
+
+  // A sign-up form gets a new password from the app, in both fields.
+  const signupUrl = `${web}/signup`;
+  const signup = await b.open(signupUrl);
+  popup = await popupFor(b, helper, signupUrl);
+  await until(async () => (await text(b, popup)).includes("Generate a password"), "the generate button");
+  await clickText(b, popup, "Generate a password for this page");
+  const generated = await until(async () => {
+    const v = await b.evalIn(signup, `[document.querySelector("[name=new]").value, document.querySelector("[name=again]").value]`);
+    return v[0] ? v : null;
+  }, "the new password");
+  check(generated[0].length === 20 && generated[0] === generated[1], "a generated password fills the new password and its repeat");
+  await app.next((v) => v.changed, "the generator history entry");
+  check(true, "the app keeps it in the generator history");
+  await b.close(popup);
+  await b.close(signup);
+
+  // Frames: one of the same site is filled, one of another site is not.
+  for (const [path, want] of [["/frame-same", true], ["/frame-other", false]]) {
+    const url = `${web}${path}`;
+    const page = await b.open(url);
+    await sleep(300);
+    popup = await popupFor(b, helper, url);
+    await until(async () => (await text(b, popup)).includes("Test Login"), "the list");
+    await clickText(b, popup, "Fill");
+    if (want) {
+      await until(async () => (await text(b, popup).catch(() => "closed")).match(/Filled|closed/), "the fill");
+      check(true, "a login frame of the same site is filled");
+    } else {
+      await until(async () => (await text(b, popup)).includes("No login form found"), "the message");
+      check(true, "a login frame of another site is not filled");
+    }
+    await b.close(popup);
+    await b.close(page);
+  }
+
+  // Locking.
+  popup = await popupFor(b, helper, loginUrl);
+  await until(async () => (await text(b, popup)).includes("Test Login"), "the list");
+  app.send("lock");
+  await until(async () => (await text(b, popup)).includes("Rootvault is locked"), "the locked screen");
+  check(true, "the popup follows the app's lock");
+  await clickText(b, popup, "Unlock");
+  await app.next((v) => v.unlock, "the unlock request");
+  check(true, "Unlock brings up the app");
+  app.send("unlock");
+  await until(async () => (await text(b, popup)).includes("Test Login"), "the list after unlocking");
+  check(true, "the popup follows the app's unlock");
+  await b.close(popup);
+
+  // Saving a new login and updating a password.
+  const on = await b.evalIn(helper, `chrome.runtime.sendMessage({ op: "set_save_enabled", on: true }).then(a => a.ok && a.value)`);
+  check(on === true, "saving switched on");
+  const saveCase = async (user, pass, label) => {
+    const page = await b.open(loginUrl);
+    await b.evalIn(page, `document.querySelector("[name=user]").value = ${JSON.stringify(user)}; document.querySelector("[name=pass]").value = ${JSON.stringify(pass)}`);
+    const r = await b.evalIn(page, `(() => { const r = document.getElementById("go").getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    await b.click(page, r[0], r[1]);
+    const pos = await until(
+      () =>
+        b.evalIn(page, `(() => { if (!location.pathname.startsWith("/welcome")) return null; const host = [...document.querySelectorAll("body > div")].find(d => d.shadowRoot); const btn = host && [...host.shadowRoot.querySelectorAll("button")].find(x => x.textContent === ${JSON.stringify(label)}); if (!btn) return null; const r = btn.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, host.shadowRoot.textContent]; })()`),
+      `the "${label}" bar`,
+    );
+    await b.click(page, pos[0], pos[1]);
+    await app.next((v) => v.changed, "the saved login");
+    await b.close(page);
+    return pos[2];
+  };
+  await saveCase("carol", "pw one", "Save");
+  let logins = await app.dump();
+  const carol = logins.find((l) => l.username === "carol");
+  check(carol?.password === "pw one" && carol.url === web, "a new login is saved with the page's origin");
+  const barText = await saveCase("alice", "new password", "Update");
+  check(barText.includes("Test Login"), "the update bar names the login");
+  logins = await app.dump();
+  check(logins.find((l) => l.username === "alice")?.password === "new password", "the changed password is stored");
+  await b.close(login);
+  await b.close(helper);
+}
+
+// ---------------------------------------------------------------- the real desktop app
+
+async function desktopScenario(b, web) {
+  const helper = await b.open(`${b.extBase}options.html`);
+  const loginUrl = `${web}/login`;
+  const login = await b.open(loginUrl);
+  let popup = await popupFor(b, helper, loginUrl);
+  await until(async () => (await text(b, popup)).includes("Pair this browser"), "the pairing screen", 30000);
+  // Not before the rig typed the unlock secret: its Enter would answer the pairing dialog.
+  await sleep(6000);
+  await clickText(b, popup, "Pair");
+  await until(async () => (await text(b, popup)).includes("Personal"), "the vault screen (the app's script allows the pairing)", 40000).catch(async (e) => {
+    throw new Error(`${e.message}; the popup shows: ${JSON.stringify(await text(b, popup))}`);
+  });
+  check(true, "paired with the desktop app");
+  await b.evalIn(popup, `(() => { const s = document.querySelector("input[type=search]"); s.value = "mail"; s.dispatchEvent(new Event("input")); })()`);
+  await until(async () => (await text(b, popup)).includes("Example <Mail> & Co"), "search results");
+  check(true, "search finds a login of the demo vault, title shown as plain text");
+  await clickText(b, popup, "Fill");
+  await until(async () => (await text(b, popup)).includes("This login is for mail.example.org"), "the question");
+  await clickText(b, popup, "Fill anyway");
+  const values = await until(async () => {
+    const v = await b.evalIn(login, `[document.querySelector("[name=user]").value, document.querySelector("[name=pass]").value]`);
+    return v[1] ? v : null;
+  }, "filled fields");
+  check(values[0] === "alice@example.org" && values[1] === "correct horse battery staple", "filled from the desktop app");
+  await b.close(popup);
+
+  const on = await b.evalIn(helper, `chrome.runtime.sendMessage({ op: "set_save_enabled", on: true }).then(a => a.ok && a.value)`);
+  check(on === true, "saving switched on");
+  const page = await b.open(loginUrl);
+  await b.evalIn(page, `document.querySelector("[name=user]").value = "carol"; document.querySelector("[name=pass]").value = "desktop pw"`);
+  const r = await b.evalIn(page, `(() => { const r = document.getElementById("go").getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+  await b.click(page, r[0], r[1]);
+  const pos = await until(
+    () => b.evalIn(page, `(() => { const host = [...document.querySelectorAll("body > div")].find(d => d.shadowRoot); const btn = host && [...host.shadowRoot.querySelectorAll("button")].find(x => x.textContent === "Save"); if (!btn) return null; const r = btn.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`),
+    "the save bar",
+  );
+  await b.click(page, pos[0], pos[1]);
+  await until(() => b.evalIn(page, `(() => { const host = [...document.querySelectorAll("body > div")].find(d => d.shadowRoot); return host?.shadowRoot.textContent.includes("Saved to Rootvault") ?? false; })()`), "the saved message", 30000);
+  check(true, "a typed login is saved in the desktop app");
+  popup = await popupFor(b, helper, loginUrl);
+  await until(async () => (await text(b, popup)).includes("127.0.0.1"), "the saved login in the matches");
+  check((await text(b, popup)).includes("carol"), "the saved login fits the page");
+  await until(async () => (await text(b, popup)).includes("Rootvault is locked"), "the lock (the app's script locks it)", 60000);
+  check(true, "the popup follows the desktop app's lock");
+}
+
+async function runDesktop() {
+  console.log("\n== desktop app (Chromium)");
+  const tmp = mkdtempSync(join(tmpdir(), "rootvault-browser-test-"));
+  const demo = join(tmp, "demo");
+  const fakeHome = join(tmp, "user-home");
+  const chromeProfile = join(fakeHome, ".config/chromium");
+  mkdirSync(chromeProfile, { recursive: true });
+  execFileSync("cargo", ["test", "-q", "-p", "rootvault-desktop", "make_demo_vault", "--", "--ignored"], { cwd: ROOT, env: { ...process.env, ROOTVAULT_DEMO_DIR: demo }, stdio: "ignore" });
+  execFileSync("cargo", ["build", "-q", "-p", "rootvault-gnome"], { cwd: ROOT, stdio: "inherit" });
+  const home = join(demo, "home");
+  writeFileSync(join(home, "gui.json"), JSON.stringify({ browser_extension: true, idle_lock_minutes: 0 }));
+  const steps = join(tmp, "steps");
+  writeFileSync(steps, "sleep 2500\ntype demo\nkey enter\nsleep 85000\n");
+  const web = await pages();
+  const base = `http://127.0.0.1:${web.address().port}`;
+  mkdirSync(join(tmp, "gui-out"), { recursive: true });
+  const rigLog = openSync(join(tmp, "gui-out", "rig.log"), "a");
+  const startGui = () =>
+    spawn(join(ROOT, "tools/gui-test/run.sh"), ["--home", home, "--out", join(tmp, "gui-out"), "--timeout", "100", "--env", `HOME=${fakeHome}`, "--script", `${"wait:3000;dialog;click:Allow;".repeat(15)}wait:25000;action:app.lock`, steps], {
+      cwd: ROOT,
+      // To a file: with its output discarded the hidden KWin often does not come up.
+      stdio: ["ignore", rigLog, rigLog],
+      // Its own process group, so stopping it also stops KWin and the app.
+      detached: true,
+    });
+  const stopGui = (g) => {
+    try {
+      process.kill(-g.pid, "SIGTERM");
+    } catch {}
+  };
+  let gui;
+  let browser;
+  try {
+    // The app writes the host manifest into the fake HOME once it runs. The hidden KWin
+    // sometimes does not come up; try again then.
+    const manifest = join(chromeProfile, "NativeMessagingHosts", `${HOST_NAME}.json`);
+    for (let attempt = 1; ; attempt++) {
+      gui = startGui();
+      const up = await until(() => existsSync(manifest), "the app to write the host manifest", 20000).catch(() => false);
+      if (up) break;
+      stopGui(gui);
+      await sleep(1000);
+      if (attempt === 3) throw new Error("the desktop app did not start in the hidden KWin (3 tries)");
+    }
+    check(true, "the desktop app wrote the host manifest");
+    browser = await Cdp.launch(tmp, { ...process.env, ROOTVAULT_HOME: home }, chromeProfile);
+    await desktopScenario(browser, base);
+  } catch (e) {
+    failures++;
+    console.log(`  FAIL ${e.stack ?? e}`);
+  } finally {
+    await browser?.quit();
+    if (gui) stopGui(gui);
+    web.close();
+    if (process.env.ROOTVAULT_TEST_KEEP) console.log(`  kept ${tmp}`);
+    else setTimeout(() => rmSync(tmp, { recursive: true, force: true }), 500);
+  }
+}
+
+// ---------------------------------------------------------------- main
+
+async function runOne(name) {
+  console.log(`\n== ${name}`);
+  const tmp = mkdtempSync(join(tmpdir(), "rootvault-browser-test-"));
+  const home = join(tmp, "rootvault-home");
+  const web = await pages();
+  const base = `http://127.0.0.1:${web.address().port}`;
+  const app = new App(home, web.address().port);
+  let browser;
+  try {
+    await app.next((v) => v.ready, "ready");
+    const env = { ...process.env, ROOTVAULT_HOME: home };
+    if (name === "chromium") browser = await Cdp.launch(tmp, env);
+    else browser = await Bidi.launch(tmp, env, name === "zen" ? ZEN : "firefox");
+    await scenario(browser, app, base);
+  } catch (e) {
+    failures++;
+    console.log(`  FAIL ${e.stack ?? e}`);
+  } finally {
+    await browser?.quit();
+    await app.stop();
+    web.close();
+    await sleep(300);
+    if (process.env.ROOTVAULT_TEST_KEEP) console.log(`  kept ${tmp}`);
+    else rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+const which = process.argv[2] ?? "all";
+buildAll();
+if (which === "desktop") await runDesktop();
+else for (const n of which === "all" ? ["chromium", "firefox", ...(process.env.ROOTVAULT_TEST_ZEN ? ["zen"] : [])] : [which]) await runOne(n);
+console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
+process.exit(failures ? 1 : 0);

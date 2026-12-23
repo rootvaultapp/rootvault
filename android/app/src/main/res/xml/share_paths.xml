@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Exports shared through the share sheet (ui/Transfer.kt); deleted when Rootvault comes back to the front. -->
+<paths>
+    <cache-path name="share" path="share/" />
+</paths>

@@ -1,0 +1,64 @@
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff; --fg: #1d1d20; --muted: #5b5b66; --line: #e2e2e8; --hover: #f2f2f5;
+  --accent: #2f6fde; --accent-fg: #ffffff; --error: #b3261e; --warn-bg: #fff4d6; --button: #f4f4f6; --button-line: #c9c9d1;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1f1f23; --fg: #ececf1; --muted: #a8a8b3; --line: #34343b; --hover: #2a2a30;
+    --accent: #5b8ff0; --accent-fg: #0e1320; --error: #f2b8b5; --warn-bg: #3b3220; --button: #2c2c32; --button-line: #45454e; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+body:not(.options) { width: 380px; min-height: 160px; }
+/* The vault screen has a fixed height so the list shows several logins and scrolls; a
+   popup sized to its first content would otherwise show one row. */
+body.vault { height: 520px; display: flex; flex-direction: column; }
+body.vault main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+body.vault .list { flex: 1; min-height: 0; overflow-y: auto; }
+button.generate { margin-top: 8px; width: 100%; }
+main { padding: 12px; }
+h1 { font-size: 16px; margin: 0 0 6px; }
+h2 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 14px 0 6px; }
+p { margin: 0 0 10px; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+button { font: inherit; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--button-line); background: var(--button); color: var(--fg); cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+button:disabled { opacity: .5; cursor: default; }
+button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+input[type=text], input[type=search] { width: 100%; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--button-line); background: var(--bg); color: var(--fg); margin-bottom: 8px; }
+label { display: block; margin-bottom: 4px; }
+label.check { display: flex; gap: 8px; align-items: center; }
+.screen { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.code { align-self: center; display: flex; flex-direction: column; align-items: center; margin: 8px 0; }
+.code-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px 22px; font-size: 32px; line-height: 1.2; }
+.code-letters { font: 600 15px/1.2 ui-monospace, monospace; letter-spacing: .06em; margin: 8px 0 0; user-select: all; }
+.steps { margin: 0 0 8px; padding-inline-start: 20px; }
+.steps li { margin-bottom: 6px; }
+.detail { overflow-wrap: anywhere; margin-top: 8px; }
+header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+header .vault { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+header a { color: var(--accent); font-size: 12px; }
+.list { display: flex; flex-direction: column; }
+.row { display: flex; align-items: center; gap: 6px; padding: 6px 4px; border-bottom: 1px solid var(--line); position: relative; }
+.row:hover { background: var(--hover); }
+.row .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.row .title, .row .user { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .user { font-size: 12px; }
+.more summary { list-style: none; cursor: pointer; padding: 3px 8px; border-radius: 6px; }
+.more summary::-webkit-details-marker { display: none; }
+.more[open] summary { background: var(--hover); }
+.menu.up { top: auto; bottom: 100%; }
+.menu { position: absolute; right: 4px; top: 100%; z-index: 2; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: 0 6px 18px rgba(0,0,0,.2); }
+.menu button { border: none; background: none; text-align: left; padding: 6px 10px; }
+.menu button:hover { background: var(--hover); }
+.notice { margin: 10px 0 0; padding: 8px 10px; border-radius: 6px; background: var(--hover); }
+.notice:empty { display: none; }
+.notice.error { color: var(--error); }
+.notice.warn { background: var(--warn-bg); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.notice.warn p { width: 100%; margin: 0 0 4px; }
+#redirected-save { margin: 0 12px; overflow-wrap: anywhere; }
+#redirected-save h2 { margin-top: 0; }
+#redirected-save button + button { margin-inline-start: 6px; }
+body.options main { max-width: 640px; padding: 16px; }
+section { margin-bottom: 18px; }

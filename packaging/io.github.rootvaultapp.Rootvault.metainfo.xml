@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.rootvaultapp.Rootvault</id>
+  <name>Rootvault</name>
+  <summary>Serverless post-quantum password manager</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.rootvaultapp">
+    <name>The Rootvault project</name>
+  </developer>
+  <description>
+    <p>
+      Rootvault keeps passwords, one-time codes, notes, cards and SSH keys in an encrypted
+      vault that syncs through any shared folder. There is no server and no account.
+    </p>
+    <ul>
+      <li>Devices are paired by comparing a 3×3 emoji code</li>
+      <li>Hybrid post-quantum cryptography (X-Wing, Ed25519 + ML-DSA-65)</li>
+      <li>The local keystore can be bound to the TPM</li>
+      <li>Locks on suspend, when the window is closed, and after a time without input</li>
+      <li>Password, passphrase, username and email address generator</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.rootvaultapp.Rootvault.desktop</launchable>
+  <url type="homepage">https://github.com/rootvaultapp/rootvault</url>
+  <url type="bugtracker">https://github.com/rootvaultapp/rootvault/issues</url>
+  <url type="vcs-browser">https://github.com/rootvaultapp/rootvault</url>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>rootvault-gnome</binary>
+  </provides>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <releases>
+    <release version="0.1.0" date="2026-11-11"/>
+  </releases>
+</component>
