@@ -3,7 +3,8 @@
     Build the Windows app: the Rust core as a DLL, its C# bindings, and the app itself.
 .DESCRIPTION
     Output: windows/out/app/rootvault-windows.exe with everything it needs next to it.
-    Needs Rust (MSVC), the .NET 10 SDK and uniffi-bindgen-cs (see README.md).
+    Needs Rust (MSVC, with the Visual Studio Build Tools), the .NET 10 SDK and uniffi-bindgen-cs
+    (see README.md).
 #>
 [CmdletBinding()]
 param(
@@ -25,6 +26,8 @@ $root = Split-Path $PSScriptRoot -Parent
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_NOLOGO = '1'
 $env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
+# Native AOT looks for the linker with vswhere, which Visual Studio does not put on PATH.
+$env:PATH = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;$env:PATH"
 
 function Invoke-Tool([string]$Name, [string[]]$Arguments) {
     & $Name @Arguments
@@ -46,6 +49,7 @@ try {
     # Its own folder: other flags than the normal build, which would otherwise be rebuilt each time.
     $metadata = (& cargo metadata --format-version 1 --no-deps) | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
+    $appVersion = ($metadata.packages | Where-Object name -eq rootvault-ffi).version
     $target = Join-Path $metadata.target_directory 'windows'
     # Without crt-static the DLL needs the Visual C++ runtime, which not every computer has. The
     # remaps keep home directories out of the DLL, where panic messages name source files.
@@ -69,13 +73,16 @@ try {
         if (-not (Test-Path $to) -or (Get-FileHash $file).Hash -ne (Get-FileHash $to).Hash) { Copy-Item $file $to }
     }
     Remove-Item -Recurse -Force $fresh
+    & (Join-Path $PSScriptRoot 'make-icon.ps1') -Svg 'packaging\icons\hicolor\scalable\apps\io.github.rootvaultapp.Rootvault.svg' -Output (Join-Path $PSScriptRoot 'App\rootvault.ico')
 
     # Old files must not stay in the finished folder, but never empty a folder that is something else.
     if (Test-Path $Output) {
         if ((Get-ChildItem -Force $Output) -and -not (Test-Path (Join-Path $Output 'rootvault-windows.exe'))) { throw "$Output is not empty and holds no earlier build" }
         Remove-Item -Recurse -Force $Output
     }
-    Invoke-Tool dotnet @('publish', (Join-Path $PSScriptRoot 'App\App.csproj'), '-c', 'Release', '-o', $Output)
+    $app = @('publish', (Join-Path $PSScriptRoot 'App\App.csproj'), '-c', 'Release', "-p:Version=$appVersion")
+    Invoke-Tool dotnet ($app + @('-o', $Output))
+    & (Join-Path $PSScriptRoot 'licenses.ps1') -Output (Join-Path $Output 'licenses')
     if ($Checks) {
         Invoke-Tool dotnet @('publish', (Join-Path $PSScriptRoot 'BridgeCheck\BridgeCheck.csproj'), '-c', 'Release', '-o', (Join-Path $PSScriptRoot 'out\bridge-check'))
     }

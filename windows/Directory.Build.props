@@ -9,7 +9,6 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>0.1.0</Version>
     <!-- No home directories in the programs we ship. -->
     <PathMap>$(MSBuildThisFileDirectory)=/windows/</PathMap>
     <DebugType>none</DebugType>
