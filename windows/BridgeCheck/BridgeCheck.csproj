@@ -8,6 +8,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../App/IdleLock.cs" />
     <Compile Include="../App/SecretClipboard.cs" />
     <ProjectReference Include="../Core/Core.csproj" />
   </ItemGroup>

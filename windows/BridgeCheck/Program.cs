@@ -4,6 +4,7 @@
 //   bridge-check                      run the checks in a new temporary folder
 //   bridge-check demo <folder> <pw>   make a test installation there (home, store) for ui-test.ps1;
 //                                     its key derivation has the normal cost, as in real use
+//   bridge-check scan <pid> <text>    how often a running program has the text in its memory
 
 using System.Diagnostics;
 using Rootvault.Core;
@@ -24,11 +25,17 @@ internal static class Program
             Demo.Make(folder, password);
             return 0;
         }
+        if (args is ["scan", var process, var text])
+        {
+            Console.WriteLine(Scan.Count(int.Parse(process), text));
+            return 0;
+        }
         var temp = Directory.CreateTempSubdirectory("rootvault-bridge-check-").FullName;
         try
         {
             // First: only a process without windows can change its window station.
             ClipboardCheck.Run(Check);
+            IdleCheck.Run(Check);
             Text(temp);
             Errors(temp);
             Lifetime(temp);

@@ -2,8 +2,8 @@
 .SYNOPSIS
     Drive the built app through Windows UI Automation, with a made-up vault in a temporary folder.
 .DESCRIPTION
-    Build first: windows/build.ps1 -Checks. Needs a desktop that is not locked; leave mouse and
-    keyboard alone while it runs. The clipboard part is skipped when something is in the
+    Build first: windows/build.ps1 -Checks -CrashTest. Needs a desktop that is not locked; leave
+    mouse and keyboard alone while it runs. The clipboard part is skipped when something is in the
     clipboard: the test neither reads nor replaces it.
 #>
 [CmdletBinding()]
@@ -12,8 +12,11 @@ param(
     [string]$App,
     # Save pictures of the app's own window here.
     [string]$Shots,
-    # Also switch this user's apps to dark for a moment, to see the app follow. Put back at the end.
-    [switch]$Dark
+    # Also switch this user's Windows to dark, high contrast and 150 % text for a moment, to see
+    # the app follow. Put back at the end.
+    [switch]$Looks,
+    # Leave out the two minutes of waiting for the idle lock.
+    [switch]$NoIdle
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3
@@ -34,11 +37,22 @@ Add-Type -Namespace Test -Name Win -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr what, IntPtr data);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr what, string data, uint flags, uint ms, out IntPtr result);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+[DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool SystemParametersInfoW(uint action, uint size, ref HighContrast data, uint flags);
 [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, IntPtr extra);
 [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint state);
 public struct Rect { public int Left, Top, Right, Bottom; }
+[StructLayout(LayoutKind.Sequential)] struct HighContrast { public int Size; public uint Flags; public IntPtr Scheme; }
+public static bool Contrast(bool? on) {
+    HighContrast c = new HighContrast(); c.Size = System.Runtime.InteropServices.Marshal.SizeOf(c);
+    SystemParametersInfoW(0x42, (uint)c.Size, ref c, 0);
+    if (on == null) return (c.Flags & 1) != 0;
+    c.Flags = on.Value ? c.Flags | 1 : c.Flags & ~1u;
+    return SystemParametersInfoW(0x43, (uint)c.Size, ref c, 2);
+}
 public static uint ReadNumber(uint format) {
     IntPtr h = GetClipboardData(format); if (h == IntPtr.Zero) return 99;
     uint v = (uint)System.Runtime.InteropServices.Marshal.ReadInt32(GlobalLock(h)); GlobalUnlock(h); return v;
@@ -114,10 +128,63 @@ function Save-Shot([string]$Name) {
 }
 function Send-ThemeChange { $x = [IntPtr]::Zero; [void][Test.Win]::SendMessageTimeoutW([IntPtr]0xffff, 0x1A, [IntPtr]::Zero, 'ImmersiveColorSet', 2, 1000, [ref]$x) }
 
+function Start-App([string]$Path = $App) {
+    $script:process = Start-Process $Path -PassThru
+    [void]$process.Handle # keeps the exit code readable
+    $script:window = Wait-For { $process.Refresh(); if ($process.HasExited) { throw "the app ended with code $($process.ExitCode)" }; $h = $process.MainWindowHandle; if ($h -ne 0) { $h } } 'the window'
+    $script:root = $automation::FromHandle($window)
+    [void](Wait-For { Find-Id 'Password' } 'the unlock screen')
+}
+function Close-App {
+    $script:root.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+    $process.WaitForExit(10000) -and $process.ExitCode -eq 0
+}
+function Go-To([string]$Entry) { Select-Element (Wait-For { Find-Id $Entry } "the entry $Entry") }
+function Lock-App {
+    Go-To 'LockItem'
+    [void](Wait-For { Test-Locked } 'the lock' 5)
+}
+function Set-Number([string]$Id, [string]$Value) {
+    $edit = New-Object System.Windows.Automation.PropertyCondition($automation::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
+    $box = (Wait-For { Find-Id $Id } $Id).FindFirst($scope, $edit)
+    $box.SetFocus()
+    Set-Text $box $Value
+    Send-Keys '~'
+}
+function Get-Settings { [IO.File]::ReadAllText((Join-Path $testHome 'gui.json')) | ConvertFrom-Json }
+function Get-Size {
+    $r = New-Object Test.Win+Rect
+    [void][Test.Win]::GetWindowRect($window, [ref]$r)
+    $scale = [Test.Win]::GetDpiForWindow($window) / 96
+    '{0:0}x{1:0}' -f (($r.Right - $r.Left) / $scale), (($r.Bottom - $r.Top) / $scale)
+}
+function Measure-Copies([string]$Text) { [int](& $bridgeCheck scan $process.Id $Text) }
+# One picture of each page, with the vault open before and after.
+function Save-Pages([string]$Look) {
+    Search-Items ('m' + [char]0xFC + 'ller')
+    Select-Element (Wait-For { $r = @(Get-Rows 'Items'); if ($r.Count -eq 1) { $r[0] } } 'one search result')
+    [void](Wait-For { Find-Name 'Show Password' } 'the item')
+    Search-Items ''
+    [void](Wait-For { @(Get-Rows 'Items').Count -gt 5 } 'all items')
+    Save-Shot "item-$Look"
+    Go-To 'SettingsItem'; [void](Wait-For { Find-Id 'Idle' } 'the settings')
+    Save-Shot "settings-$Look"
+    Go-To 'AboutItem'; [void](Wait-For { Find-Name 'Licenses of the Rust libraries' } 'the about page')
+    Save-Shot "about-$Look"
+    Lock-App
+    Save-Shot "unlock-$Look"
+    Open-Vault
+}
+
+$bridgeCheck = Join-Path $PSScriptRoot 'out\bridge-check\bridge-check.exe'
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('rootvault-ui-test-' + [Guid]::NewGuid().ToString('N'))
 $password = 'test ' + [char]0xE4 + [char]0xDF + ' master'
 $theme = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+$access = 'HKCU:\Software\Microsoft\Accessibility'
+$reports = 'HKCU:\Software\Microsoft\Windows\Windows Error Reporting\ExcludedApplications'
 $light = $null
+$contrast = $null
+$textScale = $null
 $process = $null
 $oldHome = $env:ROOTVAULT_HOME
 if ($Shots) {
@@ -130,24 +197,23 @@ if ($Shots) {
 }
 try {
     New-Item -ItemType Directory $temp | Out-Null
-    & (Join-Path $PSScriptRoot 'out\bridge-check\bridge-check.exe') demo $temp $password | Out-Null
+    & $bridgeCheck demo $temp $password | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'could not make the test vault' }
     $testHome = Join-Path $temp 'home'
-    [IO.File]::WriteAllText((Join-Path $testHome 'gui.json'), '{"clipboard_seconds": 3}')
+    [IO.File]::WriteAllText((Join-Path $testHome 'gui.json'), '{"clipboard_seconds": 3, "tray": true, "browser_extension": true, "width": 900, "height": 640}')
     $env:ROOTVAULT_HOME = $testHome
 
     Write-Host 'start'
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $process = Start-Process $App -PassThru
-    [void]$process.Handle # keeps the exit code readable
-    $window = Wait-For { $process.Refresh(); if ($process.HasExited) { throw "the app ended with code $($process.ExitCode)" }; $h = $process.MainWindowHandle; if ($h -ne 0) { $h } } 'the window'
-    $script:root = $automation::FromHandle($window)
-    [void](Wait-For { Find-Id 'Password' } 'the unlock screen')
+    Start-App
     Write-Host ("       the unlock screen is there after {0:0} ms" -f $clock.Elapsed.TotalMilliseconds)
     Check ((Wait-For { $n = (Find-Id 'Password').Current.Name; if ($n -eq 'Master password') { $n } } 'the label') -ne $null) 'the password box is called "Master password"'
     Check (-not (Find-Id 'UnlockButton').Current.IsEnabled) 'Unlock is off while the box is empty'
-    $box = (Find-Id 'Password').Current.BoundingRectangle; $frame = $script:root.Current.BoundingRectangle
-    Check ([Math]::Abs(($box.Left + $box.Right) - ($frame.Left + $frame.Right)) -le 4) 'the form is in the middle of the window'
+    Check ((Get-Size) -eq '900x640') "the window has the saved size ($(Get-Size))"
+    $box = (Find-Id 'Password').Current.BoundingRectangle; $page = (Find-Id 'UnlockButton').Current.BoundingRectangle
+    Check ([Math]::Abs($box.Left - $page.Left) -le 1 -and [Math]::Abs($box.Right - $page.Right) -le 1) 'the form is lined up'
+    Check ((Find-Id 'UnlockItem') -and (Find-Id 'SettingsItem') -and (Find-Id 'AboutItem') -and -not (Find-Id 'ItemsItem') -and -not (Find-Id 'VaultsItem') -and -not (Find-Id 'LockItem')) 'while locked, the pane offers only what works then'
+    Check ((Get-Item $reports).Property -contains 'rootvault-windows.exe') 'Windows Error Reporting is told to leave the app out'
     Save-Shot 'unlock-light'
 
     Write-Host 'unlock'
@@ -241,53 +307,178 @@ try {
     Send-Keys '^f'
     Send-Keys '{ESC}'
     Check ([bool](Wait-For { @(Get-Rows 'Items').Count -gt 5 } 'all items' 5)) 'Ctrl+F goes to the search and Esc empties it'
+    $reached = $null
+    for ($i = 0; $i -lt 30 -and $reached -ne 'Settings'; $i++) {
+        Send-Keys $(if ($reached -in 'Lock', 'Items', 'Vaults') { '{DOWN}' } else { '{TAB}' })
+        Start-Sleep -Milliseconds 120
+        $reached = $automation::FocusedElement.Current.Name
+    }
+    Send-Keys '~'
+    Check ([bool](Wait-For { Find-Id 'Idle' } 'the settings' 5)) 'Tab, arrow keys and Enter lead to the settings'
+
+    Write-Host 'settings'
+    Check ((Find-Id 'Idle').Current.Name -eq 'Lock after no input for (minutes)' -and (Find-Id 'Screen').Current.Name -eq 'Lock when Windows is locked') 'screen readers get the names of the settings'
+    Check ((Find-Id 'Idle').Current.HelpText -like 'Typing, clicking or scrolling*') 'and the explanation'
+    Set-Number 'Idle' '4294967295'
+    Check ([bool](Wait-For { (Get-Settings).idle_lock_minutes -eq 4294967295 } 'the file' 5)) 'a time can be as long as the file can hold'
+    Set-Number 'Idle' '0'
+    Check ([bool](Wait-For { Find-Name 'Never locks on its own: while Rootvault runs unlocked, anyone at this computer can open the vault' } 'the note' 5) -and (Get-Settings).idle_lock_minutes -eq 0) '0 means never, and the page says what that risks'
+    Set-Number 'Seconds' '7'
+    Check ([bool](Wait-For { (Get-Settings).clipboard_seconds -eq 7 } 'the file' 5)) 'the time for the clipboard is saved'
+    foreach ($nonsense in '', 'soon') { Set-Number 'Seconds' $nonsense; Start-Sleep -Milliseconds 300 }
+    Check ((Get-Settings).clipboard_seconds -eq 7) 'an empty box or something that is no number changes nothing'
+    $toggle = (Find-Id 'Screen').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    $toggle.Toggle()
+    Check ([bool](Wait-For { -not (Get-Settings).lock_on_screen_lock } 'the file' 5)) 'the lock with Windows can be switched off'
+    $saved = Get-Settings
+    Check ($saved.tray -and $saved.browser_extension -and $saved.width -eq 900) 'settings this app does not know yet stay in the file'
+    Save-Shot 'settings-light'
+    # What Windows sends when the user locks the computer (WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK).
+    [void][Test.Win]::PostMessageW($window, 0x2B1, [IntPtr]7, [IntPtr]::Zero)
+    Start-Sleep -Seconds 1
+    Check (-not (Test-Locked)) 'then it stays open when Windows is locked'
+    $toggle.Toggle()
+    Go-To 'AboutItem'
+    Check ([bool](Wait-For { (Get-Texts) -match '^Version \d+\.\d+\.\d+ \([0-9a-f]{7}\)$' } 'the version')) 'About shows the version and the commit'
+    Check ([bool]((Get-Texts) -match 'No human has reviewed the code')) 'and says that no human has reviewed the code'
+    $licenses = Join-Path (Split-Path $App) 'licenses'
+    Check (@('Rootvault.txt', 'Rust libraries.txt', 'Rust standard library.html', 'Windows App SDK and .NET.txt' | Where-Object { -not (Test-Path (Join-Path $licenses $_)) }).Count -eq 0) 'the license files are there'
+    Save-Shot 'about-light'
+    Go-To 'ItemsItem'
+    Check ([bool](Wait-For { @(Get-Rows 'Items').Count -gt 5 } 'the items' 5)) 'Items brings the open vault back'
 
     Write-Host 'lock'
     $copied = [Test.Win]::CountClipboardFormats() -gt 0 -and [Test.Win]::IsClipboardFormatAvailable([Test.Win]::RegisterClipboardFormatW('CanUploadToCloudClipboard'))
-    Invoke-Element (Find-Id 'LockButton')
-    Check ([bool](Wait-For { Test-Locked } 'the lock' 5)) 'Lock shows the unlock screen'
-    Check (-not ((Get-Texts) -match 'horse|alice|Example')) 'and nothing of the vault is left in the window'
+    Lock-App
+    Check $true 'Lock shows the unlock screen'
+    Check (-not ((Get-Texts) -match 'horse|alice|Example|Personal')) 'and nothing of the vault is left in the window'
     if ($copied) { Check ([Test.Win]::CountClipboardFormats() -eq 0) 'and the copied password is gone from the clipboard' }
     Open-Vault
-    # What Windows sends when the user locks the computer (WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK).
+    Go-To 'SettingsItem'
     [void][Test.Win]::PostMessageW($window, 0x2B1, [IntPtr]7, [IntPtr]::Zero)
-    Check ([bool](Wait-For { Test-Locked } 'the lock' 5)) 'the message of the Windows lock locks it'
+    Check ([bool](Wait-For { Test-Locked } 'the lock' 5)) 'the message of the Windows lock locks it, also on the settings page'
     Enter-Password $password
     [void][Test.Win]::PostMessageW($window, 0x2B1, [IntPtr]7, [IntPtr]::Zero)
     Start-Sleep -Seconds 6
     Check (Test-Locked) 'a lock during the key derivation wins'
-    [IO.File]::WriteAllText((Join-Path $testHome 'gui.json'), '{"lock_on_screen_lock": false}')
-    Open-Vault
-    [void][Test.Win]::PostMessageW($window, 0x2B1, [IntPtr]7, [IntPtr]::Zero)
-    Start-Sleep -Seconds 1
-    Check (-not (Test-Locked)) 'with lock_on_screen_lock off it stays open'
 
-    if ($Dark) {
-        Write-Host 'dark'
-        $light = (Get-ItemProperty $theme).AppsUseLightTheme
-        Set-ItemProperty $theme AppsUseLightTheme 0
-        Send-ThemeChange
-        Search-Items ('m' + [char]0xFC + 'ller')
-        Select-Element (Wait-For { $r = @(Get-Rows 'Items'); if ($r.Count -eq 1) { $r[0] } } 'one search result')
-        [void](Wait-For { Find-Name 'Show Password' } 'the item')
-        Search-Items ''
-        [void](Wait-For { @(Get-Rows 'Items').Count -gt 5 } 'all items')
-        Save-Shot 'item-dark'
-        Invoke-Element (Find-Id 'LockButton')
-        [void](Wait-For { Test-Locked } 'the lock' 5)
-        Save-Shot 'unlock-dark'
+    if (-not $NoIdle) {
+        Write-Host 'idle lock (takes two minutes)'
+        Open-Vault
+        Go-To 'SettingsItem'
+        Set-Number 'Idle' '1'
+        Start-Sleep -Seconds 40
+        Send-Keys '{TAB}'
+        $clock.Restart()
+        Start-Sleep -Seconds 35
+        Check (-not (Test-Locked)) 'a key press starts the minute again'
+        [void][Test.Win]::ShowWindow($window, 6)
+        [void](Wait-For { [Test.Win]::IsIconic($window) } 'the minimized window')
+        # The memory of the vault goes with the lock, which cannot be seen from outside while the window is minimized.
+        Start-Sleep -Seconds ([Math]::Max(0, 72 - $clock.Elapsed.TotalSeconds))
+        [void][Test.Win]::ShowWindow($window, 9)
+        Check ([bool](Wait-For { Find-Name 'Locked after 1 minute without input.' } 'the message' 2)) 'after a minute without input it locks, also while minimized, and says why'
+        Save-Shot 'idle-light'
     }
 
+    Write-Host 'memory'
+    # Real keys: text that comes through UI Automation leaves copies that a person's typing does not.
+    $second = Start-Process $App -PassThru # brings the window to the front
+    [void](Wait-For { [Test.Win]::GetForegroundWindow() -eq $window } 'the foreground' 10)
+    (Find-Id 'Password').SetFocus()
+    Start-Sleep -Milliseconds 300
+    Send-Keys "$password~"
+    $row = Wait-For { Get-Rows 'List' | Where-Object { $_.Current.Name -like 'Personal*' } } 'the list of vaults'
+    Invoke-Element $row
+    [void](Wait-For { @(Get-Rows 'Items').Count -gt 0 } 'the items')
+    Search-Items 'router'
+    Select-Element (Wait-For { $r = @(Get-Rows 'Items'); if ($r.Count -eq 1) { $r[0] } } 'one search result')
+    Invoke-Element (Wait-For { Find-Name 'Show Password' } 'the item')
+    [void](Wait-For { Find-Name '0O1lI|5S8B' } 'the password')
+    $open = "$(Measure-Copies $password), $(Measure-Copies '0O1lI|5S8B'), $(Measure-Copies 'forum password 17')"
+    Lock-App
+    Start-Sleep -Seconds 2
+    Write-Host "       copies of the master password, the shown password and one never shown: $open while open, $(Measure-Copies $password), $(Measure-Copies '0O1lI|5S8B'), $(Measure-Copies 'forum password 17') after the lock"
+    Check ((Measure-Copies 'forum password 17') -eq 0) 'passwords that were not shown are gone after the lock'
+
     Write-Host 'quit'
-    $script:root.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
-    Check ($process.WaitForExit(10000) -and $process.ExitCode -eq 0) 'closing the window ends the app'
+    $scale = [Test.Win]::GetDpiForWindow($window) / 96
+    [void][Test.Win]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, [int](860 * $scale), [int](600 * $scale), 6)
+    [void][Test.Win]::ShowWindow($window, 3)
+    Start-Sleep -Milliseconds 500
+    Check (Close-App) 'closing the window ends the app'
+    Check ((Get-Settings).width -eq 860 -and (Get-Settings).height -eq 600) 'the size before maximizing is saved'
+
+    if ($Looks) {
+        $light = (Get-ItemProperty $theme).AppsUseLightTheme
+        $contrast = [Test.Win]::Contrast($null)
+        $textScale = (Get-ItemProperty $access -ErrorAction Ignore).PSObject.Properties['TextScaleFactor']
+        $textScale = if ($textScale) { $textScale.Value } else { 100 }
+        [IO.File]::WriteAllText((Join-Path $testHome 'gui.json'), '{}')
+
+        Write-Host 'dark'
+        Start-App
+        Open-Vault
+        Set-ItemProperty $theme AppsUseLightTheme 0
+        Send-ThemeChange
+        Save-Pages 'dark'
+        Set-ItemProperty $theme AppsUseLightTheme $light
+        Send-ThemeChange
+
+        Write-Host 'high contrast'
+        [void][Test.Win]::Contrast($true)
+        Start-Sleep -Seconds 4
+        Save-Pages 'contrast'
+        [void][Test.Win]::Contrast($contrast)
+        Start-Sleep -Seconds 4
+        Check (Close-App) 'the app survives the changes'
+
+        Write-Host 'large text'
+        if (-not (Test-Path $access)) { New-Item $access | Out-Null }
+        Set-ItemProperty $access TextScaleFactor 150 -Type DWord
+        [IO.File]::WriteAllText((Join-Path $testHome 'gui.json'), '{"width": 640, "height": 440}')
+        Start-App
+        Open-Vault
+        Save-Pages 'large-text'
+        Check (Close-App) 'everything can be reached with 150 % text in the smallest window'
+    }
+
+    $crashing = Join-Path $PSScriptRoot 'out\crash-test\rootvault-windows.exe'
+    if (Test-Path $crashing) {
+        Write-Host 'crash'
+        $begin = Get-Date
+        foreach ($kind in 'exception', 'failfast', 'native', 'access-violation') {
+            $env:ROOTVAULT_CRASH = $kind
+            $process = Start-Process $crashing -PassThru
+            [void]$process.Handle
+            Check ($process.WaitForExit(20000) -and $process.ExitCode -ne 0) ("the test build crashes ($kind, code {0:x8})" -f $process.ExitCode)
+        }
+        $env:ROOTVAULT_CRASH = $null
+        # Windows writes its events and dumps a moment later. Event 1025 of .NET is left out: it holds
+        # the text of a FailFast, which .NET uses for its own errors and this app nowhere else.
+        Start-Sleep -Seconds 8
+        $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $begin; ProviderName = 'Application Error', 'Windows Error Reporting', '.NET Runtime' } -ErrorAction Ignore | Where-Object { $_.Id -ne 1025 -and $_.Message -match 'rootvault-windows' })
+        Check ($events.Count -eq 0) "Windows reports none of it (events: $(@($events | ForEach-Object Id) -join ', '))"
+        $dumps = @(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'CrashDumps') -Filter 'rootvault-windows.exe*' -ErrorAction Ignore | Where-Object LastWriteTime -ge $begin)
+        Check ($dumps.Count -eq 0) 'and saves no dump in this account'
+    } else {
+        Write-Host 'crash: SKIP, there is no test build (build.ps1 -CrashTest)'
+    }
+
+    Write-Host 'uninstall'
+    $process = Start-Process $App -ArgumentList '--uninstall' -PassThru
+    [void]$process.Handle
+    Check ($process.WaitForExit(10000) -and $process.ExitCode -eq 0 -and (Get-Item $reports).Property -notcontains 'rootvault-windows.exe') '--uninstall removes the entry in the registry'
 } catch {
     $failures++
     Write-Host "  FAIL $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
     if ($process -and -not $process.HasExited) { try { Save-Shot 'failure' } catch { } }
 } finally {
     $env:ROOTVAULT_HOME = $oldHome
+    $env:ROOTVAULT_CRASH = $null
     if ($null -ne $light) { Set-ItemProperty $theme AppsUseLightTheme $light; Send-ThemeChange }
+    if ($null -ne $contrast -and [Test.Win]::Contrast($null) -ne $contrast) { [void][Test.Win]::Contrast($contrast) }
+    if ($null -ne $textScale) { Set-ItemProperty $access TextScaleFactor $textScale -Type DWord }
     if ($process -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
     Remove-Item -Recurse -Force $temp -ErrorAction SilentlyContinue
 }

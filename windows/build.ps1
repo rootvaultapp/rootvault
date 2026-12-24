@@ -13,7 +13,9 @@ param(
     # The bindings generator; default: $env:UNIFFI_BINDGEN_CS, else the one on PATH.
     [string]$Generator = $env:UNIFFI_BINDGEN_CS,
     # Also build bridge-check.exe into windows/out/bridge-check.
-    [switch]$Checks
+    [switch]$Checks,
+    # For ui-test.ps1 -Crash: an app that crashes on purpose, into windows/out/crash-test.
+    [switch]$CrashTest
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3
@@ -81,6 +83,7 @@ try {
         Remove-Item -Recurse -Force $Output
     }
     $app = @('publish', (Join-Path $PSScriptRoot 'App\App.csproj'), '-c', 'Release', "-p:Version=$appVersion")
+    if ($CrashTest) { Invoke-Tool dotnet ($app + @('-p:CrashTest=true', '-o', (Join-Path $PSScriptRoot 'out\crash-test'))) }
     Invoke-Tool dotnet ($app + @('-o', $Output))
     & (Join-Path $PSScriptRoot 'licenses.ps1') -Output (Join-Path $Output 'licenses')
     if ($Checks) {
