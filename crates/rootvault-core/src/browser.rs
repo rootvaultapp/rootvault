@@ -11,7 +11,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -771,6 +771,7 @@ pub struct Server {
     home: Home,
     stop: Arc<AtomicBool>,
     conns: Arc<Mutex<Connections>>,
+    accepting: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Server {
@@ -785,9 +786,9 @@ impl Server {
             return Err(Error::Exists("another Rootvault already listens for the browser extension".into()));
         }
         let listener = Listener::bind(path)?;
-        let server = Server { path: path.to_path_buf(), home: home.clone(), stop: Arc::new(AtomicBool::new(false)), conns: Arc::default() };
+        let mut server = Server { path: path.to_path_buf(), home: home.clone(), stop: Arc::new(AtomicBool::new(false)), conns: Arc::default(), accepting: None };
         let (stop, conns, home) = (server.stop.clone(), server.conns.clone(), home.clone());
-        std::thread::Builder::new().name("rootvault-browser".into()).spawn(move || {
+        let accepting = std::thread::Builder::new().name("rootvault-browser".into()).spawn(move || {
             loop {
                 // Only connections of this user arrive here; others are an error.
                 let stream = listener.accept();
@@ -806,6 +807,7 @@ impl Server {
                 });
             }
         })?;
+        server.accepting = Some(accepting);
         Ok(server)
     }
 
@@ -846,10 +848,17 @@ impl Drop for Server {
         let connections = self.conns.lock().unwrap();
         self.stop.store(true, Ordering::SeqCst);
         // Wake the accept loop so it sees the stop flag.
-        let _ = Stream::connect(&self.path);
+        let woken = Stream::connect(&self.path).is_ok();
         Listener::remove(&self.path);
         for (_, w) in connections.open.values() {
             let _ = w.lock().unwrap().shutdown(std::net::Shutdown::Both);
+        }
+        drop(connections);
+        // On Windows the name is free once the loop has dropped its listener: until then the
+        // next app would find this one. The deadline only guards against waiting for ever.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while woken && self.accepting.as_ref().is_some_and(|t| !t.is_finished()) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 }
