@@ -2451,7 +2451,8 @@ mod tests {
         if std::env::var_os("RV_PRINT").is_some() {
             eprintln!("{pop}");
         }
-        assert!(pop.contains("a separate unlock secret") && pop.contains("this device has no TPM"), "{pop}");
+        let no_tpm = if cfg!(windows) { "cannot use the TPM on Windows yet" } else { "this device has no TPM" };
+        assert!(pop.contains("a separate unlock secret") && pop.contains(no_tpm), "{pop}");
         assert!(pop.contains("> Bind the keystore to the TPM") && pop.contains("↑/↓ select"), "{pop}");
         // The selection stops at both ends.
         press(&mut t, KeyCode::Up);
@@ -2466,7 +2467,7 @@ mod tests {
         }
         // Without a TPM, choosing the TPM row only explains why.
         choose(&mut t, security::TPM, &[]);
-        assert!(t.status.contains("no TPM"));
+        assert!(t.status.contains(no_tpm), "{}", t.status);
         assert!(matches!(t.mode, Mode::Security(security::TPM)));
 
         // The master password becomes the unlock secret (checked against the chain). A
