@@ -7,9 +7,6 @@
 //! - Credential generator uniformity & CSPRNG.
 //! - TOTP parameter limits and time boundaries.
 
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-
 use rootvault_core::crypto::{self, KdfParams, KdfProfile};
 use rootvault_core::error::Error;
 use rootvault_core::export::{self, ExportFormat, Source};
@@ -320,9 +317,8 @@ fn coverage_export_file_mode_0600_unix() {
     export::write_file(&path, b"test content").unwrap();
 
     // Permissions check
-    let metadata = fs::metadata(&path).unwrap();
-    let mode = metadata.permissions().mode() & 0o777;
-    assert_eq!(mode, 0o600, "export file must be created with mode 0600");
+    #[cfg(unix)]
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&path).unwrap().permissions()) & 0o777, 0o600, "export file must be created with mode 0600");
 
     // Overwrite refusal
     let err = export::write_file(&path, b"new content").unwrap_err();

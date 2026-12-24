@@ -28,14 +28,18 @@ fn both_directions_at_once() {
 
 #[test]
 fn what_was_written_arrives_before_the_end() {
-    let (mut a, mut b) = Stream::pair().unwrap();
-    a.write_all(b"last words").unwrap();
-    a.shutdown(Shutdown::Both).unwrap();
-    b.set_read_timeout(SOON).unwrap();
-    let mut got = String::new();
-    b.read_to_string(&mut got).unwrap();
-    assert_eq!(got, "last words");
-    assert!(b.write_all(b"too late").is_err());
+    // The connecting end first, then the listening end: on Windows they differ.
+    for swap in [false, true] {
+        let (a, b) = Stream::pair().unwrap();
+        let (mut a, mut b) = if swap { (b, a) } else { (a, b) };
+        a.write_all(b"last words").unwrap();
+        a.shutdown(Shutdown::Both).unwrap();
+        b.set_read_timeout(SOON).unwrap();
+        let mut got = String::new();
+        b.read_to_string(&mut got).unwrap();
+        assert_eq!(got, "last words");
+        assert!(b.write_all(b"too late").is_err());
+    }
 }
 
 #[test]

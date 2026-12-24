@@ -150,7 +150,11 @@ fn coverage_local_store_refuses_symlinked_folders() {
     fs::create_dir_all(vault.join("chain")).unwrap();
     fs::create_dir_all(vault.join("keys")).unwrap();
     fs::create_dir_all(vault.join("pending")).unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(&outside, vault.join("snapshots")).unwrap();
+    // A junction does the same and needs no privilege, unlike a symbolic link.
+    #[cfg(windows)]
+    assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).args([vault.join("snapshots"), outside.clone()]).output().unwrap().status.success());
 
     let spec = StoreSpec::local(&vault).unwrap();
 

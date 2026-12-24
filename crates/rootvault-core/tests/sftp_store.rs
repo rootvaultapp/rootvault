@@ -1,6 +1,7 @@
 //! SFTP store against OpenSSH's `sftp-server`, started through a stand-in for `ssh`
 //! (`ROOTVAULT_SSH`). Its own test binary, because it sets an environment variable.
 //! Skipped when `sftp-server` is not installed.
+#![cfg(unix)]
 
 mod common;
 

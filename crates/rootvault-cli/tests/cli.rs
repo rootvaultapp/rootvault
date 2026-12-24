@@ -20,6 +20,8 @@ fn run_env(home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_rootvault"))
         .args(args)
         .env_clear()
+        // Windows needs it to load its network library.
+        .envs(std::env::var_os("SystemRoot").map(|r| ("SystemRoot", r)))
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", home)
         .env("XDG_DATA_HOME", home.join("data"))

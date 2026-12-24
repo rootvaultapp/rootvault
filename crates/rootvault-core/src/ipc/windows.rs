@@ -438,14 +438,15 @@ mod tests {
         assert!(OwnUser::new().unwrap().text().unwrap().starts_with("S-1-5-"));
     }
 
-    /// A pipe someone else could have created: with the default access list and another
-    /// owner. Creating one with a foreign owner needs a privilege, so this checks the owner
-    /// comparison on an object that belongs to the system.
+    /// Creating a pipe with a foreign owner needs a privilege, so this uses a file and a pipe
+    /// of the system. The pipe lets everyone connect: only the owner check refuses it.
     #[test]
     fn foreign_owner_is_refused() {
         let system = std::env::var("SystemRoot").unwrap() + r"\System32\kernel32.dll";
         let file = std::fs::File::open(system).unwrap();
         assert_eq!(check_owner(&OwnedHandle::from(file)).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        let e = Stream::connect(r"\\.\pipe\lsass").err().unwrap();
+        assert_eq!((e.kind(), e.raw_os_error()), (io::ErrorKind::PermissionDenied, None), "{e}");
     }
 
     #[test]
