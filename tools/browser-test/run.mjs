@@ -4,9 +4,10 @@
 // rootvault-native-host, which talks to a test "app" (core example browser_test_server)
 // holding a test vault. Local test pages stand in for websites.
 //
-//   node tools/browser-test/run.mjs [chromium|firefox|zen|all]   (default: all)
-//     Zen: set ROOTVAULT_TEST_ZEN to its program or AppImage; "all" skips it otherwise.
-//   node tools/browser-test/run.mjs desktop
+//   node tools/browser-test/run.mjs [chromium|firefox|zen|edge|all]   (default: all)
+//     ROOTVAULT_TEST_CHROMIUM, _FIREFOX, _ZEN and _EDGE name the programs to use, for
+//     example Chrome for Testing. "all" skips Zen when its variable is not set.
+//   node tools/browser-test/run.mjs desktop      (Linux only)
 //
 // `desktop` runs the real desktop app (debug build) in a hidden KWin (tools/gui-test)
 // with a demo vault and a fake HOME, so the host manifest it writes lands in the
@@ -16,21 +17,29 @@
 // Nothing outside a new temporary directory is touched: the browser profile, the
 // Rootvault home, the native host manifest (and, for Firefox-based browsers, HOME) all
 // live there, and it is removed at the end (ROOTVAULT_TEST_KEEP=1 keeps it).
+//
+// On Windows the browsers find the host through the registry, so there the test installs a
+// copy of the host with its own `--install`, and windows.mjs puts the registration of this
+// user back at the end. "all" runs the browsers it finds. It also tests what depends on the
+// system there: a restarted app, "Start Rootvault", and that no host process is left.
 
 import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, openSync } from "node:fs";
+import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, openSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
+import { PROFILE, WINDOWS, forgetProfile, guardRegistration, installed, isRunning, killTree, processesOf } from "./windows.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const HOST_NAME = "io.github.rootvaultapp.rootvault";
 const FIREFOX_ID = "rootvault@rootvaultapp.github.io";
 const CHROMIUM_ID = "gdoefenklgcpeddemhaknmaimgfbdddl";
 const FIXED_UUID = "5d1f4c2a-8e0b-4b8e-9c55-7a1d2f3e4b6c";
-const ZEN = process.env.ROOTVAULT_TEST_ZEN || "zen-browser";
+const EXE = WINDOWS ? ".exe" : "";
+/** The browsers' registry keys that `rootvault-native-host --install` writes on Windows. */
+const HOST_KEYS = ["Mozilla", "Google\\Chrome", "Chromium", "Microsoft\\Edge"].map((b) => `HKCU\\Software\\${b}\\NativeMessagingHosts`);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -54,11 +63,24 @@ async function until(f, what, ms = 15000) {
   throw new Error(`timed out waiting for ${what} (last: ${last instanceof Error ? last.message : JSON.stringify(last)})`);
 }
 
+/** The program of a browser: from its variable, else the usual one (null: not found). */
+function program(name) {
+  const chosen = process.env[`ROOTVAULT_TEST_${name.toUpperCase()}`];
+  if (chosen) return chosen;
+  if (WINDOWS) return installed(name);
+  return { chromium: "chromium", firefox: "firefox", zen: "zen-browser", edge: "microsoft-edge" }[name];
+}
+
 // ---------------------------------------------------------------- build
+
+/** Cargo's folder for debug builds; `target/` unless the user's configuration moves it. */
+let built;
 
 function buildAll() {
   console.log("building extension (test build), native host, test server…");
-  execFileSync("node", ["build.mjs", "--test"], { cwd: join(ROOT, "browser"), stdio: "inherit" });
+  const { target_directory } = JSON.parse(execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps"], { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "inherit"] }));
+  built = join(target_directory, "debug");
+  execFileSync(process.execPath, ["build.mjs", "--test"], { cwd: join(ROOT, "browser"), stdio: "inherit" });
   execFileSync("cargo", ["build", "-q", "-p", "rootvault-native-host", "--bin", "rootvault-native-host", "-p", "rootvault-core", "--example", "browser_test_server"], { cwd: ROOT, stdio: "inherit" });
 }
 
@@ -94,7 +116,7 @@ class App {
   constructor(home, port) {
     this.lines = [];
     this.waiters = [];
-    const bin = join(ROOT, "target/debug/examples/browser_test_server");
+    const bin = join(built, `examples/browser_test_server${EXE}`);
     this.proc = spawn(bin, [String(port)], { env: { ...process.env, ROOTVAULT_HOME: home }, stdio: ["pipe", "pipe", "inherit"] });
     createInterface({ input: this.proc.stdout }).on("line", (l) => {
       const v = JSON.parse(l);
@@ -136,19 +158,46 @@ class App {
 
 // ---------------------------------------------------------------- drivers
 
+/** Windows: the browser processes still to end, also when the test is interrupted. */
+const started = new Set();
+/** A process that ended is forgotten at once: Windows may give its number to another one. */
+function track(proc) {
+  started.add(proc.pid);
+  proc.on("exit", () => started.delete(proc.pid));
+}
+/** Windows: the folder with the installed host and the app that the host starts. */
+let programs = null;
+function endPrograms() {
+  if (programs) for (const p of ["rootvault-windows.exe", "rootvault-native-host.exe"]) processesOf(join(programs, p)).forEach(killTree);
+  programs = null;
+}
+
+/**
+ * Close a browser on Windows as a user does. Ending its process, as on Linux, is no request
+ * there but a kill, which would leave Firefox's own child processes running.
+ */
+async function endBrowser(browser, close, pid) {
+  await Promise.race([browser.cmd(close).catch(() => {}), sleep(5000)]);
+  const closed = await until(() => !isRunning(pid), "the browser to close", 15000).catch(() => false);
+  check(closed, "the browser closes");
+  if (!closed) killTree(pid);
+  started.delete(pid);
+}
+
 /** Chromium over the DevTools protocol. */
 class Cdp {
-  static async launch(tmp, env, profile = join(tmp, "chromium")) {
+  static async launch(tmp, env, binary, profile = join(tmp, "chromium")) {
+    if (WINDOWS) return Cdp.launchWithPipe(env, binary, profile);
     if (!existsSync(join(profile, "NativeMessagingHosts", `${HOST_NAME}.json`))) {
       mkdirSync(join(profile, "NativeMessagingHosts"), { recursive: true });
       writeFileSync(
         join(profile, "NativeMessagingHosts", `${HOST_NAME}.json`),
-        JSON.stringify({ name: HOST_NAME, description: "test", path: join(ROOT, "target/debug/rootvault-native-host"), type: "stdio", allowed_origins: [`chrome-extension://${CHROMIUM_ID}/`] }),
+        JSON.stringify({ name: HOST_NAME, description: "test", path: join(built, "rootvault-native-host"), type: "stdio", allowed_origins: [`chrome-extension://${CHROMIUM_ID}/`] }),
       );
     }
     const ext = join(ROOT, "browser/dist-test/chromium");
     const proc = spawn(
-      "chromium",
+      binary,
       ["--headless=new", `--user-data-dir=${profile}`, "--remote-debugging-port=0", `--load-extension=${ext}`, `--disable-extensions-except=${ext}`, "--no-first-run", "--no-default-browser-check", "--disable-gpu", "about:blank"],
       { env, stdio: ["ignore", "ignore", "pipe"] },
     );
@@ -161,36 +210,84 @@ class Cdp {
       });
       proc.on("exit", () => rej(new Error("chromium exited: " + err.slice(-500))));
     });
-    const d = new Cdp(proc, new WebSocket(ws));
-    await new Promise((r) => d.ws.addEventListener("open", r));
-    d.extBase = `chrome-extension://${CHROMIUM_ID}/`;
-    // The extension's worker has to be up before its pages answer.
-    await until(async () => (await d.cmd("Target.getTargets")).targetInfos.some((t) => t.url.startsWith(d.extBase)), "the extension to load");
+    const socket = new WebSocket(ws);
+    const d = new Cdp(proc, (text) => socket.send(text));
+    socket.addEventListener("message", (e) => d.receive(e.data));
+    await new Promise((r) => socket.addEventListener("open", r));
+    await d.extensionLoaded();
     return d;
   }
-  constructor(proc, ws) {
+  /**
+   * Google's and Microsoft's own builds ignore --load-extension (Chrome since 137). The
+   * DevTools protocol can load an extension instead, but only over a pipe.
+   */
+  static async launchWithPipe(env, binary, profile) {
+    const proc = spawn(
+      binary,
+      [
+        "--headless=new", `--user-data-dir=${profile}`, `--profile-directory=${PROFILE}`, "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
+        "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--disable-sync",
+        // No sign-in with the Windows account (Edge), no search for devices in the network,
+        // about which the Windows firewall would ask.
+        "--disable-features=msImplicitSignin,MediaRouter,DialMediaRouteProvider", "about:blank",
+      ],
+      { env, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] },
+    );
+    track(proc);
+    const [, , , input, output] = proc.stdio;
+    // Writing to a browser that ended: the pending command reports it.
+    input.on("error", () => {});
+    const d = new Cdp(proc, (text) => input.write(text + "\0"));
+    let rest = "";
+    output.setEncoding("utf8");
+    output.on("data", (data) => {
+      const messages = (rest + data).split("\0");
+      rest = messages.pop();
+      for (const m of messages) d.receive(m);
+    });
+    proc.on("error", (e) => d.fail(e));
+    proc.on("exit", (code) => d.fail(new Error(`${binary} ended (${code})`)));
+    const { id } = await d.cmd("Extensions.loadUnpacked", { path: join(ROOT, "browser/dist-test/chromium") });
+    if (id !== CHROMIUM_ID) throw new Error(`the extension has the id ${id}`);
+    await d.extensionLoaded();
+    return d;
+  }
+  constructor(proc, send) {
     this.proc = proc;
-    this.ws = ws;
+    this.send = send;
     this.id = 0;
     this.pending = new Map();
-    ws.addEventListener("message", (e) => {
-      const m = JSON.parse(e.data);
-      const p = this.pending.get(m.id);
-      if (p) {
-        this.pending.delete(m.id);
-        m.error ? p.rej(new Error(m.error.message)) : p.res(m.result);
-      }
-    });
+    this.extBase = `chrome-extension://${CHROMIUM_ID}/`;
+  }
+  /** The extension's worker has to be up before its pages answer. */
+  async extensionLoaded() {
+    await until(async () => (await this.cmd("Target.getTargets")).targetInfos.some((t) => t.url.startsWith(this.extBase)), "the extension to load");
+  }
+  receive(text) {
+    const m = JSON.parse(text);
+    const p = this.pending.get(m.id);
+    if (p) {
+      this.pending.delete(m.id);
+      m.error ? p.rej(new Error(m.error.message)) : p.res(m.result);
+    }
+  }
+  /** The browser is gone: nothing answers the commands under way. */
+  fail(error) {
+    for (const p of this.pending.values()) p.rej(error);
+    this.pending.clear();
   }
   cmd(method, params = {}, sessionId) {
     const id = ++this.id;
-    this.ws.send(JSON.stringify({ id, method, params, sessionId }));
-    return new Promise((res, rej) => this.pending.set(id, { res, rej }));
+    return new Promise((res, rej) => {
+      this.pending.set(id, { res, rej });
+      this.send(JSON.stringify({ id, method, params, sessionId }));
+    });
   }
   async open(url) {
     const { targetId } = await this.cmd("Target.createTarget", { url });
     const { sessionId } = await this.cmd("Target.attachToTarget", { targetId, flatten: true });
-    await until(async () => (await this.evalIn({ sessionId }, "document.readyState")) === "complete", `${url} to load`);
+    // A new tab first holds an empty page, which is "complete" too.
+    await until(() => this.evalIn({ sessionId }, `location.href !== "about:blank" && document.readyState === "complete"`), `${url} to load`);
     return { sessionId, targetId };
   }
   async evalIn(h, expression) {
@@ -206,6 +303,7 @@ class Cdp {
     await this.cmd("Target.closeTarget", { targetId: h.targetId }).catch(() => {});
   }
   async quit() {
+    if (WINDOWS) return endBrowser(this, "Browser.close", this.proc.pid);
     this.proc.kill();
   }
 }
@@ -224,21 +322,28 @@ class Bidi {
         `user_pref("datareporting.policy.dataSubmissionEnabled", false);`,
         `user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);`,
         `user_pref("browser.startup.homepage_override.mstone", "ignore");`,
+        // Windows: a new profile may add Firefox to the programs started at login and to the
+        // Start menu.
+        `user_pref("browser.startup.windowsLaunchOnLogin.enabled", false);`,
+        `user_pref("browser.startup.windowsLaunchOnLogin.alreadyApplied", true);`,
+        `user_pref("browser.privacySegmentation.createdShortcut", true);`,
+        `user_pref("browser.shell.customIcon.perUserStartMenuShortcutCreated", true);`,
       ].join("\n"),
     );
-    // Firefox and Zen read ~/.mozilla/native-messaging-hosts.
-    const manifest = JSON.stringify({ name: HOST_NAME, description: "test", path: join(ROOT, "target/debug/rootvault-native-host"), type: "stdio", allowed_extensions: [FIREFOX_ID] });
+    // Firefox and Zen read ~/.mozilla/native-messaging-hosts (on Windows the registry).
+    const manifest = JSON.stringify({ name: HOST_NAME, description: "test", path: join(built, "rootvault-native-host"), type: "stdio", allowed_extensions: [FIREFOX_ID] });
     // ROOTVAULT_TEST_MANIFEST_DIRS (comma-separated) checks which folder a browser reads.
-    const dirs = process.env.ROOTVAULT_TEST_MANIFEST_DIRS?.split(",") ?? [".mozilla/native-messaging-hosts"];
+    const dirs = WINDOWS ? [] : process.env.ROOTVAULT_TEST_MANIFEST_DIRS?.split(",") ?? [".mozilla/native-messaging-hosts"];
     for (const dir of dirs) {
       mkdirSync(join(fakeHome, dir), { recursive: true });
       writeFileSync(join(fakeHome, dir, `${HOST_NAME}.json`), manifest);
     }
     const proc = spawn(binary, ["--headless", "--no-remote", "--remote-debugging-port", "0", "--profile", profile, "about:blank"], {
       // System access: BiDi may then run scripts in the extension's own pages (throwaway profile only).
-      env: { ...env, HOME: fakeHome, MOZ_HEADLESS: "1", MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" },
+      env: { ...env, ...(WINDOWS ? {} : { HOME: fakeHome }), MOZ_HEADLESS: "1", MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" },
       stdio: ["ignore", "pipe", "pipe"],
     });
+    if (WINDOWS) track(proc);
     const url = await new Promise((res, rej) => {
       let out = "";
       const on = (d) => {
@@ -252,7 +357,10 @@ class Bidi {
     });
     const d = new Bidi(proc, new WebSocket(`${url}/session`));
     await new Promise((r) => d.ws.addEventListener("open", r));
-    await d.cmd("session.new", { capabilities: {} });
+    const { capabilities } = await d.cmd("session.new", { capabilities: {} });
+    // On Windows the program that was started may be a launcher that starts the browser.
+    d.pid = capabilities["moz:processID"] ?? proc.pid;
+    if (WINDOWS) started.add(d.pid);
     await d.cmd("webExtension.install", { extensionData: { type: "path", path: join(ROOT, "browser/dist-test/firefox") } });
     d.extBase = `moz-extension://${FIXED_UUID}/`;
     return d;
@@ -320,6 +428,7 @@ class Bidi {
     await this.cmd("browsingContext.close", { context: h.context }).catch(() => {});
   }
   async quit() {
+    if (WINDOWS) return endBrowser(this, "browser.close", this.pid);
     this.proc.kill();
   }
 }
@@ -373,7 +482,8 @@ async function scenario(b, app, web) {
   const asked = await app.next((v) => v.pair, "a pairing request");
   check(asked.allowed, "pairing allowed in the app");
   await until(async () => (await text(b, popup)).includes("Test vault"), "the vault screen");
-  const shown = await text(b, popup);
+  // The list comes after the rest of the screen.
+  const shown = await until(async () => [await text(b, popup)].find((t) => t.includes("Test Login")), "the list");
   check(shown.includes("Test Login") && !shown.includes("Other Site"), "matches list only the login for this site");
 
   // Fill.
@@ -497,6 +607,70 @@ async function scenario(b, app, web) {
   await b.close(helper);
 }
 
+// ---------------------------------------------------------------- Windows
+
+/** Install a copy of the host as a user would, and return its folder. */
+function installHost(tmp, home) {
+  const dir = join(tmp, "program");
+  const host = join(dir, "rootvault-native-host.exe");
+  mkdirSync(dir);
+  programs = dir;
+  copyFileSync(join(built, "rootvault-native-host.exe"), host);
+  execFileSync(host, ["--install"], { env: { ...process.env, ROOTVAULT_HOME: home }, stdio: ["ignore", "ignore", "inherit"] });
+  return dir;
+}
+
+function uninstallHost(dir, home) {
+  const out = execFileSync(join(dir, "rootvault-native-host.exe"), ["--uninstall"], { env: { ...process.env, ROOTVAULT_HOME: home }, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+  // Also shows when the host writes a key that this test does not save and restore.
+  const want = HOST_KEYS.map((k) => `removed ${k}\\${HOST_NAME}`);
+  check(out.trim().split(/\r?\n/).sort().join() === want.sort().join(), "the host removes its registration");
+}
+
+/** The app stops, comes back, and is started from the popup. Returns the last app's process. */
+async function appScenario(b, app, restart, web, dir) {
+  const helper = await b.open(`${b.extBase}options.html`);
+  const loginUrl = `${web}/login`;
+  const login = await b.open(loginUrl);
+  const popup = await popupFor(b, helper, loginUrl);
+  const shows = (what, ms) =>
+    until(async () => (await text(b, popup)).includes(what), `"${what}"`, ms).catch(async (e) => {
+      throw new Error(`${e.message}; the popup shows: ${JSON.stringify(await text(b, popup))}`);
+    });
+  await shows("Test vault");
+  check(processesOf(join(dir, "rootvault-native-host.exe")).length === 1, "the browser runs one native host");
+  await app.stop();
+  await shows("Rootvault is closed");
+  check(true, "the popup notices that the app ended");
+  app = await restart();
+  await b.evalIn(popup, "location.reload()");
+  await shows("Test vault");
+  check(true, "the browser stays paired when the app comes back");
+  await app.stop();
+  await shows("Rootvault is closed");
+
+  await clickText(b, popup, "Start Rootvault");
+  await shows("the Rootvault app for Windows is not installed");
+  check(true, "Start Rootvault says that no desktop app is installed");
+  const desktop = join(dir, "rootvault-windows.exe");
+  copyFileSync(join(built, "examples", "browser_test_server.exe"), desktop);
+  await clickText(b, popup, "Start Rootvault");
+  await shows("Test vault", 30000);
+  check(true, "Start Rootvault starts the desktop app next to the host");
+  await b.close(login);
+  return desktop;
+}
+
+/** After the browser closed: its host has to be gone and the app it started still there. */
+async function leftovers(dir, desktop) {
+  const host = join(dir, "rootvault-native-host.exe");
+  const gone = await until(() => processesOf(host).length === 0, "the native host to end", 5000).catch(() => false);
+  check(gone, "no native host is left after the browser closed");
+  if (!desktop) return;
+  await sleep(3000);
+  check(processesOf(desktop).length === 1, "the app started from the popup outlives the browser");
+}
+
 // ---------------------------------------------------------------- the real desktop app
 
 async function desktopScenario(b, web) {
@@ -590,7 +764,7 @@ async function runDesktop() {
       if (attempt === 3) throw new Error("the desktop app did not start in the hidden KWin (3 tries)");
     }
     check(true, "the desktop app wrote the host manifest");
-    browser = await Cdp.launch(tmp, { ...process.env, ROOTVAULT_HOME: home }, chromeProfile);
+    browser = await Cdp.launch(tmp, { ...process.env, ROOTVAULT_HOME: home }, program("chromium"), chromeProfile);
     await desktopScenario(browser, base);
   } catch (e) {
     failures++;
@@ -607,35 +781,66 @@ async function runDesktop() {
 // ---------------------------------------------------------------- main
 
 async function runOne(name) {
-  console.log(`\n== ${name}`);
+  const binary = program(name);
+  console.log(`\n== ${name}${WINDOWS ? ` (${binary})` : ""}`);
+  if (!binary) {
+    failures++;
+    return console.log(`  FAIL ${name} not found; set ROOTVAULT_TEST_${name.toUpperCase()}`);
+  }
   const tmp = mkdtempSync(join(tmpdir(), "rootvault-browser-test-"));
   const home = join(tmp, "rootvault-home");
   const web = await pages();
   const base = `http://127.0.0.1:${web.address().port}`;
-  const app = new App(home, web.address().port);
+  const start = async () => {
+    const a = new App(home, web.address().port);
+    await a.next((v) => v.ready, "ready");
+    return a;
+  };
+  let app;
   let browser;
+  let hostDir;
+  let desktop;
   try {
-    await app.next((v) => v.ready, "ready");
-    const env = { ...process.env, ROOTVAULT_HOME: home };
-    if (name === "chromium") browser = await Cdp.launch(tmp, env);
-    else browser = await Bidi.launch(tmp, env, name === "zen" ? ZEN : "firefox");
+    app = await start();
+    // The variable is for the app that "Start Rootvault" starts (Windows).
+    const env = { ...process.env, ROOTVAULT_HOME: home, ROOTVAULT_TEST_LAUNCHED_PORT: String(web.address().port) };
+    if (WINDOWS) hostDir = installHost(tmp, home);
+    const chromium = name === "chromium" || name === "edge";
+    browser = await (chromium ? Cdp : Bidi).launch(tmp, env, binary);
     await scenario(browser, app, base);
+    if (WINDOWS) desktop = await appScenario(browser, app, async () => (app = await start()), base, hostDir);
   } catch (e) {
     failures++;
     console.log(`  FAIL ${e.stack ?? e}`);
   } finally {
     await browser?.quit();
-    await app.stop();
+    // Of a browser that did not get as far as answering.
+    started.forEach(killTree);
+    if (browser && hostDir) await leftovers(hostDir, desktop);
+    await app?.stop();
+    if (hostDir) uninstallHost(hostDir, home);
+    endPrograms();
     web.close();
     await sleep(300);
     if (process.env.ROOTVAULT_TEST_KEEP) console.log(`  kept ${tmp}`);
-    else rmSync(tmp, { recursive: true, force: true });
+    // Windows deletes a file only once the last program closed it.
+    else rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   }
 }
 
 const which = process.argv[2] ?? "all";
+if (WINDOWS && which === "desktop") throw new Error("the desktop test runs on Linux only");
 buildAll();
+if (WINDOWS) {
+  process.on("exit", () => {
+    started.forEach(killTree);
+    endPrograms();
+    forgetProfile();
+  });
+  guardRegistration(HOST_KEYS, HOST_NAME);
+}
+const all = WINDOWS ? ["firefox", "chromium", "edge", "zen"].filter(program) : ["chromium", "firefox", ...(process.env.ROOTVAULT_TEST_ZEN ? ["zen"] : [])];
 if (which === "desktop") await runDesktop();
-else for (const n of which === "all" ? ["chromium", "firefox", ...(process.env.ROOTVAULT_TEST_ZEN ? ["zen"] : [])] : [which]) await runOne(n);
+else for (const n of which === "all" ? all : [which]) await runOne(n);
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

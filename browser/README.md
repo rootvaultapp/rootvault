@@ -39,4 +39,6 @@ Open <https://rootvault.sprei.cloud/browser/> and click *Install*. The add-on is
 
 ## End-to-end tests
 
-`node tools/browser-test/run.mjs [chromium|firefox|zen|all]` runs the test build (`npm run build -- --test`, in `dist-test/`) in a headless browser with a throwaway profile, against the real native host and a test vault served by `cargo run -p rootvault-core --example browser_test_server`. Nothing outside a temporary directory is touched.
+`node tools/browser-test/run.mjs [chromium|firefox|zen|edge|all]` runs the test build (`npm run build -- --test`, in `dist-test/`) in a headless browser with a throwaway profile, against the real native host and a test vault served by `cargo run -p rootvault-core --example browser_test_server`. Nothing outside a temporary directory is touched.
+
+On Windows the browsers find the host only through the registry, so the test registers its own copy with `--install` and then puts the earlier registration of your account back, also after Ctrl+C. If the test was killed, the next run does that first. `ROOTVAULT_TEST_CHROMIUM`, `_FIREFOX`, `_ZEN` and `_EDGE` name the program to test, for example an unpacked [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/).

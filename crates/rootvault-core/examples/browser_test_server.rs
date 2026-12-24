@@ -8,6 +8,10 @@
 //! Prints one JSON line per thing the app would show (`ready`, `pair`, `copy`, `unlock`,
 //! `changed`). Reads commands from standard input: `lock`, `unlock`, `deny` (refuse the
 //! next pairings), `allow`, `dump` (print the logins with their passwords).
+//!
+//! A copy named like the desktop app stands in for it when the extension starts the app:
+//! the native host starts it without arguments and input, so the port comes from
+//! `ROOTVAULT_TEST_LAUNCHED_PORT`, and it runs until the test ends it.
 
 use std::io::BufRead;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,7 +61,9 @@ impl Frontend for Test {
 }
 
 fn main() {
-    let port: u16 = std::env::args().nth(1).and_then(|p| p.parse().ok()).expect("usage: browser_test_server <web port>");
+    let argument = std::env::args().nth(1);
+    let launched = argument.is_none();
+    let port: u16 = argument.or_else(|| std::env::var("ROOTVAULT_TEST_LAUNCHED_PORT").ok()).and_then(|p| p.parse().ok()).expect("usage: browser_test_server <web port>");
     let home = Home::from_env().unwrap();
     assert!(std::env::var_os("ROOTVAULT_HOME").is_some(), "set ROOTVAULT_HOME to a test directory");
     let profile = KdfProfile::insecure_test();
@@ -93,6 +99,9 @@ fn main() {
     let test = Arc::new(Test { session: Mutex::new(Some(session)), parked: Mutex::new(None), allow: AtomicBool::new(true) });
     let server = Server::start(&home, test.clone()).unwrap();
     say(json!({ "ready": server.path() }));
+    while launched {
+        std::thread::park();
+    }
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         match line.trim() {
