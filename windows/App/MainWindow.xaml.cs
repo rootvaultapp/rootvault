@@ -17,6 +17,8 @@ internal sealed partial class MainWindow : Window
     private readonly SecretClipboard clipboard;
     private readonly DispatcherQueueTimer clearing;
     private readonly SessionWatch session;
+    // Made here: with Native AOT, AppWindow.Presenter comes back as its base type only.
+    private readonly OverlappedPresenter presenter = OverlappedPresenter.Create();
     private bool locked = true;
 
     internal MainWindow(Home home)
@@ -31,11 +33,9 @@ internal sealed partial class MainWindow : Window
         var settings = Settings.Load(home);
         var scale = GetDpiForWindow(handle) / 96.0;
         AppWindow.Resize(new SizeInt32((int)(settings.Width * scale), (int)(settings.Height * scale)));
-        if (AppWindow.Presenter is OverlappedPresenter presenter)
-        {
-            presenter.PreferredMinimumWidth = (int)(640 * scale);
-            presenter.PreferredMinimumHeight = (int)(440 * scale);
-        }
+        presenter.PreferredMinimumWidth = (int)(640 * scale);
+        presenter.PreferredMinimumHeight = (int)(440 * scale);
+        AppWindow.SetPresenter(presenter);
 
         worker = new VaultWorker(home.Path);
         clipboard = new SecretClipboard(handle);
@@ -52,7 +52,7 @@ internal sealed partial class MainWindow : Window
 
     internal void BringToFront()
     {
-        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter) presenter.Restore();
+        if (presenter.State == OverlappedPresenterState.Minimized) presenter.Restore();
         AppWindow.Show();
         SetForegroundWindow(handle);
     }

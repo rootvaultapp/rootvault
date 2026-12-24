@@ -7,6 +7,7 @@ public partial class App : Application
     private readonly Home home;
     private readonly EventWaitHandle show;
     private MainWindow? window;
+    private RegisteredWaitHandle? waiting; // The garbage collector would end the wait without it.
 
     internal App(Home home, EventWaitHandle show)
     {
@@ -26,6 +27,6 @@ public partial class App : Application
     {
         window = new MainWindow(home);
         window.Activate();
-        ThreadPool.RegisterWaitForSingleObject(show, (_, _) => window.DispatcherQueue.TryEnqueue(window.BringToFront), null, Timeout.Infinite, executeOnlyOnce: false);
+        waiting = ThreadPool.RegisterWaitForSingleObject(show, (_, _) => window.DispatcherQueue.TryEnqueue(window.BringToFront), null, Timeout.Infinite, executeOnlyOnce: false);
     }
 }
