@@ -13,6 +13,7 @@ pub mod export;
 pub mod flows;
 pub mod audit;
 pub mod gc;
+pub mod gui_settings;
 pub mod inject;
 pub mod ipc;
 pub mod generator;

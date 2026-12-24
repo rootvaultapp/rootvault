@@ -4494,7 +4494,6 @@ dependencies = [
  "ksni",
  "rootvault-core",
  "serde",
- "serde_json",
  "tempfile",
  "wl-clipboard-rs",
  "zbus",

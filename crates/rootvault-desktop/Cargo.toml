@@ -11,7 +11,6 @@ futures-lite = "2.6.1"
 ksni = { version = "0.3.7", default-features = false, features = ["blocking", "async-io"] }
 rootvault-core = { version = "0.1.0", path = "../rootvault-core" }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
 wl-clipboard-rs = "0.9.5"
 zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
 zeroize = "1.9.1"
