@@ -1,0 +1,3 @@
+# The same bytes on every system: tests and included files compare them.
+* text=auto eol=lf
+*.bat -text
