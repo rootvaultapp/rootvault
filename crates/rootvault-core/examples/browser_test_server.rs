@@ -99,8 +99,10 @@ fn main() {
     let test = Arc::new(Test { session: Mutex::new(Some(session)), parked: Mutex::new(None), allow: AtomicBool::new(true) });
     let server = Server::start(&home, test.clone()).unwrap();
     say(json!({ "ready": server.path() }));
-    while launched {
-        std::thread::park();
+    if launched {
+        loop {
+            std::thread::park();
+        }
     }
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
