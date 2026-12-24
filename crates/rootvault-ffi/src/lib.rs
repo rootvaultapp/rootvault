@@ -20,6 +20,8 @@ use rootvault_core::vault::{self as core_vault, ForkChoice, Status, UnlockLink};
 use rootvault_core::{App, Error, Home, Session};
 use zeroize::Zeroizing;
 
+#[cfg(windows)]
+mod desktop;
 mod generator;
 mod tls;
 
