@@ -24,6 +24,7 @@ cargo test --locked --workspace
 | --- | --- |
 | Desktop interaction | [GUI test rig](tools/gui-test/README.md) |
 | Android and autofill | [Android build and emulator tests](android/README.md) |
+| Windows app (trial) | [Windows build and tests](windows/README.md) |
 | Browser extension | [Build, unit tests and end-to-end tests](browser/README.md) |
 | Cloud sync | [Two-device tests](docs/test-stores.md) on dedicated infrastructure |
 

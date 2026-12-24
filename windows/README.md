@@ -1,6 +1,6 @@
 # Rootvault for Windows (trial)
 
-A trial of a native Windows app: C# and WinUI 3 on the Rust core, through the same bridge as the Android app (`crates/rootvault-ffi`, UniFFI). It is meant to answer whether this way works, and to be the start of the real app if it does. **It is not a finished app, and nobody has reviewed it.**
+A trial of a native Windows app: C# and WinUI 3 on the Rust core, through the same bridge as the Android app (`crates/rootvault-ffi`, UniFFI). It is meant to answer whether this way works, and to be the start of the real app if it does. **It is not a finished app, and no human has reviewed it.**
 
 It opens a vault that is already set up on this computer, lists and searches its items, and shows and copies their values. It changes nothing in a vault and does not sync: it shows this computer's copy as it is. Create or join a vault with `rootvault-tui` or `rootvault`.
 
@@ -46,7 +46,7 @@ powershell -ExecutionPolicy Bypass -File windows\ui-test.ps1
 
 ## Security notes
 
-* **C# strings cannot be erased.** The password box hands out a string, and so does the bridge for a value that is shown or copied. The app asks for a secret only when the user shows or copies it, drops it on hide and lock, and runs the garbage collector after a lock. Copies can still stay in memory until it is used again. The buffers in which the bridge moves values are not overwritten either (the same on Android).
+* **C# strings cannot be erased.** The password box hands out a string, and so does the bridge for a value that is shown or copied. The app asks for a secret only when the user shows or copies it, drops it on hide and lock, and runs the garbage collector after a lock. That does not get everything: in a test, after unlocking, showing one password and locking, one copy each of the master password and of the shown password was still in the memory of the app (as text of C# or WinUI), and none of values that were not shown. The bridge does not overwrite the buffers in which it moves values either (the same on Android).
 * **The clipboard.** Copied values are marked so that Windows keeps them out of the clipboard history and the cloud clipboard. They are cleared after `clipboard_seconds` in `gui.json` (default 30, 0 = never), and on lock and quit, unless something else was copied since. After a crash they stay. Any program of the same user can read the clipboard.
 * **Locking.** With the Lock button (Ctrl+L), when Windows is locked (unless `lock_on_screen_lock` is off), when the computer goes to sleep, and after an internal error. There is **no lock after a time without input yet**, whatever `gui.json` says.
 * **Crash reports.** The app tells Windows to leave the heap out of its crash reports. A report still holds the threads' stacks, and Windows may send it to Microsoft, depending on the user's settings.
