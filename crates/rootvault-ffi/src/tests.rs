@@ -350,6 +350,9 @@ struct FakeFolder {
     unplugged: Mutex<std::collections::HashSet<String>>,
 }
 
+/// What the host path follows. On Windows the path starts with a drive letter, so the slash
+/// after the host name belongs to the prefix.
+const FAKE: &str = if cfg!(windows) { "content://fake/" } else { "content://fake" };
 const UNPLUGGED: &str = "[rootvault-folder:removed] The vault folder is on a USB stick that is not connected.";
 
 impl FakeFolder {
@@ -357,7 +360,7 @@ impl FakeFolder {
         if self.unplugged.lock().unwrap().iter().any(|u| uri.starts_with(u.as_str())) {
             return Err(RvError::Offline { msg: UNPLUGGED.into() });
         }
-        let p = std::path::PathBuf::from(uri.strip_prefix("content://fake").expect("fake uri"));
+        let p = std::path::PathBuf::from(uri.strip_prefix(FAKE).expect("fake uri"));
         if !p.is_dir() {
             return Err(RvError::Offline { msg: "[rootvault-folder:missing] Rootvault can't find the vault folder.".into() });
         }
@@ -412,7 +415,7 @@ fn fake_folder() -> Arc<FakeFolder> {
 }
 
 fn fake_uri(p: &std::path::Path) -> String {
-    format!("content://fake{}", p.display())
+    format!("{FAKE}{}", p.display().to_string().replace('\\', "/"))
 }
 
 #[test]

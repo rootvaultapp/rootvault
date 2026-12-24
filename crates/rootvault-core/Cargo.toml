@@ -28,14 +28,31 @@ url = "2.5.7"
 regex = "1.13.1"
 percent-encoding = "2.3.2"
 quick-xml = "0.41"
-tss-esapi = { version = "7.7.0", optional = true }
 zeroize = "1.9.1"
 russh = { version = "0.65.4", default-features = false, features = ["ring"] }
 tokio = { version = "1.54.1", default-features = false, features = ["rt", "net", "time", "io-util"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+tss-esapi = { version = "7.7.0", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_ErrorReporting",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+] }
+
 [features]
 default = []
 # TPM 2.0 keystore binding; needs the tpm2-tss system libraries (libtss2-esys, -tctildr).
+# Has an effect on Linux only.
 tpm = ["dep:tss-esapi"]
 
 [dev-dependencies]

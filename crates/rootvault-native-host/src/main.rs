@@ -1,6 +1,6 @@
 //! `rootvault-native-host`: the browser starts it for the Rootvault extension and talks to
 //! it over native messaging (standard input and output). It relays every message to the
-//! desktop app's socket and the app's answers and events back (design.md §15). It opens
+//! desktop app's socket (a named pipe on Windows) and the app's answers and events back (design.md §15). It opens
 //! no vault and holds no keys; by itself it only answers `status` while the app does not
 //! run and starts the app on `launch`.
 //!
@@ -10,14 +10,15 @@
 use std::collections::HashMap;
 use std::io::{self, Write};
 use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use rootvault_core::Home;
 use rootvault_core::browser::{self, read_message, write_message};
+use rootvault_core::desktop_app;
+use rootvault_core::ipc::Stream;
 use serde_json::{Value, json};
 
 /// The id of the `hello` the host sends by itself after reconnecting; its answer is not
@@ -44,7 +45,14 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Some("--help" | "-h") => {
-            println!("rootvault-native-host: started by the browser for the Rootvault extension.\n  --install    write the host manifests: the shared Firefox one, the Chromium-based browsers found\n               and the folders added in Rootvault's settings\n  --uninstall  remove them");
+            println!(
+                "rootvault-native-host: started by the browser for the Rootvault extension.\n  --install    {}\n  --uninstall  remove them",
+                if cfg!(windows) {
+                    "register the host for the browsers (in the registry of this user), also for the keys\n               added in Rootvault's settings"
+                } else {
+                    "write the host manifests: the shared Firefox one, the Chromium-based browsers found\n               and the folders added in Rootvault's settings"
+                }
+            );
             return ExitCode::SUCCESS;
         }
         // Browsers pass the manifest path and the extension's id or origin.
@@ -107,7 +115,7 @@ impl Auth {
 /// The connection to the app, made on the first request and again after the app restarted.
 struct Link {
     socket: PathBuf,
-    conn: Option<(UnixStream, JoinHandle<()>)>,
+    conn: Option<(Stream, JoinHandle<()>)>,
     auth: Arc<Mutex<Auth>>,
 }
 
@@ -116,7 +124,7 @@ impl Link {
         if self.conn.is_some() {
             return Ok(());
         }
-        let mut stream = UnixStream::connect(&self.socket)?;
+        let mut stream = Stream::connect(&self.socket)?;
         let reader = stream.try_clone()?;
         if let Some(hello) = &self.auth.lock().unwrap().hello {
             write_message(&mut stream, &serde_json::to_vec(hello).expect("JSON serializes"))?;
@@ -149,7 +157,7 @@ impl Link {
 }
 
 /// Pass the app's answers and events to the browser until the app closes the socket.
-fn pass_back(mut reader: UnixStream, out: &Mutex<impl Write>, auth: &Mutex<Auth>) {
+fn pass_back(mut reader: Stream, out: &Mutex<impl Write>, auth: &Mutex<Auth>) {
     while let Ok(Some(msg)) = read_message(&mut reader) {
         if let Ok(reply) = serde_json::from_slice::<Value>(&msg) {
             if reply.get("id").and_then(Value::as_u64) == Some(REPLAY_ID) {
@@ -199,23 +207,10 @@ fn relay(input: &mut impl io::Read, out: &Arc<Mutex<impl Write + Send + 'static>
 }
 
 /// Start the desktop app that fits the desktop (`rootvault-kde` on KDE Plasma and LXQt,
-/// else `rootvault-gnome`; `ROOTVAULT_GUI` overrides), detached from the browser: its own
-/// session, no inherited pipes (standard output is the browser's message channel).
+/// else `rootvault-gnome`; `ROOTVAULT_GUI` overrides), detached from the browser.
 fn launch() -> io::Result<()> {
-    let program = rootvault_core::desktop_app::find().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "neither rootvault-gnome nor rootvault-kde is installed"))?;
-    let mut cmd = Command::new(program);
-    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    use std::os::unix::process::CommandExt;
-    // SAFETY: setsid is async-signal-safe and touches no memory of this process.
-    unsafe {
-        cmd.pre_exec(|| {
-            if libc::setsid() == -1 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let mut child = cmd.spawn()?;
+    let program = desktop_app::find().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, desktop_app::NOT_INSTALLED))?;
+    let mut child = desktop_app::start_detached(&program)?;
     // The host can stay connected while the desktop app exits and is launched again.
     std::thread::spawn(move || {
         let _ = child.wait();
@@ -226,7 +221,7 @@ fn launch() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::net::UnixListener;
+    use rootvault_core::ipc::Listener;
 
     fn frame(v: Value) -> Vec<u8> {
         let mut b = Vec::new();
@@ -254,7 +249,7 @@ mod tests {
         assert_eq!(got[1]["error"], "not_running");
     }
 
-    fn receive(stream: &mut UnixStream) -> Value {
+    fn receive(stream: &mut Stream) -> Value {
         serde_json::from_slice(&read_message(stream).unwrap().unwrap()).unwrap()
     }
 
@@ -263,9 +258,9 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("app.sock");
-        let listener = UnixListener::bind(&sock).unwrap();
-        let (mut requests, rx) = UnixStream::pair().unwrap();
-        let (tx, mut replies) = UnixStream::pair().unwrap();
+        let listener = Listener::bind(&sock).unwrap();
+        let (mut requests, rx) = Stream::pair().unwrap();
+        let (tx, mut replies) = Stream::pair().unwrap();
         replies.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let host = std::thread::spawn(move || relay(&mut &rx, &Arc::new(Mutex::new(tx)), &sock).unwrap());
 
@@ -275,7 +270,7 @@ mod tests {
             requests.write_all(&frame(json!({"id": 1, "type": "status"}))).unwrap();
         }
 
-        let (mut first, _) = listener.accept().unwrap();
+        let mut first = listener.accept().unwrap();
         first.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         assert_eq!(receive(&mut first)["id"], 1);
         first.write_all(&frame(json!({"id": 1, "ok": true}))).unwrap();
@@ -289,7 +284,7 @@ mod tests {
         assert_eq!(receive(&mut replies)["event"], "app_closed");
 
         requests.write_all(&frame(json!({"id": 3, "type": "status"}))).unwrap();
-        let (mut second, _) = listener.accept().unwrap();
+        let mut second = listener.accept().unwrap();
         second.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         if authenticate_with.is_some() {
             assert_eq!(receive(&mut second), json!({"id": 0, "type": "hello", "client": "original", "key": "original-key"}));

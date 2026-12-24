@@ -21,6 +21,8 @@ use zeroize::Zeroizing;
 
 #[cfg(target_os = "linux")]
 use arboard::SetExtLinux;
+#[cfg(windows)]
+use arboard::SetExtWindows;
 
 mod autofill;
 mod browser;
@@ -449,7 +451,14 @@ impl Tui {
             self.status = "clipboard unavailable".into();
             return;
         };
-        match cb.set().exclude_from_history().text(value.to_string()) {
+        #[cfg(target_os = "linux")]
+        let set = cb.set().exclude_from_history();
+        // Neither the clipboard history (Win+V) nor the cloud clipboard gets it.
+        #[cfg(windows)]
+        let set = cb.set().exclude_from_monitoring();
+        #[cfg(not(any(target_os = "linux", windows)))]
+        let set = cb.set();
+        match set.text(value.to_string()) {
             Ok(()) => {
                 let until = clear_at(self.clear_after);
                 self.clip = Some(Clip { value: Zeroizing::new(value.to_string()), until });

@@ -1,16 +1,15 @@
-use std::os::unix::net::UnixStream;
-
 use crossterm::event::KeyModifiers;
 use rootvault_core::browser::{read_message, write_message};
+use rootvault_core::ipc::Stream;
 
 use super::*;
 
 /// A browser's end of the socket, as the native host would talk to it.
-pub(crate) struct Client(UnixStream, u64);
+pub(crate) struct Client(Stream, u64);
 
 impl Client {
     pub(crate) fn connect(path: &std::path::Path) -> Client {
-        Client(UnixStream::connect(path).unwrap(), 0)
+        Client(Stream::connect(path).unwrap(), 0)
     }
 
     /// Send a request and return its answer (events in between are skipped).

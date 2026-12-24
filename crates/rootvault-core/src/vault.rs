@@ -42,12 +42,14 @@ impl Home {
         Home { dir: dir.into() }
     }
 
-    /// `$ROOTVAULT_HOME`, else `$XDG_DATA_HOME/rootvault`.
+    /// `$ROOTVAULT_HOME`, else `$XDG_DATA_HOME/rootvault`; on Windows
+    /// `%LOCALAPPDATA%\rootvault`, because this device's keystore must not follow the user
+    /// to other computers like the roaming folder.
     pub fn from_env() -> Result<Self> {
         if let Some(d) = std::env::var_os("ROOTVAULT_HOME") {
             return Ok(Home::new(d));
         }
-        let base = dirs::data_dir().ok_or_else(|| Error::invalid("no data directory found"))?;
+        let base = dirs::data_local_dir().ok_or_else(|| Error::invalid("no data directory found"))?;
         Ok(Home::new(base.join("rootvault")))
     }
 

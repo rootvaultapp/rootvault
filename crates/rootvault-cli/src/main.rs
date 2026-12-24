@@ -1310,7 +1310,7 @@ fn run_cmd(s: &Session, env_files: Vec<PathBuf>, env: Vec<String>, command: Vec<
         let (k, v) = e.split_once('=').ok_or_else(|| anyhow!("--env needs NAME=VALUE, got {e:?}"))?;
         vars.insert(k.to_string(), v.to_string());
     }
-    let mut cmd = std::process::Command::new(&command[0]);
+    let mut cmd = std::process::Command::new(program(&command[0]));
     cmd.args(&command[1..]);
     let mut n = 0;
     for (k, v) in &vars {
@@ -1336,6 +1336,30 @@ fn run_cmd(s: &Session, env_files: Vec<PathBuf>, env: Vec<String>, command: Vec<
         let status = cmd.status().with_context(|| format!("cannot run {:?}", command[0]))?;
         std::process::exit(status.code().unwrap_or(1));
     }
+}
+
+/// The program `rootvault run` starts for `name`.
+#[cfg(not(windows))]
+fn program(name: &str) -> PathBuf {
+    name.into()
+}
+
+/// The program `rootvault run` starts for `name`. Starting a process only finds `.exe`
+/// files by their bare name, but `npm` and many other tools are `.cmd` files: look on
+/// `PATH` for the endings in `PATHEXT`, as the Windows shells do.
+#[cfg(windows)]
+fn program(name: &str) -> PathBuf {
+    let bare = Path::new(name).components().count() == 1 && Path::new(name).extension().is_none();
+    let endings = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    bare.then(|| {
+        std::env::split_paths(&path)
+            .filter(|dir| dir.is_absolute())
+            .flat_map(|dir| endings.split(';').filter(|e| e.starts_with('.')).map(move |e| dir.join(format!("{name}{e}"))).collect::<Vec<_>>())
+            .find(|p| p.is_file())
+    })
+    .flatten()
+    .unwrap_or_else(|| name.into())
 }
 
 fn output_temp(path: &Path) -> Result<tempfile::NamedTempFile> {
@@ -2019,7 +2043,13 @@ fn copy(value: &str, seconds: u64) -> Result<()> {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        cb.set().exclude_from_history().text(value.to_string())?;
+        #[cfg(windows)]
+        use arboard::SetExtWindows;
+        #[cfg(windows)]
+        let set = cb.set().exclude_from_monitoring();
+        #[cfg(not(windows))]
+        let set = cb.set();
+        set.text(value.to_string())?;
         std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
     }
     if cb.get_text().map(|t| t == value).unwrap_or(false) {
@@ -2236,16 +2266,20 @@ fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
 
-/// `rootvault gui`: replace this process with the desktop app.
+/// `rootvault gui`: replace this process with the desktop app (on Windows: start it).
 fn gui() -> Result<()> {
-    use std::os::unix::process::CommandExt;
-    let app = rootvault_core::desktop_app::find().ok_or_else(|| anyhow!("neither rootvault-gnome nor rootvault-kde is installed"))?;
-    let err = std::process::Command::new(&app).exec();
+    use rootvault_core::desktop_app;
+    let app = desktop_app::find().ok_or_else(|| anyhow!(desktop_app::NOT_INSTALLED))?;
+    #[cfg(unix)]
+    let err = std::os::unix::process::CommandExt::exec(&mut std::process::Command::new(&app));
+    #[cfg(not(unix))]
+    let Err(err) = desktop_app::start_detached(&app) else { return Ok(()) };
     Err(anyhow!("cannot start {}: {err}", app.display()))
 }
 
 /// `rootvault lock`: ask the running desktop app to lock through the standard
 /// `org.freedesktop.Application.ActivateAction` call (both apps export the action `lock`).
+#[cfg(target_os = "linux")]
 fn lock_desktop_app() -> Result<()> {
     use rootvault_core::desktop_app::{APP_ID, OBJECT_PATH};
     use std::collections::HashMap;
@@ -2258,5 +2292,11 @@ fn lock_desktop_app() -> Result<()> {
     let platform: HashMap<&str, zbus::zvariant::Value> = HashMap::new();
     conn.call_method(Some(APP_ID), OBJECT_PATH, Some("org.freedesktop.Application"), "ActivateAction", &("lock", params, platform))
         .context("the desktop app did not accept the lock request")?;
+    Ok(())
+}
+
+/// `rootvault lock`: there is no desktop app for this system yet, so none can run.
+#[cfg(not(target_os = "linux"))]
+fn lock_desktop_app() -> Result<()> {
     Ok(())
 }

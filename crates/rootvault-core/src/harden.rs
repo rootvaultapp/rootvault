@@ -4,6 +4,9 @@
 /// other processes of the same user cannot attach a debugger (`PR_SET_DUMPABLE` also
 /// blocks `ptrace` and makes `/proc/<pid>/mem` unreadable for them). Call it first thing
 /// in `main`. Returns false when the kernel refused, which only weakens the protection.
+///
+/// On Windows it keeps the heap out of the reports Windows Error Reporting writes after a
+/// crash. Other processes of the same user can still read this one's memory there.
 pub fn disable_core_dumps() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -13,7 +16,13 @@ pub fn disable_core_dumps() -> bool {
         let dumpable = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } == 0;
         limit && dumpable
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::ErrorReporting::{WER_FAULT_REPORTING_FLAG_NOHEAP, WerSetFlags};
+        // SAFETY: only sets a flag of this process.
+        unsafe { WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP) >= 0 }
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         false
     }
@@ -29,5 +38,11 @@ mod tests {
         assert!(super::disable_core_dumps());
         let dumpable = unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) };
         assert_eq!(dumpable, 0);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn no_heap_in_crash_reports() {
+        assert!(super::disable_core_dumps());
     }
 }

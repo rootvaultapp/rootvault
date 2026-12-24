@@ -12,6 +12,10 @@ use super::{Action, DialogKind, Mode, Tui};
 use crate::browser::Msg;
 use crate::ui::{Dialog, Row, fmt_time, popup_window};
 
+/// What the dialog for another Chromium-based browser starts with: on Windows the browsers
+/// look in the registry, elsewhere in a folder.
+const CUSTOM_START: &str = if cfg!(windows) { r"HKCU\Software\" } else { "~/.config/" };
+
 impl Tui {
     /// Answer what browsers asked since the last call.
     pub(super) fn browser_messages(&mut self) {
@@ -44,12 +48,20 @@ impl Tui {
                 Mode::Browser(0)
             }
             KeyCode::Char('a') => {
-                let mut d = Dialog::new("Other Chromium-based browser", vec![Row::text("dir", "Folder", "~/.config/")])
-                    .intro(vec![
-                        Line::from("A Chromium-based browser that is not set up by itself looks for the connector in a"),
-                        Line::from("folder of its own, usually NativeMessagingHosts in its profile folder, for example"),
-                        Line::from("~/.config/my-browser/NativeMessagingHosts. Firefox-based browsers need nothing here."),
-                    ])
+                let mut d = Dialog::new("Other Chromium-based browser", vec![if cfg!(windows) { Row::text("dir", "Key", CUSTOM_START) } else { Row::text("dir", "Folder", CUSTOM_START) }])
+                    .intro(if cfg!(windows) {
+                        vec![
+                            Line::from("A Chromium-based browser that is not set up by itself looks for the connector in a"),
+                            Line::from("registry key of its own, usually named NativeMessagingHosts, for example"),
+                            Line::from(r"HKCU\Software\MyBrowser\NativeMessagingHosts. Firefox-based browsers need nothing here."),
+                        ]
+                    } else {
+                        vec![
+                            Line::from("A Chromium-based browser that is not set up by itself looks for the connector in a"),
+                            Line::from("folder of its own, usually NativeMessagingHosts in its profile folder, for example"),
+                            Line::from("~/.config/my-browser/NativeMessagingHosts. Firefox-based browsers need nothing here."),
+                        ]
+                    })
                     .width(90);
                 d.footer = "Enter add · Esc back".into();
                 Mode::Dialog(Box::new(d), DialogKind::BrowserDir)
@@ -64,7 +76,7 @@ impl Tui {
             KeyCode::Char('x') | KeyCode::Char('d') | KeyCode::Delete if sel > paired.len() => match dirs.get(sel - 1 - paired.len()) {
                 Some((shown, dir)) => {
                     self.status = match self.bridge.remove_custom_dir(dir) {
-                        Ok(()) => format!("folder {shown} removed"),
+                        Ok(()) => format!("{} {shown} removed", if cfg!(windows) { "key" } else { "folder" }),
                         Err(e) => format!("error: {e}"),
                     };
                     Mode::Browser(sel.min(rows - 2))
@@ -116,18 +128,19 @@ impl Tui {
             rows.push((Some(1 + i), Line::from(format!("  {:<40} paired {}", b.name, fmt_time(b.added.saturating_mul(1000))))));
         }
         let dirs = self.bridge.custom_dirs();
+        let place = if cfg!(windows) { "key" } else { "folder" };
         rows.push((None, Line::from("")));
         if dirs.is_empty() {
-            rows.push((None, Line::from("  Other Chromium-based browsers: none (a adds the browser's NativeMessagingHosts folder)".dim())));
+            rows.push((None, Line::from(format!("  Other Chromium-based browsers: none (a adds the browser's NativeMessagingHosts {place})").dim())));
         } else {
-            rows.push((None, Line::from("  Other Chromium-based browsers (folders):".dim())));
+            rows.push((None, Line::from(format!("  Other Chromium-based browsers ({place}s):").dim())));
         }
         for (i, (shown, _)) in dirs.iter().enumerate() {
             rows.push((Some(1 + paired.len() + i), Line::from(format!("  {shown}"))));
         }
         let at = rows.iter().position(|(r, _)| *r == Some(sel)).unwrap_or(0);
         let marked: Vec<Line<'static>> = rows.into_iter().map(|(r, l)| if r == Some(sel) { l.reversed() } else { l }).collect();
-        let tail = vec![Line::from(""), Line::from("Enter switch on/off · a add a folder · x remove a browser or folder · Esc close".dim())];
+        let tail = vec![Line::from(""), Line::from(format!("Enter switch on/off · a add a {place} · x remove a browser or {place} · Esc close").dim())];
         popup_window(frame, "Browser extension", head, marked, at, tail, 90);
     }
 }
@@ -216,10 +229,10 @@ mod tests {
         assert!(screen(&mut t, &mut term).contains("No paired browser"));
 
         // `a` adds a folder for a Chromium fork; `x` on it removes it again.
-        let fork = dir.path().join("fork").join("NativeMessagingHosts");
+        let fork = if cfg!(windows) { r"HKCU\Software\RootvaultTestFork\NativeMessagingHosts".into() } else { dir.path().join("fork").join("NativeMessagingHosts") };
         t.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
         assert!(matches!(t.mode, Mode::Dialog(..)));
-        for _ in 0.."~/.config/".len() {
+        for _ in 0..super::CUSTOM_START.len() {
             t.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
         }
         for c in fork.to_str().unwrap().chars() {
@@ -228,7 +241,7 @@ mod tests {
         t.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(matches!(t.mode, Mode::Browser(1)), "{}", t.status);
         assert!(t.status.starts_with("Added "), "{}", t.status);
-        assert!(screen(&mut t, &mut term).contains("fork/NativeMessagingHosts"));
+        assert!(screen(&mut t, &mut term).contains(if cfg!(windows) { r"RootvaultTestFork\NativeMessagingHosts" } else { "fork/NativeMessagingHosts" }));
         assert_eq!(rootvault_core::browser::CustomHostDirs::load(&home).chromium, [fork]);
         t.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
         assert!(rootvault_core::browser::CustomHostDirs::load(&home).chromium.is_empty(), "{}", t.status);

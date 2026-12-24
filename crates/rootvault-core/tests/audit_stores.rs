@@ -28,7 +28,8 @@ impl MockHttpServer {
             + Sync
             + 'static,
     {
-        let listener = TcpListener::bind("[::]:0").unwrap();
+        // On Windows an IPv6 socket takes no IPv4 connections by default.
+        let listener = TcpListener::bind(if cfg!(windows) { "127.0.0.1:0" } else { "[::]:0" }).unwrap();
         let port = listener.local_addr().unwrap().port();
         listener.set_nonblocking(true).unwrap();
         let stop = Arc::new(AtomicBool::new(false));

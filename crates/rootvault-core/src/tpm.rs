@@ -6,8 +6,7 @@
 //! Argon2id output of the unlock secret: the keystore file is useless without this TPM,
 //! and a broken TPM still leaves the Argon2id work to an attacker.
 
-use std::io::ErrorKind;
-use std::os::unix::fs::MetadataExt;
+#[cfg(unix)]
 use std::path::Path;
 use std::process::Command;
 
@@ -71,19 +70,30 @@ fn safe_name(s: &str) -> bool {
     !s.is_empty() && !s.starts_with('-') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
 }
 
-/// Check whether the TPM can be used by this process.
+/// Check whether the TPM can be used by this process. Windows has no such device file; its
+/// TPM is not supported yet.
 pub fn probe() -> Access {
-    probe_device(Path::new(DEVICE))
+    #[cfg(unix)]
+    {
+        probe_device(Path::new(DEVICE))
+    }
+    #[cfg(not(unix))]
+    {
+        Access::Absent
+    }
 }
 
+#[cfg(unix)]
 fn probe_device(path: &Path) -> Access {
+    use std::io::ErrorKind;
+    use std::os::unix::fs::MetadataExt;
     let meta = match std::fs::metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == ErrorKind::NotFound => return Access::Absent,
         Err(e) => return Access::Error(e.to_string()),
     };
     match std::fs::OpenOptions::new().read(true).write(true).open(path) {
-        Ok(_) if cfg!(feature = "tpm") => Access::Ready,
+        Ok(_) if cfg!(all(feature = "tpm", target_os = "linux")) => Access::Ready,
         Ok(_) => Access::NotBuilt,
         Err(e) if e.kind() == ErrorKind::PermissionDenied => {
             let group = group_name(meta.gid()).unwrap_or_else(|| meta.gid().to_string());
@@ -96,6 +106,7 @@ fn probe_device(path: &Path) -> Access {
 }
 
 /// `getent group <name>` (covers NSS sources), else `/etc/group`.
+#[cfg(unix)]
 fn group_entry(key: &str) -> Option<String> {
     if let Ok(out) = Command::new("getent").args(["group", key]).output()
         && out.status.success()
@@ -111,16 +122,19 @@ fn group_entry(key: &str) -> Option<String> {
     }).map(str::to_string)
 }
 
+#[cfg(unix)]
 fn group_name(gid: u32) -> Option<String> {
     group_entry(&gid.to_string()).and_then(|l| l.split(':').next().map(str::to_string))
 }
 
+#[cfg(unix)]
 fn group_members(group: &str) -> Vec<String> {
     group_entry(group)
         .and_then(|l| l.split(':').nth(3).map(|m| m.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect()))
         .unwrap_or_default()
 }
 
+#[cfg(unix)]
 fn current_user() -> Option<String> {
     // Not the owner of /proc/self: that is root once the process is not dumpable
     // (`harden::disable_core_dumps`).
@@ -166,17 +180,17 @@ pub fn open_device() -> Result<Box<dyn Sealer>> {
     if let Some(factory) = PLATFORM_SEALER.get() {
         return factory();
     }
-    #[cfg(feature = "tpm")]
+    #[cfg(all(feature = "tpm", target_os = "linux"))]
     {
         Ok(Box::new(device::Device::open()?))
     }
-    #[cfg(not(feature = "tpm"))]
+    #[cfg(not(all(feature = "tpm", target_os = "linux")))]
     {
         Err(crate::error::Error::Tpm("this build of Rootvault has no TPM support (cargo feature `tpm`)".into()))
     }
 }
 
-#[cfg(feature = "tpm")]
+#[cfg(all(feature = "tpm", target_os = "linux"))]
 mod device {
     use std::str::FromStr;
 
@@ -416,6 +430,7 @@ mod tests {
         assert!(evil.group_command().is_none());
     }
 
+    #[cfg(unix)]
     #[test]
     fn absent_device() {
         assert_eq!(probe_device(Path::new("/nonexistent/tpmrm0")), Access::Absent);

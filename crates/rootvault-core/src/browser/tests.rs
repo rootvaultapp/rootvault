@@ -224,7 +224,7 @@ impl Frontend for Fake {
     fn changed(&self) {}
 }
 
-struct Client(UnixStream, u64);
+struct Client(Stream, u64);
 
 impl Client {
     fn ask(&mut self, req: serde_json::Value) -> serde_json::Value {
@@ -253,10 +253,10 @@ fn socket_server() {
     let sock = dir.path().join("run").join("browser.sock");
     let server = Server::start_at(&sock, &home, fake.clone()).unwrap();
     assert!(Server::start_at(&sock, &home, fake.clone()).is_err(), "only one listener");
-    use std::os::unix::fs::PermissionsExt;
-    assert_eq!(std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777, 0o600);
+    #[cfg(unix)]
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&sock).unwrap().permissions()) & 0o777, 0o600);
 
-    let mut c = Client(UnixStream::connect(&sock).unwrap(), 0);
+    let mut c = Client(Stream::connect(&sock).unwrap(), 0);
     let st = c.ask(serde_json::json!({"type": "status"}));
     assert_eq!(st["result"]["unlocked"], true);
     assert_eq!(st["result"]["vault"], serde_json::Value::Null, "no vault name before pairing");
@@ -295,7 +295,7 @@ fn socket_server() {
     assert_eq!(c.ask(serde_json::json!({"type": "launch"}))["error"], "invalid");
 
     // A second connection must say hello itself; events reach paired connections only.
-    let mut d = Client(UnixStream::connect(&sock).unwrap(), 0);
+    let mut d = Client(Stream::connect(&sock).unwrap(), 0);
     c.0.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     d.0.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     assert_eq!(d.ask(serde_json::json!({"type": "hello", "client": client, "key": key}))["ok"], true);
@@ -321,13 +321,20 @@ fn socket_server() {
     // Removing the browser closes its connections.
     server.forget(client).unwrap();
     assert!(read_message(&mut c.0).unwrap().is_none());
-    let mut reconnect = Client(UnixStream::connect(&sock).unwrap(), 0);
+    let mut reconnect = Client(Stream::connect(&sock).unwrap(), 0);
     assert_eq!(reconnect.ask(serde_json::json!({"type": "hello", "client": client, "key": new_key}))["error"], "not_paired");
 
     drop(server);
     assert!(!sock.exists(), "socket removed");
+    // The next app can take over at once.
+    let server = Server::start_at(&sock, &home, fake).unwrap();
+    assert_eq!(Client(Stream::connect(&sock).unwrap(), 0).ask(serde_json::json!({"type": "status"}))["ok"], true);
+    drop(server);
+    assert!(Stream::connect(&sock).is_err(), "stopped listening");
 }
 
+// Windows has its own: windows_hosts.rs.
+#[cfg(not(windows))]
 #[test]
 fn manifests() {
     let dir = tempfile::tempdir().unwrap();
@@ -354,6 +361,8 @@ fn manifests() {
     assert!(!done.done[0].1.exists());
 }
 
+// Windows has its own: windows_hosts.rs.
+#[cfg(not(windows))]
 #[test]
 fn mozilla_manifest_without_a_browser_found() {
     let dir = tempfile::tempdir().unwrap();
@@ -371,6 +380,8 @@ fn mozilla_manifest_without_a_browser_found() {
     assert_eq!(manifest_dirs(user, &[])[0].browser, "Firefox, Zen", "old Zen profile folder");
 }
 
+// Windows has its own: windows_hosts.rs.
+#[cfg(not(windows))]
 #[test]
 fn custom_chromium_folders() {
     let dir = tempfile::tempdir().unwrap();
@@ -421,5 +432,5 @@ fn socket_path_depends_on_the_home() {
     let a = socket_path(&Home::new("/tmp/rv-a"));
     let b = socket_path(&Home::new("/tmp/rv-b"));
     assert_ne!(a, b);
-    assert!(a.file_name().unwrap().to_str().unwrap().starts_with("browser-"));
+    assert!(a.file_name().unwrap().to_str().unwrap().contains("browser-"));
 }

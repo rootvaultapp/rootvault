@@ -15,10 +15,11 @@ use rootvault_core::model::TAG_COLORS;
 use rootvault_core::pairing::Code;
 use zeroize::Zeroizing;
 
-/// `~/x` → `$HOME/x`.
+/// `~/x` → `$HOME/x` (on Windows also `~\x`, in the user's profile folder).
 pub fn expand(p: &str) -> PathBuf {
-    match (p.strip_prefix("~/"), std::env::var_os("HOME")) {
-        (Some(rest), Some(h)) => PathBuf::from(h).join(rest),
+    let rest = p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\").filter(|_| cfg!(windows)));
+    match (rest, std::env::home_dir()) {
+        (Some(rest), Some(h)) => h.join(rest),
         _ => PathBuf::from(p),
     }
 }

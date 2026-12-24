@@ -14,6 +14,7 @@ pub mod flows;
 pub mod audit;
 pub mod gc;
 pub mod inject;
+pub mod ipc;
 pub mod generator;
 pub mod harden;
 pub mod hlc;

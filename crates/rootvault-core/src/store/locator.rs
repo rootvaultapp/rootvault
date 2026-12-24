@@ -371,8 +371,13 @@ mod tests {
 
     #[test]
     fn parses_and_normalizes() {
-        assert_eq!(canon("/tmp/./v/"), "/tmp/v");
-        assert_eq!(canon("file:///tmp/v"), "/tmp/v");
+        #[cfg(unix)]
+        {
+            assert_eq!(canon("/tmp/./v/"), "/tmp/v");
+            assert_eq!(canon("file:///tmp/v"), "/tmp/v");
+        }
+        #[cfg(windows)]
+        assert_eq!(canon(r"C:\tmp\.\v\"), r"C:\tmp\v");
         assert_eq!(canon("https://cloud.example.com/remote.php/dav/files/u/Rootvault/"), "https://cloud.example.com/remote.php/dav/files/u/Rootvault");
         assert_eq!(canon("webdav://h.example/x"), "https://h.example/x");
         assert_eq!(canon("http://127.0.0.1:8080/dav"), "http://127.0.0.1:8080/dav");

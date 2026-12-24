@@ -146,7 +146,7 @@ pub fn display_location(locator: &str) -> String {
     if let (true, Some(home)) = (!locator.contains("://"), dirs::home_dir())
         && let Ok(rest) = Path::new(locator).strip_prefix(&home)
     {
-        return if rest.as_os_str().is_empty() { "~".into() } else { format!("~/{}", rest.display()) };
+        return if rest.as_os_str().is_empty() { "~".into() } else { Path::new("~").join(rest).display().to_string() };
     }
     locator.to_string()
 }

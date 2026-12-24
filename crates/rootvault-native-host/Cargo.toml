@@ -6,7 +6,6 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
-libc = "0.2.191"
 rootvault-core = { version = "0.1.0", path = "../rootvault-core" }
 serde_json = "1.0.154"
 

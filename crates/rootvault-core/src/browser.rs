@@ -1,6 +1,6 @@
 //! The browser extension's side of the desktop app (design.md §15): the message format,
-//! paired browsers, the requests the extension may make, the app's Unix socket, and the
-//! native messaging host manifests.
+//! paired browsers, the requests the extension may make, the app's socket (a named pipe on
+//! Windows, see [`crate::ipc`]), and the native messaging host manifests.
 //!
 //! The extension talks to `rootvault-native-host` (started by the browser) over native
 //! messaging; the host relays every message to the app's socket. Both legs use the same
@@ -8,7 +8,6 @@
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,6 +19,7 @@ use zeroize::Zeroizing;
 
 use crate::autofill::{self, fit_page};
 use crate::error::{Error, Result};
+use crate::ipc::{Listener, Stream};
 use crate::model::{Item, VaultState};
 use crate::pairing::Code;
 use crate::vault::{Home, Session};
@@ -741,32 +741,18 @@ pub fn handle<F: Frontend + ?Sized>(f: &Arc<F>, req: Request) -> Reply {
 
 /// Where the app of `home` listens: `$XDG_RUNTIME_DIR/rootvault/browser-<hash>.sock`, so
 /// an installation with its own `ROOTVAULT_HOME` has its own socket. Without a runtime
-/// directory the socket lives in the home, which only this user can open.
+/// directory the socket lives in the home, which only this user can open. On Windows it is
+/// the named pipe `\\.\pipe\rootvault-browser-<hash>`.
 pub fn socket_path(home: &Home) -> PathBuf {
     let abs = std::fs::canonicalize(&home.dir).unwrap_or_else(|_| home.dir.clone());
     let tag = blake3::hash(abs.as_os_str().as_encoded_bytes()).to_hex();
+    if cfg!(windows) {
+        return PathBuf::from(format!(r"\\.\pipe\rootvault-browser-{}", &tag[..16]));
+    }
     match dirs::runtime_dir() {
         Some(run) => run.join("rootvault").join(format!("browser-{}.sock", &tag[..16])),
         None => home.dir.join("browser.sock"),
     }
-}
-
-/// The user id of the process at the other end of a Unix socket.
-fn peer_uid(s: &UnixStream) -> io::Result<u32> {
-    use std::os::fd::AsRawFd;
-    let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
-    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-    // SAFETY: `cred` and `len` are valid for writing and `len` holds the size of `cred`.
-    let r = unsafe { libc::getsockopt(s.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, (&mut cred as *mut libc::ucred).cast(), &mut len) };
-    if r != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(cred.uid)
-}
-
-fn own_uid() -> u32 {
-    // SAFETY: getuid has no preconditions and cannot fail.
-    unsafe { libc::getuid() }
 }
 
 /// Every open connection, so events reach paired browsers and stopping the server or
@@ -775,7 +761,7 @@ fn own_uid() -> u32 {
 struct Connections {
     next: u64,
     /// Connection number → (paired browser id once `hello` succeeded, writer).
-    open: HashMap<u64, (Option<String>, Arc<Mutex<UnixStream>>)>,
+    open: HashMap<u64, (Option<String>, Arc<Mutex<Stream>>)>,
 }
 
 /// The listening socket of the desktop app. Dropping it stops listening, closes every
@@ -795,28 +781,24 @@ impl Server {
 
     /// Listen on `path` (tests).
     pub fn start_at(path: &Path, home: &Home, frontend: Arc<dyn Frontend>) -> Result<Server> {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = path.parent().ok_or_else(|| Error::invalid("socket path has no directory"))?;
-        std::fs::create_dir_all(dir)?;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-        if UnixStream::connect(path).is_ok() {
+        if Stream::connect(path).is_ok() {
             return Err(Error::Exists("another Rootvault already listens for the browser extension".into()));
         }
-        // A socket left by an app that ended without cleaning up.
-        let _ = std::fs::remove_file(path);
-        let listener = UnixListener::bind(path)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        let listener = Listener::bind(path)?;
         let server = Server { path: path.to_path_buf(), home: home.clone(), stop: Arc::new(AtomicBool::new(false)), conns: Arc::default() };
         let (stop, conns, home) = (server.stop.clone(), server.conns.clone(), home.clone());
         std::thread::Builder::new().name("rootvault-browser".into()).spawn(move || {
-            for stream in listener.incoming() {
+            loop {
+                // Only connections of this user arrive here; others are an error.
+                let stream = listener.accept();
                 if stop.load(Ordering::SeqCst) {
                     break;
                 }
-                let Ok(stream) = stream else { continue };
-                if peer_uid(&stream).ok() != Some(own_uid()) {
+                let Ok(stream) = stream else {
+                    // Do not spin when it keeps failing (no free file descriptors).
+                    std::thread::sleep(Duration::from_millis(20));
                     continue;
-                }
+                };
                 let (frontend, conns, home) = (frontend.clone(), conns.clone(), home.clone());
                 let _ = std::thread::Builder::new().name("rootvault-browser-conn".into()).spawn({
                     let stop = stop.clone();
@@ -834,7 +816,7 @@ impl Server {
     /// Send an event (`locked`, `unlocked`) to every paired browser that is connected.
     pub fn notify(&self, name: &str) {
         let msg = event(name);
-        let writers: Vec<Arc<Mutex<UnixStream>>> = self.conns.lock().unwrap().open.values().filter(|(id, _)| id.is_some()).map(|(_, w)| w.clone()).collect();
+        let writers: Vec<Arc<Mutex<Stream>>> = self.conns.lock().unwrap().open.values().filter(|(id, _)| id.is_some()).map(|(_, w)| w.clone()).collect();
         for w in writers {
             let _ = write_message(&mut *w.lock().unwrap(), &msg);
         }
@@ -864,8 +846,8 @@ impl Drop for Server {
         let connections = self.conns.lock().unwrap();
         self.stop.store(true, Ordering::SeqCst);
         // Wake the accept loop so it sees the stop flag.
-        let _ = UnixStream::connect(&self.path);
-        let _ = std::fs::remove_file(&self.path);
+        let _ = Stream::connect(&self.path);
+        Listener::remove(&self.path);
         for (_, w) in connections.open.values() {
             let _ = w.lock().unwrap().shutdown(std::net::Shutdown::Both);
         }
@@ -881,7 +863,7 @@ fn request_id(msg: &[u8]) -> u64 {
     serde_json::from_slice::<Id>(msg).map(|i| i.id).unwrap_or(0)
 }
 
-fn serve(stream: UnixStream, f: &Arc<dyn Frontend>, conns: &Arc<Mutex<Connections>>, home: &Home, stop: &AtomicBool) {
+fn serve(stream: Stream, f: &Arc<dyn Frontend>, conns: &Arc<Mutex<Connections>>, home: &Home, stop: &AtomicBool) {
     // A browser that stops reading must not block the app's events forever.
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let Ok(writer) = stream.try_clone() else { return };
@@ -982,6 +964,9 @@ fn pair_browser(home: &Home, client: &str, key: &str, name: &str) -> Result<(Pai
 // ---------------------------------------------------------------------------
 // Native messaging host manifests
 
+#[cfg(windows)]
+mod windows_hosts;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BrowserFamily {
     Firefox,
@@ -1052,7 +1037,7 @@ pub fn manifest_dirs(user_home: &Path, custom: &[PathBuf]) -> Vec<ManifestDir> {
 /// `dir` with the home directory shown as `~`.
 pub fn display_dir(user_home: &Path, dir: &Path) -> String {
     match dir.strip_prefix(user_home) {
-        Ok(rest) if !rest.as_os_str().is_empty() => format!("~/{}", rest.display()),
+        Ok(rest) if !rest.as_os_str().is_empty() => Path::new("~").join(rest).display().to_string(),
         _ => dir.display().to_string(),
     }
 }
@@ -1095,11 +1080,25 @@ impl Installed {
 }
 
 /// Write the host manifest into every folder of [`manifest_dirs`]. A folder that cannot be
-/// written does not stop the others; it is listed in [`Installed::failed`].
+/// written does not stop the others; it is listed in [`Installed::failed`]. On Windows the
+/// manifests are in one folder, and the browsers find them through the registry.
+#[cfg_attr(windows, allow(unused_variables))]
 pub fn install_manifests(user_home: &Path, host: &Path, custom: &[PathBuf]) -> Result<Installed> {
     if !host.is_absolute() {
         return Err(Error::invalid("the native host path must be absolute"));
     }
+    #[cfg(windows)]
+    {
+        Ok(windows_hosts::Places::new()?.install(host, custom))
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(install_into_folders(user_home, host, custom))
+    }
+}
+
+#[cfg(not(windows))]
+fn install_into_folders(user_home: &Path, host: &Path, custom: &[PathBuf]) -> Installed {
     let mut out = Installed::default();
     for d in manifest_dirs(user_home, custom) {
         let path = d.dir.join(format!("{HOST_NAME}.json"));
@@ -1114,11 +1113,19 @@ pub fn install_manifests(user_home: &Path, host: &Path, custom: &[PathBuf]) -> R
             Err(e) => out.failed.push((display_dir(user_home, &d.dir), e.to_string())),
         }
     }
-    Ok(out)
+    out
+}
+
+/// Remove the host manifests written by [`install_manifests`] (also for browsers no longer
+/// installed); returns the removed files, on Windows the removed registry keys.
+#[cfg(windows)]
+pub fn uninstall_manifests(_user_home: &Path, custom: &[PathBuf]) -> Vec<PathBuf> {
+    windows_hosts::Places::new().map(|p| p.uninstall(custom)).unwrap_or_default()
 }
 
 /// Remove the host manifests written by [`install_manifests`] (also for browsers no longer
 /// installed); returns the removed files.
+#[cfg(not(windows))]
 pub fn uninstall_manifests(user_home: &Path, custom: &[PathBuf]) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::iter::once(user_home.join(MOZILLA_DIR))
         .chain(MANIFEST_DIRS.iter().map(|(_, _, _, dir)| user_home.join(dir)))
@@ -1131,7 +1138,8 @@ pub fn uninstall_manifests(user_home: &Path, custom: &[PathBuf]) -> Vec<PathBuf>
 /// Folders the user named for Chromium-based browsers that keep their host manifests
 /// somewhere Rootvault does not know (forks choose their own `NativeMessagingHosts`
 /// folder). Kept in `browser-hosts.json` in the Rootvault home, shared by the desktop
-/// apps, the terminal UI and `rootvault-native-host --install`.
+/// apps, the terminal UI and `rootvault-native-host --install`. On Windows these are
+/// registry keys (`HKCU\Software\…\NativeMessagingHosts`), kept in the same way.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CustomHostDirs {
@@ -1161,7 +1169,20 @@ impl CustomHostDirs {
     /// Turn what the user typed into an absolute folder: `~/x` is in the home directory.
     /// A folder whose name is not `NativeMessagingHosts` is allowed (the browser decides
     /// where it looks); [`CustomHostDirs::note`] says so.
+    #[cfg_attr(windows, allow(unused_variables))]
     pub fn parse(user_home: &Path, typed: &str) -> Result<PathBuf> {
+        #[cfg(windows)]
+        {
+            windows_hosts::parse(typed)
+        }
+        #[cfg(not(windows))]
+        {
+            Self::parse_folder(user_home, typed)
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn parse_folder(user_home: &Path, typed: &str) -> Result<PathBuf> {
         let typed = typed.trim();
         let path = match typed.strip_prefix("~/") {
             Some(rest) => user_home.join(rest),
@@ -1177,7 +1198,11 @@ impl CustomHostDirs {
     /// A short warning for a folder that does not look like a host manifest folder.
     pub fn note(dir: &Path) -> Option<&'static str> {
         (dir.file_name().is_none_or(|n| n != "NativeMessagingHosts"))
-            .then_some("Chromium-based browsers read host manifests from a folder named NativeMessagingHosts in their profile folder.")
+            .then_some(if cfg!(windows) {
+                "Chromium-based browsers look for hosts in a registry key named NativeMessagingHosts."
+            } else {
+                "Chromium-based browsers read host manifests from a folder named NativeMessagingHosts in their profile folder."
+            })
     }
 
     /// Add a folder (no effect if it is listed already).
@@ -1197,7 +1222,7 @@ pub fn add_custom_dir(home: &Home, user_home: &Path, typed: &str, host: Option<&
     let dir = CustomHostDirs::parse(user_home, typed)?;
     let mut dirs = CustomHostDirs::load(home);
     if !dirs.add(dir.clone()) {
-        return Ok("This folder is listed already.".into());
+        return Ok(if cfg!(windows) { "This key is listed already." } else { "This folder is listed already." }.into());
     }
     dirs.save(home)?;
     let shown = display_dir(user_home, &dir);
@@ -1219,6 +1244,11 @@ pub fn remove_custom_dir(home: &Home, dir: &Path) -> Result<()> {
     let mut dirs = CustomHostDirs::load(home);
     dirs.chromium.retain(|d| d != dir);
     dirs.save(home)?;
+    #[cfg(windows)]
+    {
+        Ok(windows_hosts::remove_custom(dir)?)
+    }
+    #[cfg(not(windows))]
     match std::fs::remove_file(dir.join(format!("{HOST_NAME}.json"))) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
         _ => Ok(()),
@@ -1228,7 +1258,7 @@ pub fn remove_custom_dir(home: &Home, dir: &Path) -> Result<()> {
 /// The native host next to the running program (`target/release`, `/usr/bin`).
 pub fn host_next_to_exe() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let host = exe.parent()?.join("rootvault-native-host");
+    let host = exe.parent()?.join(format!("rootvault-native-host{}", std::env::consts::EXE_SUFFIX));
     host.is_file().then_some(host)
 }
 

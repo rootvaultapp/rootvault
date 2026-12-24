@@ -174,6 +174,8 @@ fn wrong_unlock_secret_fails() {
     let o = Command::new(env!("CARGO_BIN_EXE_rootvault"))
         .arg("status")
         .env_clear()
+        // Windows needs it to load its network library.
+        .envs(std::env::var_os("SystemRoot").map(|r| ("SystemRoot", r)))
         .env("HOME", home)
         .env("ROOTVAULT_HOME", home.join("rootvault"))
         .env("ROOTVAULT_INSECURE_TEST", "1")
