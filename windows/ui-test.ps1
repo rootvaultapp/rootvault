@@ -4,7 +4,7 @@
 .DESCRIPTION
     Build first: windows/build.ps1 -Checks -CrashTest. Needs a desktop that is not locked; leave
     mouse and keyboard alone while it runs. The clipboard part is skipped when something is in the
-    clipboard: the test neither reads nor replaces it.
+    clipboard: the test neither reads nor replaces it, see -ClipboardText for the exception.
 #>
 [CmdletBinding()]
 param(
@@ -12,17 +12,19 @@ param(
     [string]$App,
     # Save pictures of the app's own window here.
     [string]$Shots,
+    # The test may also replace what is in the clipboard if that is exactly this text.
+    [string]$ClipboardText,
     # Also switch this user's Windows to dark, high contrast and 150 % text for a moment, to see
     # the app follow. Put back at the end.
     [switch]$Looks,
-    # Leave out the two minutes of waiting for the idle lock.
+    # Leave out the four minutes of waiting for the idle lock.
     [switch]$NoIdle
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3
 if (-not $App) { $App = Join-Path $PSScriptRoot 'out\app\rootvault-windows.exe' }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
-Add-Type -Namespace Test -Name Win -MemberDefinition @'
+Add-Type -Namespace Test -Name Win -ReferencedAssemblies System.Drawing -MemberDefinition @'
 [DllImport("user32.dll")] public static extern int CountClipboardFormats();
 [DllImport("user32.dll")] public static extern bool IsClipboardFormatAvailable(uint format);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterClipboardFormatW(string name);
@@ -32,6 +34,11 @@ Add-Type -Namespace Test -Name Win -MemberDefinition @'
 [DllImport("kernel32.dll")] public static extern IntPtr GlobalLock(IntPtr memory);
 [DllImport("kernel32.dll")] public static extern bool GlobalUnlock(IntPtr memory);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern IntPtr GetClipboardOwner();
+[DllImport("user32.dll")] static extern bool EmptyClipboard();
+public static void ClearClipboard() { if (OpenClipboard(IntPtr.Zero)) { EmptyClipboard(); CloseClipboard(); } }
+[DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(System.Drawing.Point point);
+[DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint which);
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
 [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr what, IntPtr data);
@@ -87,7 +94,12 @@ function Get-Rows([string]$List) {
     if (-not $l) { return @() }
     @($l.FindAll($scope, (New-Object System.Windows.Automation.PropertyCondition($automation::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))))
 }
-function Get-Texts { @($script:root.FindAll($scope, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) }
+# While a page is being replaced, UI Automation sometimes fails; then look again.
+function Get-Texts {
+    for ($try = 1; ; $try++) {
+        try { return @($script:root.FindAll($scope, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) } catch { if ($try -ge 5) { throw }; Start-Sleep -Milliseconds 200 }
+    }
+}
 function Invoke-Element($Element) { $Element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
 function Select-Element($Element) { $Element.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() }
 function Set-Text($Element, [string]$Text) { $Element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Text) }
@@ -111,6 +123,87 @@ function Search-Items([string]$Text) {
 function Send-Keys([string]$Keys) {
     if ([Test.Win]::GetForegroundWindow() -ne $window) { throw "the app is not in front" }
     [System.Windows.Forms.SendKeys]::SendWait($Keys)
+}
+# A text box by its name, for the fields of a form.
+function Find-Box([string]$Name) {
+    $script:root.FindFirst($scope, (New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition($automation::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)),
+        (New-Object System.Windows.Automation.PropertyCondition($automation::NameProperty, $Name)))))
+}
+function Get-Value($Element) { $Element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value }
+function Get-Name([string]$Id) { $e = Find-Id $Id; if ($e) { $e.Current.Name } else { '' } }
+function Test-On($Element) { $Element.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq 'On' }
+function Switch-Element($Element) { $Element.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
+function Press([string]$Id) { Invoke-Element (Wait-For { $b = Find-Id $Id; if ($b -and $b.Current.IsEnabled) { $b } } "the button $Id") }
+function Press-Name([string]$Name) { Invoke-Element (Wait-For { $b = Find-Name $Name; if ($b -and $b.Current.IsEnabled) { $b } } "the button $Name") }
+function Select-Choice([string]$Id, [string]$Name) {
+    $list = Wait-For { Find-Id $Id } $Id
+    $expand = $list.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $expand.Expand()
+    $item = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition($automation::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)),
+        (New-Object System.Windows.Automation.PropertyCondition($automation::NameProperty, $Name)))
+    Select-Element (Wait-For { $script:root.FindFirst($scope, $item) } "the choice $Name")
+    if ($expand.Current.ExpandCollapseState -ne 'Collapsed') { $expand.Collapse() }
+}
+# Presses a button of the question on screen and waits until it is gone.
+function Answer([string]$Button) {
+    $question = Wait-For { Find-Id 'Question' } 'the question' 5
+    $name = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition($automation::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)),
+        (New-Object System.Windows.Automation.PropertyCondition($automation::NameProperty, $Button)))
+    Invoke-Element (Wait-For { $question.FindFirst($scope, $name) } "the answer $Button" 5)
+    [void](Wait-For { -not (Find-Id 'Question') } 'the end of the question' 5)
+}
+function Open-Item([string]$Title) {
+    Search-Items $Title
+    Select-Element (Wait-For { $r = @(Get-Rows 'Items'); if ($r.Count -eq 1 -and $r[0].Current.Name -like "$Title*") { $r[0] } } "$Title in the list")
+    [void](Wait-For { (Get-Name 'ItemTitle') -eq $Title } $Title)
+}
+function Set-Filter([string[]]$Boxes) {
+    Press 'FilterButton'
+    foreach ($box in $Boxes) { Switch-Element (Wait-For { Find-Name $box } "the filter $box" 5); Start-Sleep -Milliseconds 300 }
+}
+function Close-Filter { Send-Keys '{ESC}'; [void](Wait-For { -not (Find-Id 'ShowTrash') } 'the end of the filters' 5) }
+function Wait-Synced([string]$What) { [void](Wait-For { (Get-Name 'SyncText') -like 'Synced*' } $What 20) }
+# The second device changes a field and syncs.
+function Set-Elsewhere([string]$Title, [string]$Field, [string]$Value) {
+    & $bridgeCheck change $temp $password $Title $Field $Value | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'the second device could not change the item' }
+}
+# May the test replace what is in the clipboard? Yes when it is empty, holds the app's own copy or
+# exactly the text the user named. What else is in there is compared and never shown.
+function Test-MayCopy {
+    if ([Test.Win]::CountClipboardFormats() -eq 0 -or [Test.Win]::GetClipboardOwner() -eq $window) { return $true }
+    if (-not $ClipboardText) { return $false }
+    [void](Wait-For { [Test.Win]::OpenClipboard([IntPtr]::Zero) } 'the clipboard')
+    try { return [Test.Win]::ReadText() -ceq $ClipboardText } finally { [void][Test.Win]::CloseClipboard() }
+}
+# Something another program copies; kept out of the clipboard history like the app's copies.
+function Copy-Other([string]$Text) {
+    $data = New-Object System.Windows.Forms.DataObject
+    $data.SetData('ExcludeClipboardContentFromMonitorProcessing', (New-Object IO.MemoryStream(, [byte[]](0, 0, 0, 0))))
+    $data.SetData('CanIncludeInClipboardHistory', (New-Object IO.MemoryStream(, [byte[]](0, 0, 0, 0))))
+    $data.SetData([System.Windows.Forms.DataFormats]::UnicodeText, $Text)
+    [System.Windows.Forms.Clipboard]::SetDataObject($data, $true, 10, 50)
+}
+function Test-Other([string]$Text) {
+    [void](Wait-For { [Test.Win]::OpenClipboard([IntPtr]::Zero) } 'the clipboard')
+    try { [Test.Win]::ReadText() -ceq $Text } finally { [void][Test.Win]::CloseClipboard() }
+}
+# The mouse in the empty part of the pane, and only while the app is what lies there.
+function Use-Mouse([scriptblock]$Do) {
+    if ([Test.Win]::GetForegroundWindow() -ne $window) { throw 'the app is not in front' }
+    $r = New-Object Test.Win+Rect
+    [void][Test.Win]::GetWindowRect($window, [ref]$r)
+    $before = [System.Windows.Forms.Cursor]::Position
+    $spot = New-Object System.Drawing.Point(($r.Left + 24), ([int](($r.Top * 2 + $r.Bottom * 3) / 5)))
+    [System.Windows.Forms.Cursor]::Position = $spot
+    try {
+        if ([Test.Win]::GetAncestor([Test.Win]::WindowFromPoint($spot), 2) -ne $window) { throw 'something else is over the app' }
+        & $Do
+        Start-Sleep -Milliseconds 200
+    } finally { [System.Windows.Forms.Cursor]::Position = $before }
 }
 function Test-Locked { [bool]((Find-Id 'UnlockButton') -and -not (Find-Id 'Items')) }
 function Save-Shot([string]$Name) {
@@ -167,6 +260,53 @@ function Save-Pages([string]$Look) {
     Search-Items ''
     [void](Wait-For { @(Get-Rows 'Items').Count -gt 5 } 'all items')
     Save-Shot "item-$Look"
+    # Example <Mail> has a tag, an earlier password and a one-time code.
+    Set-Filter 'Work'
+    Save-Shot "filters-$Look"
+    Close-Filter
+    Select-Element (Wait-For { $r = @(Get-Rows 'Items'); if ($r.Count -le 3 -and $r.Count -gt 0) { $r | Where-Object { $_.Current.Name -like 'Example*' } } } 'the filtered list')
+    Press-Name 'Show One-time code'
+    [void](Wait-For { (Get-Texts) -match '^\d{6}$' } 'the code')
+    Save-Shot "list-$Look"
+    Press 'EditButton'; [void](Wait-For { Find-Id 'ItemName' } 'the form')
+    Save-Shot "edit-$Look"
+    Press 'CancelButton'
+    Press 'HistoryButton'; [void](Wait-For { Find-Id 'Groups'; Find-Id 'BackButton' } 'the history')
+    Save-Shot "history-$Look"
+    Press 'BackButton'
+    Press 'ClearFilter'
+    Set-Filter 'Active', 'Trash'
+    Close-Filter
+    Select-Element (Wait-For { $r = @(Get-Rows 'Items'); if ($r.Count -eq 1) { $r[0] } } 'the trash')
+    [void](Wait-For { Find-Id 'PurgeButton' } 'the item in the trash')
+    Save-Shot "trash-$Look"
+    Press 'PurgeButton'; [void](Wait-For { Find-Id 'Question' } 'the question')
+    Save-Shot "question-$Look"
+    Answer 'Cancel'
+    Press 'ClearFilter'
+    [void](Wait-For { -not (Find-Id 'ClearFilter') } 'the end of the filter')
+    Press 'NewButton'
+    [void](Wait-For { Find-Name 'Credit Card' } 'the types' 5)
+    Save-Shot "types-$Look"
+    Press-Name 'Login'
+    [void](Wait-For { Find-Id 'ItemName' } 'the form')
+    Save-Shot "new-$Look"
+    Press-Name 'Generate Password'
+    [void](Wait-For { Find-Id 'UseButton' } 'the generator in the form')
+    Save-Shot "new-generator-$Look"
+    Press 'BackButton'
+    Press 'CancelButton'
+    [void](Wait-For { Find-Id 'Items' } 'the list')
+    Go-To 'GeneratorItem'; [void](Wait-For { $o = Find-Id 'Output'; $o -and (Get-Value $o) } 'the generator')
+    Save-Shot "generator-$Look"
+    Press 'HistoryButton'; [void](Wait-For { Find-Id 'ClearButton' } 'the generated values')
+    Save-Shot "generated-$Look"
+    Go-To 'ItemsItem'; [void](Wait-For { Find-Id 'SyncButton' } 'the list')
+    Rename-Item $store "$store away"
+    Press 'SyncButton'; [void](Wait-For { (Get-Name 'SyncText') -like 'Offline*' } 'the failed sync')
+    Save-Shot "offline-$Look"
+    Rename-Item "$store away" $store
+    Press 'SyncButton'; Wait-Synced 'the sync after that'
     Go-To 'SettingsItem'; [void](Wait-For { Find-Id 'Idle' } 'the settings')
     Save-Shot "settings-$Look"
     Go-To 'AboutItem'; [void](Wait-For { Find-Name 'Licenses of the Rust libraries' } 'the about page')
@@ -185,6 +325,7 @@ $reports = 'HKCU:\Software\Microsoft\Windows\Windows Error Reporting\ExcludedApp
 $light = $null
 $contrast = $null
 $textScale = $null
+$store = $null
 $process = $null
 $oldHome = $env:ROOTVAULT_HOME
 if ($Shots) {
@@ -201,6 +342,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'could not make the test vault' }
     $testHome = Join-Path $temp 'home'
     [IO.File]::WriteAllText((Join-Path $testHome 'gui.json'), '{"clipboard_seconds": 3, "tray": true, "browser_extension": true, "width": 900, "height": 640}')
+    $store = Join-Path $temp 'store-Personal'
     $env:ROOTVAULT_HOME = $testHome
 
     Write-Host 'start'
@@ -256,11 +398,12 @@ try {
     Check ([bool](Wait-For { (Get-Texts) -match '^\d{6}$' } 'the code')) 'a one-time password shows its code'
 
     Write-Host 'clipboard'
-    if ([Test.Win]::CountClipboardFormats() -ne 0) {
+    $mayCopy = Test-MayCopy
+    if (-not $mayCopy) {
         Write-Host '  SKIP there is something in the clipboard; it stays untouched'
     } else {
         Invoke-Element (Find-Name 'Copy Password')
-        [void](Wait-For { [Test.Win]::CountClipboardFormats() -gt 0 } 'the copy')
+        [void](Wait-For { [Test.Win]::GetClipboardOwner() -eq $window } 'the copy')
         [void](Wait-For { [Test.Win]::OpenClipboard([IntPtr]::Zero) } 'the clipboard')
         try {
             $text = [Test.Win]::ReadText()
@@ -273,7 +416,14 @@ try {
         [void](Wait-For { [Test.Win]::CountClipboardFormats() -eq 0 } 'the clipboard to be cleared' 6)
         Check $true 'the clipboard is empty after the set time'
         Invoke-Element (Find-Name 'Copy Password')
-        [void](Wait-For { [Test.Win]::CountClipboardFormats() -gt 0 } 'the second copy')
+        [void](Wait-For { [Test.Win]::GetClipboardOwner() -eq $window } 'the second copy')
+        Copy-Other 'copied by another program'
+        Start-Sleep -Seconds 4
+        Check (Test-Other 'copied by another program') 'what another program copied meanwhile stays'
+        Lock-App
+        Check (Test-Other 'copied by another program') 'also when the app locks'
+        [Test.Win]::ClearClipboard() # Clipboard.Clear of .NET leaves an empty object there.
+        Open-Vault
     }
 
     Write-Host 'one app'
@@ -316,7 +466,229 @@ try {
     Send-Keys '~'
     Check ([bool](Wait-For { Find-Id 'Idle' } 'the settings' 5)) 'Tab, arrow keys and Enter lead to the settings'
 
+    Write-Host 'new item'
+    Copy-Item -Recurse $store "$store old" # for the warning near the end
+    Go-To 'ItemsItem'
+    Wait-Synced 'the sync before'
+    Search-Items ''
+    Send-Keys '^n'
+    [void](Wait-For { $n = Find-Id 'ItemName'; $n -and $n.Current.HasKeyboardFocus } 'the form for a login' 5)
+    Send-Keys 'Fresh login{TAB}'
+    Send-Keys 'alice{+}new'
+    Check ((Get-Value (Find-Box 'Username')) -eq 'alice+new') 'Ctrl+N opens the form, and Tab leads from the title to the first field'
+    Press-Name 'Generate Password'
+    [void](Wait-For { $o = Find-Id 'Output'; $o -and (Get-Value $o) } 'the generated password')
+    Set-Number 'Length' '1024'
+    Check ([bool](Wait-For { (Get-Value (Find-Id 'Output')).Length -eq 1024 } '1024 characters' 5)) 'the generator in the form makes up to 1024 characters'
+    Set-Number 'Length' '33'
+    $made = Wait-For { $v = Get-Value (Find-Id 'Output'); if ($v.Length -eq 33) { $v } } '33 characters' 5
+    Press 'UseButton'
+    [void](Wait-For { Find-Box 'Password' } 'the form')
+    Check (-not (Find-Name $made)) 'the password goes into the form, and stays hidden there'
+    Set-Text (Wait-For { Find-Id 'FieldName' } 'FieldName' 5) 'PIN'
+    Select-Choice 'FieldKind' 'Secret'
+    Press 'AddField'
+    Set-Text (Wait-For { Find-Box 'PIN' } 'the new field' 5) '1234'
+    Set-Text (Wait-For { Find-Id 'TagName' } 'TagName' 5) 'Travel & more'
+    Press 'AddTag'
+    [void](Wait-For { $t = Find-Name 'Travel & more'; $t -and (Test-On $t) } 'the new tag' 5)
+    (Wait-For { Find-Id 'ItemName' } 'ItemName' 5).SetFocus()
+    Send-Keys '^s'
+    [void](Wait-For { (Get-Name 'ItemTitle') -eq 'Fresh login' } 'the new item' 10)
+    Check ((Get-Name 'ItemKind') -like '*Travel & more*' -and [bool](Find-Name 'PIN, hidden')) 'Ctrl+S saves it: with a field and a tag of its own'
+    Press-Name 'Show Password'
+    Check ([bool](Wait-For { Find-Name $made } 'the password' 5)) 'and with the generated password'
+    Wait-Synced 'the sync'
+    Check ($true) 'the change is synced by itself'
+
+    Write-Host 'second device'
+    Set-Elsewhere 'Fresh login' 'username' 'from the laptop'
+    Send-Keys '{F5}'
+    Check ([bool](Wait-For { Find-Name 'from the laptop' } 'the change of the other device' 15)) 'F5 brings the change of another device, also into the item on screen'
+    Rename-Item $store "$store away"
+    Press 'SyncButton'
+    [void](Wait-For { (Get-Name 'SyncText') -like 'Offline*' } 'the message' 15)
+    Check ((Get-Name 'SyncText') -like '*You see the copy on this computer.') 'without the store the page says so'
+    Send-Keys '^e'
+    Set-Text (Wait-For { Find-Box 'Username' } 'the form' 5) 'written offline'
+    Press 'SaveButton'
+    Check ([bool](Wait-For { (Get-Name 'SyncText') -like 'Offline*wait for the upload.' -and (Find-Name 'written offline') } 'the saved change' 15)) 'and an item can be changed all the same'
+    Rename-Item "$store away" $store
+    Set-Elsewhere 'Fresh login' 'username' 'written later'
+    Press 'SyncButton'
+    Check ([bool](Wait-For { (Find-Name 'written later') -and (Find-Id 'ConflictSeen') } 'the note' 20)) 'back again, the later value of both devices counts, and the item says that there was another one'
+    Press 'ConflictSeen'
+    Check ([bool](Wait-For { -not (Find-Id 'ConflictSeen') } 'the end of the note' 5)) 'until the user has seen it'
+    Wait-Synced 'the sync'
+
+    Write-Host 'unsaved changes'
+    Press 'EditButton'
+    Set-Text (Wait-For { Find-Box 'Password' } 'the form') 'a new password'
+    (Wait-For { Find-Id 'ItemName' } 'ItemName' 5).SetFocus()
+    Send-Keys '{ESC}'
+    Answer 'Cancel'
+    Check ([bool](Find-Id 'ItemName')) 'Esc in a changed form asks; Cancel stays'
+    Go-To 'SettingsItem'
+    Answer 'Cancel'
+    Check ([bool](Find-Id 'ItemName') -and -not (Find-Id 'Idle')) 'so does another page'
+    $script:root.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+    Answer 'Cancel'
+    Check (-not $process.HasExited -and [bool](Find-Id 'ItemName')) 'and closing the window'
+    Go-To 'GeneratorItem'
+    Answer "Don't save"
+    [void](Wait-For { Find-Id 'Output' } 'the generator' 5)
+    Go-To 'ItemsItem'
+    Press-Name 'Show Password'
+    Check ([bool](Wait-For { Find-Name $made } 'the password' 5)) "Don't save leaves the item as it was"
+    Press 'EditButton'
+    Set-Text (Wait-For { Find-Box 'Password' } 'the form') 'a new password'
+    Go-To 'SettingsItem'
+    Answer 'Save'
+    [void](Wait-For { Find-Id 'Idle' } 'the settings' 10)
+    Go-To 'ItemsItem'
+    Press-Name 'Show Password'
+    Check ([bool](Wait-For { Find-Name 'a new password' } 'the password' 5)) 'Save saves it and goes on'
+    Press 'EditButton'
+    Set-Text (Wait-For { Find-Box 'Username' } 'the form') 'never saved'
+    (Wait-For { Find-Id 'ItemName' } 'ItemName' 5).SetFocus()
+    Send-Keys '{ESC}'
+    [void](Wait-For { Find-Id 'Question' } 'the question' 5)
+    Start-Sleep -Milliseconds 500
+    Send-Keys '^l'
+    [void](Wait-For { Test-Locked } 'the lock' 5)
+    Check (-not (Find-Id 'Question') -and -not ((Get-Texts) -match 'never saved|Fresh')) 'the lock takes the form and the question away, without saving'
+    Open-Vault
+    Open-Item 'Fresh login'
+    Check ([bool](Find-Name 'written later')) 'as in the other desktop apps'
+
+    Write-Host 'history'
+    Send-Keys '^h'
+    [void](Wait-For { Find-Id 'BackButton' } 'the history' 5)
+    $old = Wait-For { $script:root.FindAll($scope, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like 'Show Password from *' } | Select-Object -Last 1 } 'the old password' 5
+    Check (-not (Find-Name $made)) 'old passwords are hidden in the history'
+    $when = $old.Current.Name -replace '^Show '
+    Invoke-Element $old
+    Check ([bool](Wait-For { Find-Name $made } 'the old password' 5)) 'and can be shown'
+    $again = @($script:root.FindAll($scope, (New-Object System.Windows.Automation.PropertyCondition($automation::NameProperty, "Use again $when"))))
+    Invoke-Element $again[-1]
+    [void](Wait-For { Find-Name 'Password: the earlier value is back.' } 'the message' 5)
+    Press-Name 'Show Password'
+    Check ([bool](Wait-For { Find-Name $made } 'the password' 5)) 'Use again brings it back'
+
+    Write-Host 'archive, filters and trash'
+    Press 'ArchiveButton'
+    [void](Wait-For { Find-Name 'Nothing found here, but 1 in the archive.' } 'the hint' 5)
+    Press 'ShowElsewhere'
+    $row = Wait-For { $r = @(Get-Rows 'Items'); if ($r.Count -eq 1) { $r[0] } } 'the archived item' 5
+    Check ($row.Current.Name -like '*in the archive' -and (Get-Name 'FilterText') -eq 'Showing: Active, Archive') 'an archived item is found with the filter, and the list says what it shows'
+    Select-Element $row
+    Press 'ArchiveButton'
+    [void](Wait-For { @(Get-Rows 'Items' | Where-Object { $_.Current.Name -notlike '*in the archive' }).Count -eq 1 } 'the item out of the archive' 5)
+    Press 'ClearFilter'
+    Search-Items ''
+    [void](Wait-For { @(Get-Rows 'Items').Count -gt 5 } 'all items' 5)
+    (Wait-For { Find-Id 'FilterButton' } 'FilterButton' 5).SetFocus()
+    Send-Keys '^+f'
+    Switch-Element (Wait-For { Find-Name 'Travel & more' } 'the tags' 5)
+    Close-Filter
+    Check ([bool](Wait-For { @(Get-Rows 'Items').Count -eq 1 } 'one item' 5) -and (Get-Name 'FilterText') -eq 'Showing: Active · Travel & more'.Replace('·', [string][char]0xB7)) 'a tag filters the list'
+    $row = @(Get-Rows 'Items')[0]
+    Select-Element $row
+    [void](Wait-For { (Get-Name 'ItemTitle') -eq 'Fresh login' } 'the item' 5)
+    $row.SetFocus()
+    Send-Keys '{DEL}'
+    [void](Wait-For { -not (Find-Id 'TrashButton') } 'the item to go' 5)
+    Set-Filter 'Active', 'Trash'
+    Close-Filter
+    Select-Element (Wait-For { $r = @(Get-Rows 'Items'); if ($r.Count -eq 1) { $r[0] } } 'the trash' 5)
+    Check ([bool](Wait-For { (Get-Name 'ItemKind') -like '*in the trash, deleted for good in 30 days*' } 'the note' 5) -and -not (Find-Id 'EditButton')) 'Del in the list moves an item to the trash, which says for how long'
+    Press 'RestoreButton'
+    [void](Wait-For { @(Get-Rows 'Items').Count -eq 0 } 'the empty trash' 5)
+    Press 'ClearFilter'
+    Open-Item 'Fresh login'
+    Check ([bool](Find-Id 'EditButton')) 'Restore brings it back'
+    Press 'TrashButton'
+    [void](Wait-For { -not (Find-Id 'TrashButton') } 'the item to go' 5)
+    Press 'ShowElsewhere'
+    Select-Element (Wait-For { $r = @(Get-Rows 'Items'); if ($r.Count -eq 1) { $r[0] } } 'the trash' 5)
+    Press 'PurgeButton'
+    [void](Wait-For { Find-Id 'Question' } 'the question' 5)
+    Start-Sleep -Milliseconds 500
+    Send-Keys '~'
+    [void](Wait-For { -not (Find-Id 'Question') } 'the end of the question' 5)
+    Check (@(Get-Rows 'Items').Count -eq 1) 'deleting for good asks, and Enter alone does not delete'
+    Press 'PurgeButton'
+    Answer 'Delete'
+    [void](Wait-For { @(Get-Rows 'Items').Count -eq 0 } 'the end of the item' 5)
+    Check ([bool](Wait-For { Find-Name 'Nothing found.' } 'the hint' 5)) 'then it is gone'
+    if (Find-Id 'ClearFilter') { Press 'ClearFilter' }
+    # For the pictures: something with a history, something in the trash, a one-time code.
+    Open-Item 'Example <Mail> & Co'
+    Press-Name 'Show One-time code'
+    Check ([bool](Wait-For { (Get-Texts) -match '^Changes in \d+ s$' } 'the time' 5)) 'a one-time code counts down'
+    $code = @((Get-Texts) -match '^\d{6}$')[0]
+    [void](Wait-For { $c = @((Get-Texts) -match '^\d{6}$'); $c.Count -eq 1 -and $c[0] -ne $code } 'the next code' 35)
+    Check $true 'and the next one follows by itself'
+    Press 'EditButton'
+    Set-Text (Wait-For { Find-Box 'Password' } 'the form') 'correct horse battery staple 2'
+    Press 'SaveButton'
+    Open-Item 'Forum 40'
+    Press 'TrashButton'
+    [void](Wait-For { -not (Find-Id 'TrashButton') } 'the item to go' 5)
+    Search-Items ''
+
+    Write-Host 'generator'
+    Send-Keys '^g'
+    [void](Wait-For { $o = Find-Id 'Output'; $o -and (Get-Value $o) } 'the generator' 5)
+    Select-Choice 'Kind' 'Passphrase'
+    Set-Number 'Words' '64'
+    Check ([bool](Wait-For { (Get-Value (Find-Id 'Output')).Split('-').Count -ge 64 } '64 words' 5)) 'Ctrl+G opens the generator; a passphrase can have 64 words'
+    Set-Text (Wait-For { Find-Id 'PresetName' } 'PresetName' 5) 'Long one'
+    Press 'SavePreset'
+    [void](Wait-For { Find-Name 'Load the preset: Long one' } 'the preset' 5)
+    Select-Choice 'Kind' 'Password'
+    [void](Wait-For { Find-Id 'Length' } 'the options' 5)
+    Press-Name 'Load the preset: Long one'
+    Check ([bool](Wait-For { (Find-Id 'Words') -and (Get-Value (Find-Id 'Output')).Split('-').Count -ge 64 } 'the options of the preset' 5)) 'a preset keeps the options'
+    Select-Choice 'Kind' 'User name'
+    [void](Wait-For { Find-Id 'NameStyle' } 'the options' 5)
+    Select-Choice 'Kind' 'Email address'
+    Set-Text (Wait-For { Find-Id 'Addresses' } 'the addresses' 5) 'alice@example.org'
+    Press 'SaveAddresses'
+    Set-Text (Wait-For { Find-Id 'SiteName' } 'SiteName' 5) 'shop'
+    Check ([bool](Wait-For { (Get-Value (Find-Id 'Output')) -eq 'alice+shop@example.org' } 'the address' 5)) 'an address for a site comes from the saved one'
+    Press 'HistoryButton'
+    [void](Wait-For { Find-Id 'ClearButton' } 'the generated values' 5)
+    Check (-not (Find-Name $made) -and @((Get-Texts) -like 'Show password from *').Count -ge 1) 'the password that was used is in the list of generated values, hidden'
+    Go-To 'ItemsItem'
+    [void](Wait-For { @(Get-Rows 'Items').Count -gt 5 } 'all items' 5)
+
+    Write-Host 'slow store'
+    # A sync needs the lock of the home folder. While the test holds it, the sync waits like for a slow store.
+    Wait-Synced 'the sync before'
+    $held = [IO.File]::Open((Join-Path $testHome 'lock'), 'Open', 'ReadWrite', 'ReadWrite')
+    try {
+        $held.Lock(0, [long]::MaxValue)
+        Press 'SyncButton'
+        [void](Wait-For { (Get-Name 'SyncText') -like 'Syncing*' } 'the sync' 5)
+        Open-Item 'Router'
+        Press-Name 'Show Password'
+        Check ([bool](Wait-For { Find-Name '0O1lI|5S8B' } 'the password' 5) -and (Get-Name 'SyncText') -like 'Syncing*') 'the vault can be used during a slow sync'
+        $clock.Restart()
+        Lock-App
+        Check ($clock.Elapsed.TotalSeconds -lt 3) ("it locks at once ({0:0} ms)" -f $clock.Elapsed.TotalMilliseconds)
+        $held.Unlock(0, [long]::MaxValue)
+    } finally { $held.Dispose() }
+    Start-Sleep -Seconds 2
+    Check (Test-Locked) 'and stays locked when the sync ends'
+    Open-Vault
+    Wait-Synced 'the sync after unlocking'
+
+    if ($Shots) { Write-Host 'pictures'; Save-Pages 'light' }
+
     Write-Host 'settings'
+    Go-To 'SettingsItem'
+    [void](Wait-For { Find-Id 'Idle' } 'the settings' 5)
     Check ((Find-Id 'Idle').Current.Name -eq 'Lock after no input for (minutes)' -and (Find-Id 'Screen').Current.Name -eq 'Lock when Windows is locked') 'screen readers get the names of the settings'
     Check ((Find-Id 'Idle').Current.HelpText -like 'Typing, clicking or scrolling*') 'and the explanation'
     Set-Number 'Idle' '4294967295'
@@ -348,7 +720,12 @@ try {
     Check ([bool](Wait-For { @(Get-Rows 'Items').Count -gt 5 } 'the items' 5)) 'Items brings the open vault back'
 
     Write-Host 'lock'
-    $copied = [Test.Win]::CountClipboardFormats() -gt 0 -and [Test.Win]::IsClipboardFormatAvailable([Test.Win]::RegisterClipboardFormatW('CanUploadToCloudClipboard'))
+    $copied = $mayCopy -and (Test-MayCopy)
+    if ($copied) {
+        Open-Item 'Router'
+        Send-Keys '^+c'
+        [void](Wait-For { [Test.Win]::GetClipboardOwner() -eq $window } 'the copy' 5)
+    }
     Lock-App
     Check $true 'Lock shows the unlock screen'
     Check (-not ((Get-Texts) -match 'horse|alice|Example|Personal')) 'and nothing of the vault is left in the window'
@@ -363,7 +740,7 @@ try {
     Check (Test-Locked) 'a lock during the key derivation wins'
 
     if (-not $NoIdle) {
-        Write-Host 'idle lock (takes two minutes)'
+        Write-Host 'idle lock (takes four minutes)'
         Open-Vault
         Go-To 'SettingsItem'
         Set-Number 'Idle' '1'
@@ -372,6 +749,13 @@ try {
         $clock.Restart()
         Start-Sleep -Seconds 35
         Check (-not (Test-Locked)) 'a key press starts the minute again'
+        Use-Mouse { [Test.Win]::mouse_event(0x800, 0, 0, [uint32]120, [IntPtr]::Zero) }
+        Start-Sleep -Seconds 35
+        Check (-not (Test-Locked)) 'so does the mouse wheel'
+        Use-Mouse { [Test.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Test.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
+        $clock.Restart()
+        Start-Sleep -Seconds 35
+        Check (-not (Test-Locked)) 'and a click'
         [void][Test.Win]::ShowWindow($window, 6)
         [void](Wait-For { [Test.Win]::IsIconic($window) } 'the minimized window')
         # The memory of the vault goes with the lock, which cannot be seen from outside while the window is minimized.
@@ -385,7 +769,7 @@ try {
     # Real keys: text that comes through UI Automation leaves copies that a person's typing does not.
     $second = Start-Process $App -PassThru # brings the window to the front
     [void](Wait-For { [Test.Win]::GetForegroundWindow() -eq $window } 'the foreground' 10)
-    (Find-Id 'Password').SetFocus()
+    (Wait-For { Find-Id 'Password' } 'Password' 5).SetFocus()
     Start-Sleep -Milliseconds 300
     Send-Keys "$password~"
     $row = Wait-For { Get-Rows 'List' | Where-Object { $_.Current.Name -like 'Personal*' } } 'the list of vaults'
@@ -406,7 +790,15 @@ try {
     [void][Test.Win]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, [int](860 * $scale), [int](600 * $scale), 6)
     [void][Test.Win]::ShowWindow($window, 3)
     Start-Sleep -Milliseconds 500
+    $copied = $mayCopy -and (Test-MayCopy)
+    if ($copied) {
+        Open-Vault
+        Open-Item 'Router'
+        Press-Name 'Copy Password'
+        [void](Wait-For { [Test.Win]::GetClipboardOwner() -eq $window } 'the copy' 5)
+    }
     Check (Close-App) 'closing the window ends the app'
+    if ($copied) { Check ([Test.Win]::CountClipboardFormats() -eq 0) 'and clears the copied password' }
     Check ((Get-Settings).width -eq 860 -and (Get-Settings).height -eq 600) 'the size before maximizing is saved'
 
     if ($Looks) {
@@ -441,7 +833,24 @@ try {
         Open-Vault
         Save-Pages 'large-text'
         Check (Close-App) 'everything can be reached with 150 % text in the smallest window'
+        Set-ItemProperty $access TextScaleFactor $textScale -Type DWord
+        [IO.File]::WriteAllText((Join-Path $testHome 'gui.json'), '{}')
     }
+
+    # After the pictures: the warning stays until somebody dismisses it.
+    Write-Host 'warning'
+    Start-App
+    Open-Vault
+    Wait-Synced 'the sync'
+    Rename-Item $store "$store good"
+    Rename-Item "$store old" $store
+    Press 'SyncButton'
+    [void](Wait-For { (Get-Texts) -match 'disappeared from the store' } 'the warning' 15)
+    Check ([bool]((Get-Texts) -match 'read-only until this is resolved') -and -not (Find-Id 'NewButton').Current.IsEnabled) 'an old copy in place of the store gives a warning, and nothing can be changed'
+    Save-Shot 'warning-light'
+    Rename-Item $store "$store old"
+    Rename-Item "$store good" $store
+    Check (Close-App) 'the app ends'
 
     $crashing = Join-Path $PSScriptRoot 'out\crash-test\rootvault-windows.exe'
     if (Test-Path $crashing) {
@@ -454,10 +863,15 @@ try {
             Check ($process.WaitForExit(20000) -and $process.ExitCode -ne 0) ("the test build crashes ($kind, code {0:x8})" -f $process.ExitCode)
         }
         $env:ROOTVAULT_CRASH = $null
-        # Windows writes its events and dumps a moment later. Event 1025 of .NET is left out: it holds
-        # the text of a FailFast, which .NET uses for its own errors and this app nowhere else.
+        # Windows writes its events and dumps a moment later.
         Start-Sleep -Seconds 8
-        $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $begin; ProviderName = 'Application Error', 'Windows Error Reporting', '.NET Runtime' } -ErrorAction Ignore | Where-Object { $_.Id -ne 1025 -and $_.Message -match 'rootvault-windows' })
+        $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $begin; ProviderName = 'Application Error', 'Windows Error Reporting', '.NET Runtime' } -ErrorAction Ignore | Where-Object { $_.Message -match 'rootvault-windows' })
+        # Known: .NET itself writes event 1025 for a FailFast, with the text that was passed to it. The
+        # app passes none; "crash test" is that of the test build. Nothing else may be in there.
+        $known = @($events | Where-Object { $_.Id -eq 1025 })
+        $events = @($events | Where-Object { $_.Id -ne 1025 })
+        $strange = @($known | ForEach-Object { ($_.Message -split "`r?`n") } | Where-Object { $_ -and $_ -notmatch "^(Application: rootvault-windows\.exe|CoreCLR Version: [\d.]+|\.NET Version: [\d.]+|Description: The application requested process termination through System\.Environment\.FailFast\.|Message: crash test|Stack:|\s+at .+)$" })
+        Check ($known.Count -le 1 -and $strange.Count -eq 0) "the event of .NET for a FailFast holds the names of methods, but nothing from memory ($($known.Count) event, $($strange.Count) other lines)"
         Check ($events.Count -eq 0) "Windows reports none of it (events: $(@($events | ForEach-Object Id) -join ', '))"
         $dumps = @(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'CrashDumps') -Filter 'rootvault-windows.exe*' -ErrorAction Ignore | Where-Object LastWriteTime -ge $begin)
         Check ($dumps.Count -eq 0) 'and saves no dump in this account'
