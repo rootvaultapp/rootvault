@@ -2,11 +2,12 @@
 //! that nothing of it is in the Android app or its bindings.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use rootvault_core::gui_settings::GuiSettings;
-use rootvault_core::{Home, harden};
+use rootvault_core::{Home, gc, harden, hlc};
 
-use crate::R;
+use crate::{Engine, R, tag_names};
 
 /// Overwrites all memory the library frees. The bridge moves every value through buffers it
 /// allocates here, on both ways, and knows nothing about which of them are secret.
@@ -77,9 +78,43 @@ pub fn remove_registry_entries() -> bool {
     harden::exclude_from_reports(false)
 }
 
+#[uniffi::export]
+impl Engine {
+    /// Delete an item in the trash for good, on every device.
+    pub fn purge_item(&self, id: String) -> R<()> {
+        self.call(move |c| Ok(c.session()?.edit(|st, _| st.purge_item(&id))?))?
+    }
+
+    /// The last sync did not reach the store. When it failed for another reason this is
+    /// false and `VaultView::sync_error` says why.
+    pub fn sync_is_offline(&self) -> R<bool> {
+        self.call(|c| c.sync_offline)
+    }
+
+    /// Changes whenever something changes that the item's page shows, also a secret; `None`
+    /// when the item is gone. It says when to draw the page again after a sync, and is made
+    /// of times only, not of values.
+    pub fn item_mark(&self, id: String) -> R<Option<u64>> {
+        self.call(move |c| {
+            let st = c.state()?;
+            Ok(st.items.get(&id).map(|i| {
+                let mut h = DefaultHasher::new();
+                (i.title.hlc, i.title.hist.len(), i.tags.hlc, i.archived.hlc, i.trash.hlc, i.has_open_conflict()).hash(&mut h);
+                for (key, f) in &i.fields {
+                    (key, f.hlc, f.hist.len()).hash(&mut h);
+                }
+                // These change without the item: renamed tags and types, the days left.
+                (tag_names(st, i), st.template_name(&i.template), gc::trash_days_left(i, hlc::now_millis())).hash(&mut h);
+                h.finish()
+            }))
+        })?
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Draft, DraftField, Opened};
 
     #[test]
     fn settings_of_other_apps_survive() {
@@ -91,6 +126,76 @@ mod tests {
         let back = load_gui_settings(home);
         assert!(back.tray && back.browser_extension);
         assert_eq!((back.idle_lock_minutes, back.clipboard_seconds), (0, 7));
+    }
+
+    fn vault(dir: &std::path::Path) -> (std::sync::Arc<Engine>, std::path::PathBuf) {
+        let store = dir.join("store");
+        std::fs::create_dir_all(&store).unwrap();
+        let e = Engine::new(dir.join("home").display().to_string(), true);
+        e.setup(true, "pw".into()).unwrap();
+        let made = e.create_vault(store.display().to_string(), String::new(), String::new(), "V".into(), "PC".into(), "pw".into()).unwrap();
+        assert!(matches!(made, Opened::Vault { .. }));
+        (e, store)
+    }
+
+    fn add(e: &Engine, title: &str) -> String {
+        let fields = vec![DraftField { name: "password".into(), value: "one".into(), kind: None }];
+        e.save_item(Draft { item: None, template: "login".into(), title: title.into(), fields, tags: vec!["Work".into()] }).unwrap()
+    }
+
+    #[test]
+    fn purged_items_are_gone_after_a_sync_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let (e, _) = vault(dir.path());
+        let id = add(&e, "Old");
+        assert!(e.purge_item(id.clone()).is_err(), "only from the trash");
+        e.delete_item(id.clone()).unwrap();
+        e.sync().unwrap();
+        e.purge_item(id.clone()).unwrap();
+        assert!(e.trash().unwrap().is_empty());
+        let v = e.sync().unwrap();
+        assert!(!v.unsynced && v.alerts.is_empty() && e.item(id).is_err());
+    }
+
+    #[test]
+    fn the_mark_of_an_item_follows_what_is_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let (e, _) = vault(dir.path());
+        let (id, other) = (add(&e, "A"), add(&e, "B"));
+        let mut last = e.item_mark(id.clone()).unwrap();
+        assert!(last.is_some());
+        let mut changed = |what: &str| {
+            let now = e.item_mark(id.clone()).unwrap();
+            assert_ne!(now, last, "{what}");
+            last = now;
+        };
+        e.set_field(id.clone(), "password".into(), "two".into()).unwrap();
+        changed("a secret");
+        let tag = e.tags().unwrap()[0].clone();
+        e.update_tag(tag.id, "Office".into(), tag.color).unwrap();
+        changed("the name of a tag");
+        e.set_archived(id.clone(), true).unwrap();
+        changed("the archive");
+        e.set_field(other, "password".into(), "two".into()).unwrap();
+        e.sync().unwrap();
+        assert_eq!(e.item_mark(id.clone()).unwrap(), last, "not another item and not a sync");
+        e.delete_item(id.clone()).unwrap();
+        e.purge_item(id.clone()).unwrap();
+        assert_eq!(e.item_mark(id).unwrap(), None);
+    }
+
+    #[test]
+    fn an_unreachable_store_is_offline() {
+        let dir = tempfile::tempdir().unwrap();
+        let (e, store) = vault(dir.path());
+        let away = dir.path().join("away");
+        std::fs::rename(&store, &away).unwrap();
+        add(&e, "Saved here");
+        let v = e.sync().unwrap();
+        assert!(v.unsynced && v.sync_error.is_some() && e.sync_is_offline().unwrap(), "{:?}", v.sync_error);
+        std::fs::rename(&away, &store).unwrap();
+        let v = e.sync().unwrap();
+        assert!(!v.unsynced && v.sync_error.is_none() && !e.sync_is_offline().unwrap(), "{:?}", v.sync_error);
     }
 
     #[test]

@@ -1016,6 +1016,9 @@ struct Core {
     /// unlock): linking the master password after a join needs it.
     unlock: Option<Zeroizing<String>>,
     sync_error: Option<String>,
+    /// The last sync failed because the store could not be reached, not for another reason.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    sync_offline: bool,
     /// A picked store that is another copy of a held vault, waiting for the user's choice:
     /// the vault's local id and the picked store.
     pending_copy: Option<(String, StoreSpec)>,
@@ -1107,6 +1110,7 @@ impl Core {
         s.reload()?;
         let pending = s.is_unsynced();
         self.sync_error = r.as_ref().err().map(ToString::to_string);
+        self.sync_offline = r.as_ref().is_err_and(unreachable_store);
         if let Err(e) = r {
             if !pending && !core_vault::is_offline(&e) {
                 return Err(e.into());
@@ -1155,6 +1159,7 @@ impl Core {
         let result = s.sync();
         let pending = s.is_unsynced();
         self.sync_error = result.as_ref().err().map(ToString::to_string);
+        self.sync_offline = result.as_ref().is_err_and(unreachable_store);
         match result {
             Err(e) if !pending && !core_vault::is_offline(&e) => Err(e.into()),
             _ => Ok(()),
@@ -1289,6 +1294,11 @@ impl Core {
         let notice = self.finish_join_unlock().unwrap_or_default();
         Ok(Opened::Vault { view: self.view_with(false)?, notice })
     }
+}
+
+/// Not reachable right now, as opposed to a refused login (`is_offline` counts that too).
+fn unreachable_store(e: &Error) -> bool {
+    core_vault::is_offline(e) && !matches!(e, Error::Auth(_))
 }
 
 fn waiting_for_first_snapshot(s: &Session) -> bool {
@@ -1528,7 +1538,7 @@ impl Engine {
         let home = Home::new(home_dir);
         let profile = if fast_kdf { KdfProfile::insecure_test() } else { KdfProfile::standard() };
         let (tx, rx) = mpsc::channel::<Job>();
-        let core = Core { home: home.clone(), profile, app: None, session: None, unlock: None, sync_error: None, pending_copy: None, pending_signin: None };
+        let core = Core { home: home.clone(), profile, app: None, session: None, unlock: None, sync_error: None, sync_offline: false, pending_copy: None, pending_signin: None };
         thread::Builder::new()
             .name("rootvault-core".into())
             // ML-DSA keeps large values on the stack.
