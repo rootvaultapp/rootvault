@@ -107,9 +107,8 @@ async function status(): Promise<StatusView> {
   } catch (e) {
     const err = e as RvError;
     if (err.code === "not_paired") {
-      const message = pairingError ?? undefined;
-      pairingError = null;
-      return { state: "not_paired", message };
+      // Kept until the next attempt: the popup may ask twice at once and show the second answer.
+      return { state: "not_paired", message: pairingError ?? undefined };
     }
     return { state: "error", message: err.message };
   }

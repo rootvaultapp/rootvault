@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 
 const { outputFiles: [bundle] } = await build({
-  entryPoints: [new URL("../src/background.ts", import.meta.url).pathname],
+  entryPoints: [fileURLToPath(new URL("../src/background.ts", import.meta.url))],
   bundle: true,
   write: false,
   format: "iife",
@@ -89,8 +91,8 @@ function harness() {
     permissions: { contains: async () => permission(), onRemoved: event() },
   };
   runInNewContext(bundle.text, {
-    chrome, URL,
-    crypto: { getRandomValues: (bytes) => bytes.fill(++nonce) },
+    chrome, URL, TextEncoder,
+    crypto: { getRandomValues: (bytes) => bytes.fill(++nonce), subtle: crypto.subtle },
     setTimeout(fn, ms) {
       const id = ++nonce;
       timers.set(id, { fn, ms });
@@ -119,6 +121,7 @@ function harness() {
     expireCaptures() {
       for (const { fn, ms } of timers.values()) if (ms === 300_000) fn();
     },
+    unpair() { delete storage.client; delete storage.key; },
     failRegistration() { registered = false; registerFails = true; },
   };
 }
@@ -394,7 +397,7 @@ test("a failed content script registration leaves saving disabled", async () => 
 });
 
 const { outputFiles: [fillBundle] } = await build({
-  entryPoints: [new URL("../src/fill.ts", import.meta.url).pathname],
+  entryPoints: [fileURLToPath(new URL("../src/fill.ts", import.meta.url))],
   bundle: true,
   write: false,
   format: "iife",
@@ -439,6 +442,25 @@ test("injected fill checks the isolated document token and address at the point 
   pagehide();
   assert.equal(fill(), 0);
   assert.deepEqual(writes, ["synthetic"]);
+});
+
+test("every status after a refused pairing says so, until the next attempt", async () => {
+  const h = harness();
+  h.unpair();
+  h.reply((msg, previous) => {
+    if (msg.type === "status") return { running: true, unlocked: false, vault: null };
+    if (msg.type === "pair") throw Object.assign(new Error("denied"), { code: "denied" });
+    return previous(msg);
+  });
+  await h.send({ op: "pair", name: "Test" });
+  await setImmediate();
+  // The popup asks twice at once when the answer comes while it is still drawing.
+  const views = await Promise.all([h.send({ op: "status" }), h.send({ op: "status" })]);
+  for (const v of views) assert.match(v.value.message ?? "", /not allowed/);
+  h.reply((msg, previous) => (msg.type === "pair" ? {} : previous(msg)));
+  await h.send({ op: "pair", name: "Test" });
+  await setImmediate();
+  assert.equal((await h.send({ op: "status" })).value.message, undefined);
 });
 
 test("generate fills a new password only into a sign-up form of the same top document", async () => {
