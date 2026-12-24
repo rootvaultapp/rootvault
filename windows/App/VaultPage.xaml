@@ -43,47 +43,29 @@
                     <DataTemplate x:DataType="local:ItemRow">
                         <StackPanel Padding="0,8">
                             <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
-                            <TextBlock
-                                Text="{x:Bind Subtitle}"
-                                Style="{ThemeResource CaptionTextBlockStyle}"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{x:Bind Subtitle}" Style="{StaticResource Note}" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </DataTemplate>
                 </ListView.ItemTemplate>
             </ListView>
         </Grid>
 
-        <Grid
-            Grid.Column="1"
-            Background="{ThemeResource LayerFillColorDefaultBrush}"
-            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-            BorderThickness="1,1,0,0"
-            CornerRadius="8,0,0,0">
+        <Grid Grid.Column="1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1,0,0,0">
             <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Padding="16,12,16,0">
-                <Button x:Name="VaultsButton" Content="Vaults" Click="OnVaults" />
-                <Button x:Name="LockButton" Content="Lock" Click="OnLock" ToolTipService.ToolTip="Lock (Ctrl+L)">
-                    <Button.KeyboardAccelerators>
-                        <KeyboardAccelerator Key="L" Modifiers="Control" />
-                    </Button.KeyboardAccelerators>
-                </Button>
-            </StackPanel>
-            <InfoBar x:Name="Warning" Grid.Row="1" Margin="16,12,16,0" Severity="Warning" IsClosable="False" />
+            <InfoBar x:Name="Warning" Margin="16,12,16,0" Severity="Warning" IsClosable="False" />
             <TextBlock
                 x:Name="Hint"
-                Grid.Row="2"
+                Grid.Row="1"
                 Text="Select an item to see its details."
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
                 Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            <ScrollViewer x:Name="Detail" Grid.Row="2" Visibility="Collapsed" AutomationProperties.Name="Item">
-                <StackPanel Padding="24,12,24,24" Spacing="4">
+            <ScrollViewer x:Name="Detail" Grid.Row="1" Visibility="Collapsed" AutomationProperties.Name="Item">
+                <StackPanel Padding="24" Spacing="4">
                     <TextBlock
                         x:Name="ItemTitle"
                         Style="{ThemeResource TitleTextBlockStyle}"
@@ -93,24 +75,14 @@
                     <ItemsControl x:Name="Fields" IsTabStop="False" Margin="0,12,0,0">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="local:FieldRow">
-                                <Grid
-                                    Margin="0,0,0,4"
-                                    Padding="16,12,8,12"
-                                    ColumnSpacing="4"
-                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="{ThemeResource ControlCornerRadius}">
+                                <Grid Margin="0,0,0,4" Padding="16,12,8,12" ColumnSpacing="4" Style="{StaticResource Card}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel VerticalAlignment="Center" Spacing="2">
-                                        <TextBlock
-                                            Text="{x:Bind Label}"
-                                            Style="{ThemeResource CaptionTextBlockStyle}"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock Text="{x:Bind Label}" Style="{StaticResource Note}" />
                                         <!-- A shown secret cannot be selected: Ctrl+C would put it into the clipboard history. -->
                                         <TextBlock
                                             Text="{x:Bind Shown, Mode=OneWay}"
@@ -136,7 +108,7 @@
                     </ItemsControl>
                 </StackPanel>
             </ScrollViewer>
-            <InfoBar x:Name="Message" Grid.Row="3" Margin="16,0,16,16" />
+            <InfoBar x:Name="Message" Grid.Row="2" Margin="16,0,16,16" />
         </Grid>
     </Grid>
 </UserControl>

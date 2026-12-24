@@ -1,0 +1,68 @@
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Controls;
+using Rootvault.Core;
+
+namespace Rootvault.App;
+
+/// <summary>
+/// The settings this app supports. A change counts at once. Times take any value of their
+/// type; 0 means never, and the risk is written below while 0 is set.
+/// </summary>
+internal sealed partial class SettingsPage : UserControl
+{
+    private readonly Func<GuiSettings, string?> save;
+    private GuiSettings settings;
+
+    internal SettingsPage(GuiSettings settings, Func<GuiSettings, string?> save)
+    {
+        this.settings = settings;
+        this.save = save;
+        InitializeComponent();
+        Idle.Value = settings.IdleLockMinutes;
+        Screen.IsOn = settings.LockOnScreenLock;
+        Seconds.Value = settings.ClipboardSeconds;
+        ShowNotes();
+        Idle.ValueChanged += (box, args) => { if (Number(box, args) is { } minutes) Change(this.settings with { IdleLockMinutes = minutes }); };
+        Screen.Toggled += (_, _) => Change(this.settings with { LockOnScreenLock = Screen.IsOn });
+        Seconds.ValueChanged += (box, args) => { if (Number(box, args) is { } seconds) Change(this.settings with { ClipboardSeconds = seconds }); };
+    }
+
+    /// <summary>The new number, or null when the box has to be put right first, which calls this again.</summary>
+    private static uint? Number(NumberBox box, NumberBoxValueChangedEventArgs args)
+    {
+        var whole = double.IsNaN(args.NewValue) ? args.OldValue : Math.Round(args.NewValue);
+        if (whole == args.NewValue) return (uint)whole;
+        box.Value = whole;
+        return null;
+    }
+
+    private void Change(GuiSettings changed)
+    {
+        if (changed == settings) return;
+        settings = changed;
+        ShowNotes();
+        var error = save(changed);
+        Message.Message = error ?? "";
+        Message.IsOpen = error != null;
+    }
+
+    private void ShowNotes()
+    {
+        Describe(Idle, IdleNote, settings.IdleLockMinutes == 0
+            ? "Never locks on its own: while Rootvault runs unlocked, anyone at this computer can open the vault"
+            : "Typing, clicking or scrolling in Rootvault counts as input · 0 = never");
+        Describe(Seconds, ClipboardNote, settings.ClipboardSeconds == 0
+            ? "Copied values stay in the clipboard until Rootvault locks or something else is copied; other apps can read them there"
+            : "Only if the clipboard still holds the copied value · 0 = never");
+    }
+
+    private static void Describe(NumberBox box, TextBlock note, string text)
+    {
+        if (note.Text == text) return;
+        var changed = note.Text.Length > 0;
+        note.Text = text;
+        AutomationProperties.SetHelpText(box, text);
+        if (changed) FrameworkElementAutomationPeer.CreatePeerForElement(note)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+    }
+}

@@ -22,15 +22,13 @@ public sealed partial class VaultRow(VaultInfo vault)
 internal sealed partial class VaultPicker : UserControl
 {
     private readonly VaultWorker worker;
-    private readonly Action<VaultView> opened;
-    private readonly Action lockApp;
+    private readonly Action<VaultView?> opened;
     private bool busy;
 
-    internal VaultPicker(VaultWorker worker, VaultInfo[] vaults, Action<VaultView> opened, Action lockApp)
+    internal VaultPicker(VaultWorker worker, VaultInfo[] vaults, Action<VaultView?> opened)
     {
         this.worker = worker;
         this.opened = opened;
-        this.lockApp = lockApp;
         InitializeComponent();
         var rows = vaults.Select(v => new VaultRow(v)).ToList();
         List.ItemsSource = rows;
@@ -41,8 +39,6 @@ internal sealed partial class VaultPicker : UserControl
             if (vaults is [{ Status: VaultStatus.Active, Error: null }]) await Open(rows[0]);
         };
     }
-
-    private void OnLock(object sender, RoutedEventArgs e) => lockApp();
 
     private async void OnOpen(object sender, ItemClickEventArgs e) => await Open((VaultRow)e.ClickedItem);
 
@@ -59,6 +55,7 @@ internal sealed partial class VaultPicker : UserControl
                     opened(vault.View);
                     break;
                 default:
+                    opened(null);
                     Show(InfoBarSeverity.Informational, "This computer is not a member of the vault yet. Finish joining with rootvault-tui.");
                     break;
             }

@@ -4,12 +4,12 @@ namespace Rootvault.App;
 
 public partial class App : Application
 {
-    private readonly Home home;
+    private readonly string home;
     private readonly EventWaitHandle show;
     private MainWindow? window;
     private RegisteredWaitHandle? waiting; // The garbage collector would end the wait without it.
 
-    internal App(Home home, EventWaitHandle show)
+    internal App(string home, EventWaitHandle show)
     {
         this.home = home;
         this.show = show;
@@ -28,5 +28,8 @@ public partial class App : Application
         window = new MainWindow(home);
         window.Activate();
         waiting = ThreadPool.RegisterWaitForSingleObject(show, (_, _) => window.DispatcherQueue.TryEnqueue(window.BringToFront), null, Timeout.Infinite, executeOnlyOnce: false);
+#if CRASH_TEST
+        CrashTest.Run();
+#endif
     }
 }

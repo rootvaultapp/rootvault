@@ -1,24 +1,31 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Rootvault.Core;
 
 namespace Rootvault.App;
 
 public static partial class Program
 {
-    private const uint WerFaultReportingFlagNoHeap = 1;
     private const uint AnyProcess = uint.MaxValue;
 
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
-        // As core::harden: keep the heap, which holds secrets, out of Windows' crash reports.
-        _ = WerSetFlags(WerFaultReportingFlagNoHeap);
+        // For the uninstaller: remove what the next line leaves in the user's registry.
+        if (args is ["--uninstall"]) return Bridge.RemoveRegistryEntries() ? 0 : 1;
+        Bridge.HardenProcess();
+        // .NET would write the text of the exception into the event log, which every user of this
+        // computer can read. What happens in the window ends in App.UnhandledException instead.
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => Process.GetCurrentProcess().Kill();
 
-        var home = Home.FromEnvironment();
+        var home = Bridge.DesktopHome();
         // One app per Rootvault home. The event disappears with the process that made it, so a
         // crash leaves nothing behind.
-        using var show = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\rootvault-windows-{home.Id}", out var first);
+        using var show = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\rootvault-windows-{Id(home)}", out var first);
         if (!first)
         {
             // This process was started by the user and may take the foreground; pass that on.
@@ -37,8 +44,12 @@ public static partial class Program
         return 0;
     }
 
-    [LibraryImport("kernel32.dll")]
-    private static partial int WerSetFlags(uint flags);
+    /// <summary>The same for every way to write the path that Windows treats as equal.</summary>
+    private static string Id(string path)
+    {
+        path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)).ToUpperInvariant();
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(path)).AsSpan(0, 8));
+    }
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

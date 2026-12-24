@@ -1,0 +1,73 @@
+<UserControl
+    x:Class="Rootvault.App.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer>
+        <Grid>
+            <StackPanel MaxWidth="720" Padding="24" Spacing="4" HorizontalAlignment="Stretch">
+                <TextBlock Text="Settings" Style="{ThemeResource TitleTextBlockStyle}" AutomationProperties.HeadingLevel="Level1" />
+                <InfoBar x:Name="Message" Severity="Error" />
+
+                <TextBlock Text="Locking" Style="{StaticResource Section}" />
+                <TextBlock
+                    Text="Rootvault always locks when the computer goes to sleep and when its window is closed."
+                    Style="{StaticResource Note}"
+                    Margin="0,0,0,4" />
+                <Grid Style="{StaticResource Card}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                        <TextBlock x:Name="IdleLabel" Text="Lock after no input for (minutes)" TextWrapping="Wrap" />
+                        <TextBlock x:Name="IdleNote" Style="{StaticResource Note}" AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
+                    <NumberBox
+                        x:Name="Idle"
+                        Grid.Column="1"
+                        MinWidth="180"
+                        VerticalAlignment="Center"
+                        Minimum="0"
+                        Maximum="4294967295"
+                        SpinButtonPlacementMode="Inline"
+                        AutomationProperties.LabeledBy="{x:Bind IdleLabel}" />
+                </Grid>
+                <Grid Style="{StaticResource Card}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="ScreenLabel" Text="Lock when Windows is locked" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    <ToggleSwitch
+                        x:Name="Screen"
+                        Grid.Column="1"
+                        MinWidth="0"
+                        OnContent=""
+                        OffContent=""
+                        AutomationProperties.LabeledBy="{x:Bind ScreenLabel}" />
+                </Grid>
+
+                <TextBlock Text="Clipboard" Style="{StaticResource Section}" />
+                <Grid Style="{StaticResource Card}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                        <TextBlock x:Name="ClipboardLabel" Text="Clear copied values after (seconds)" TextWrapping="Wrap" />
+                        <TextBlock x:Name="ClipboardNote" Style="{StaticResource Note}" AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
+                    <NumberBox
+                        x:Name="Seconds"
+                        Grid.Column="1"
+                        MinWidth="180"
+                        VerticalAlignment="Center"
+                        Minimum="0"
+                        Maximum="4294967295"
+                        SpinButtonPlacementMode="Inline"
+                        AutomationProperties.LabeledBy="{x:Bind ClipboardLabel}" />
+                </Grid>
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</UserControl>

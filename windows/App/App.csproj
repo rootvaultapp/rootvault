@@ -8,6 +8,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <DefineConstants Condition="'$(CrashTest)' == 'true'">$(DefineConstants);CRASH_TEST</DefineConstants>
     <!-- One native program without a JIT: smaller, starts faster, and holds no code the compiler
          did not see. Warnings about code that needs reflection are errors, like all others. -->
     <PublishAot>true</PublishAot>

@@ -87,21 +87,19 @@ internal sealed partial class VaultPage : UserControl
 
     private readonly VaultWorker worker;
     private readonly Func<string, string, string?> copy;
-    private readonly Action? vaults;
-    private readonly Action lockApp;
     private int search;
     private string? shown;
     private List<FieldRow> fields = [];
     private bool filling;
 
-    internal VaultPage(VaultWorker worker, VaultView view, Func<string, string, string?> copy, Action? vaults, Action lockApp)
+    internal string VaultName { get; }
+
+    internal VaultPage(VaultWorker worker, VaultView view, Func<string, string, string?> copy)
     {
         this.worker = worker;
         this.copy = copy;
-        this.vaults = vaults;
-        this.lockApp = lockApp;
         InitializeComponent();
-        VaultsButton.Visibility = vaults == null ? Visibility.Collapsed : Visibility.Visible;
+        VaultName = view.Name;
         if (view.Alerts.Length > 0)
         {
             Warning.Title = "Security alert";
@@ -113,12 +111,8 @@ internal sealed partial class VaultPage : UserControl
             Search.Focus(FocusState.Programmatic);
             Find();
         };
-        Unloaded += (_, _) => Forget();
+        Unloaded += (_, _) => HideSecrets();
     }
-
-    private void OnLock(object sender, RoutedEventArgs e) => lockApp();
-
-    private void OnVaults(object sender, RoutedEventArgs e) => vaults?.Invoke();
 
     private void OnFind(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
@@ -155,7 +149,7 @@ internal sealed partial class VaultPage : UserControl
         Items.ItemsSource = rows;
         Items.SelectedItem = rows.Find(r => r.Id == shown);
         filling = false;
-        if (Items.SelectedItem == null) Forget();
+        if (Items.SelectedItem == null) ClearItem();
 
         Nothing.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (rows.Count > 0) return;
@@ -169,7 +163,7 @@ internal sealed partial class VaultPage : UserControl
         if (filling) return;
         if (Items.SelectedItem is not ItemRow row)
         {
-            Forget();
+            ClearItem();
             return;
         }
         var id = shown = row.Id;
@@ -206,7 +200,17 @@ internal sealed partial class VaultPage : UserControl
         foreach (var field in fields) field.SetRevealed(null);
     }
 
-    private void Forget()
+    /// <summary>For the lock: nothing of the vault may stay in the page, also when it is not on screen.</summary>
+    internal void Forget()
+    {
+        search++; // Discards a search that is still running.
+        ClearItem();
+        Items.ItemsSource = null;
+        Search.Text = "";
+        Nothing.Text = "";
+    }
+
+    private void ClearItem()
     {
         shown = null;
         HideSecrets();

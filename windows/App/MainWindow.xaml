@@ -11,7 +11,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <TitleBar x:Name="AppTitleBar" Title="Rootvault">
+        <TitleBar x:Name="AppTitleBar" Title="Rootvault" IsPaneToggleButtonVisible="True" PaneToggleRequested="OnTogglePane">
             <TitleBar.IconSource>
                 <ImageIconSource>
                     <ImageIconSource.ImageSource>
@@ -20,11 +20,52 @@
                 </ImageIconSource>
             </TitleBar.IconSource>
         </TitleBar>
-        <ContentControl
-            x:Name="Page"
+        <!-- An entry is there only while it leads somewhere; MainWindow.xaml.cs shows and hides them. -->
+        <NavigationView
+            x:Name="Navigation"
             Grid.Row="1"
-            IsTabStop="False"
-            HorizontalContentAlignment="Stretch"
-            VerticalContentAlignment="Stretch" />
+            OpenPaneLength="200"
+            CompactModeThresholdWidth="0"
+            ExpandedModeThresholdWidth="1100"
+            IsBackButtonVisible="Collapsed"
+            IsPaneToggleButtonVisible="False"
+            IsSettingsVisible="False"
+            SelectionChanged="OnNavigate"
+            ItemInvoked="OnInvoke">
+            <NavigationView.MenuItems>
+                <NavigationViewItem x:Name="UnlockItem" Content="Unlock">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE785;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="ItemsItem" Content="Items">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8D7;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="VaultsItem" Content="Vaults">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8F1;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+            <NavigationView.FooterMenuItems>
+                <NavigationViewItem x:Name="LockItem" Content="Lock" SelectsOnInvoked="False" ToolTipService.ToolTip="Lock (Ctrl+L)">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE72E;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="SettingsItem" Content="Settings">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE713;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="AboutItem" Content="About">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE946;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.FooterMenuItems>
+        </NavigationView>
     </Grid>
 </Window>

@@ -1,0 +1,47 @@
+<UserControl
+    x:Class="Rootvault.App.AboutPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer>
+        <Grid>
+            <StackPanel MaxWidth="720" Padding="24" Spacing="4" HorizontalAlignment="Stretch">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Image Width="64" Height="64" AutomationProperties.AccessibilityView="Raw">
+                        <Image.Source>
+                            <SvgImageSource UriSource="ms-appx:///Assets/rootvault.svg" />
+                        </Image.Source>
+                    </Image>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="Rootvault" Style="{ThemeResource TitleTextBlockStyle}" AutomationProperties.HeadingLevel="Level1" />
+                        <TextBlock x:Name="Version" Style="{StaticResource Note}" IsTextSelectionEnabled="True" />
+                    </StackPanel>
+                </Grid>
+                <TextBlock
+                    Text="Serverless password manager with a signed membership chain and post-quantum hybrid encryption."
+                    TextWrapping="Wrap"
+                    Margin="0,12,0,8" />
+                <InfoBar
+                    IsOpen="True"
+                    IsClosable="False"
+                    Severity="Warning"
+                    Title="Experimental software"
+                    Message="No human has reviewed the code. We strongly advise against using it as your password manager." />
+                <HyperlinkButton Content="Website and source code" NavigateUri="https://github.com/rootvaultapp/rootvault" Margin="-12,4,0,0" />
+
+                <TextBlock Text="Licenses" Style="{StaticResource Section}" />
+                <TextBlock Text="Rootvault is free software under the MIT License. It contains software by others, under licenses of their own." TextWrapping="Wrap" />
+                <InfoBar x:Name="Message" Severity="Error" />
+                <!-- The files build.ps1 puts into the folder "licenses". -->
+                <StackPanel Margin="-12,0,0,0">
+                    <HyperlinkButton Content="Rootvault" Tag="Rootvault.txt" Click="OnLicense" AutomationProperties.Name="License of Rootvault" />
+                    <HyperlinkButton Content="Windows App SDK and .NET" Tag="Windows App SDK and .NET.txt" Click="OnLicense" AutomationProperties.Name="Licenses of the Windows App SDK and .NET" />
+                    <HyperlinkButton Content="Rust libraries" Tag="Rust libraries.txt" Click="OnLicense" AutomationProperties.Name="Licenses of the Rust libraries" />
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</UserControl>

@@ -9,18 +9,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <Grid>
-            <TextBlock
-                Text="Vaults"
-                Style="{ThemeResource SubtitleTextBlockStyle}"
-                VerticalAlignment="Center"
-                AutomationProperties.HeadingLevel="Level1" />
-            <Button Content="Lock" HorizontalAlignment="Right" Click="OnLock" ToolTipService.ToolTip="Lock (Ctrl+L)">
-                <Button.KeyboardAccelerators>
-                    <KeyboardAccelerator Key="L" Modifiers="Control" />
-                </Button.KeyboardAccelerators>
-            </Button>
-        </Grid>
+        <TextBlock Text="Vaults" Style="{ThemeResource SubtitleTextBlockStyle}" AutomationProperties.HeadingLevel="Level1" />
         <InfoBar x:Name="Message" Grid.Row="1" />
         <ListView
             x:Name="List"
@@ -33,11 +22,7 @@
                 <DataTemplate x:DataType="local:VaultRow">
                     <StackPanel Padding="0,8">
                         <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
-                        <TextBlock
-                            Text="{x:Bind Detail}"
-                            Style="{ThemeResource CaptionTextBlockStyle}"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{x:Bind Detail}" Style="{StaticResource Note}" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                 </DataTemplate>
             </ListView.ItemTemplate>

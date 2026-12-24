@@ -2,52 +2,67 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Rootvault.Core;
 using Windows.Graphics;
 using WinRT.Interop;
+using VirtualKey = Windows.System.VirtualKey;
+using VirtualKeyModifiers = Windows.System.VirtualKeyModifiers;
 
 namespace Rootvault.App;
 
-/// <summary>Switches between the unlock screen, the list of vaults and the open vault.</summary>
+/// <summary>The window around the pages: what is open, when it locks, and the settings.</summary>
 internal sealed partial class MainWindow : Window
 {
     private readonly nint handle;
-    private readonly Home home;
+    private readonly string home;
     private readonly VaultWorker worker;
     private readonly SecretClipboard clipboard;
     private readonly DispatcherQueueTimer clearing;
+    private readonly DispatcherQueueTimer idleCheck;
     private readonly SessionWatch session;
+    private readonly InputWatch input;
+    private readonly IdleLock idle = new();
     // Made here: with Native AOT, AppWindow.Presenter comes back as its base type only.
     private readonly OverlappedPresenter presenter = OverlappedPresenter.Create();
-    private bool locked = true;
 
-    internal MainWindow(Home home)
+    private GuiSettings settings;
+    private UnlockView? unlock; // null while unlocked
+    private VaultInfo[] vaults = [];
+    private VaultPage? vault;
+
+    internal MainWindow(string home)
     {
         this.home = home;
+        settings = Bridge.LoadGuiSettings(home);
+        idle.Minutes = settings.IdleLockMinutes;
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         AppWindow.TitleBar.PreferredTheme = TitleBarTheme.UseDefaultAppMode;
-
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "rootvault.ico"));
         handle = WindowNative.GetWindowHandle(this);
-        var settings = Settings.Load(home);
-        var scale = GetDpiForWindow(handle) / 96.0;
-        AppWindow.Resize(new SizeInt32((int)(settings.Width * scale), (int)(settings.Height * scale)));
-        presenter.PreferredMinimumWidth = (int)(640 * scale);
-        presenter.PreferredMinimumHeight = (int)(440 * scale);
-        AppWindow.SetPresenter(presenter);
+        RestoreSize();
+        AddLockKey();
 
-        worker = new VaultWorker(home.Path);
+        worker = new VaultWorker(home);
         clipboard = new SecretClipboard(handle);
         clearing = DispatcherQueue.CreateTimer();
         clearing.IsRepeating = false;
         clearing.Tick += (_, _) => clipboard.Clear();
         session = new SessionWatch(
             handle,
-            screenLocked: () => { if (Settings.Load(home).LockOnScreenLock) Lock(); },
-            suspending: Lock);
+            screenLocked: () => { if (settings.LockOnScreenLock) Lock(); },
+            suspending: () => Lock(),
+            resumed: () => LockIfIdle());
+        input = new InputWatch(OnInput);
+        idleCheck = DispatcherQueue.CreateTimer();
+        idleCheck.Interval = TimeSpan.FromSeconds(10);
+        idleCheck.Tick += (_, _) => LockIfIdle();
+        idleCheck.Start();
         Closed += OnClosed;
-        ShowUnlock(session.Works ? null : "Rootvault cannot notice when Windows is locked. Lock it yourself before you leave.");
+        ShowUnlock(session.Works && input.Works ? null : "Rootvault cannot notice when Windows is locked or when nobody uses it. Lock it yourself before you leave.");
     }
 
     internal void BringToFront()
@@ -58,12 +73,12 @@ internal sealed partial class MainWindow : Window
     }
 
     /// <summary>Forget everything the window shows, clear the clipboard and drop the keys.</summary>
-    internal void Lock()
+    internal void Lock(string? notice = null)
     {
         clipboard.Clear();
-        if (!locked) ShowUnlock(null);
+        if (unlock == null) ShowUnlock(notice);
         // Also while an unlock is still running: its result must not open the vault any more.
-        else (Page.Content as UnlockView)?.Reset();
+        else unlock.Reset();
         _ = worker.Lock();
     }
 
@@ -73,30 +88,166 @@ internal sealed partial class MainWindow : Window
         ShowUnlock($"Rootvault locked itself after an internal error ({e.GetType().Name}).");
     }
 
+    // ---- idle lock
+
+    private bool LockIfIdle()
+    {
+        if (unlock != null || !idle.Expired) return false;
+        Lock($"Locked after {idle.Minutes} minute{(idle.Minutes == 1 ? "" : "s")} without input.");
+        return true;
+    }
+
+    /// <summary>
+    /// The first input after a long time may come before the timer's next tick, for example after
+    /// waking up. It must not count as a sign that somebody was there all the time.
+    /// </summary>
+    private bool OnInput()
+    {
+        if (unlock == null && idle.Expired)
+        {
+            // Not from within the message hook.
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.High, () => LockIfIdle());
+            return false;
+        }
+        idle.Input();
+        return true;
+    }
+
+    // ---- pages
+
     private void ShowUnlock(string? notice)
     {
-        locked = true;
-        AppTitleBar.Subtitle = "";
-        Page.Content = new UnlockView(worker, ShowVaults, notice);
+        vault?.Forget();
+        vault = null;
+        vaults = [];
+        unlock = new UnlockView(worker, OnUnlocked, notice);
+        Go(UnlockItem);
     }
 
-    private void ShowVaults(VaultInfo[] vaults)
+    private void OnUnlocked(VaultInfo[] found)
     {
-        locked = false;
-        AppTitleBar.Subtitle = "";
-        Page.Content = new VaultPicker(worker, vaults, view => ShowVault(view, vaults), Lock);
+        unlock = null;
+        vaults = found;
+        idle.Input();
+        Go(VaultsItem);
     }
 
-    private void ShowVault(VaultView view, VaultInfo[] vaults)
+    /// <summary><paramref name="view"/> is null when this device cannot read the opened vault yet.</summary>
+    private void OnOpened(VaultView? view)
     {
-        AppTitleBar.Subtitle = view.Name;
-        Page.Content = new VaultPage(worker, view, Copy, vaults.Length > 1 ? () => ShowVaults(vaults) : null, Lock);
+        vault?.Forget();
+        vault = view == null ? null : new VaultPage(worker, view, Copy);
+        if (view != null) Go(ItemsItem);
+        else UpdateNavigation();
     }
+
+    private void UpdateNavigation()
+    {
+        UnlockItem.Visibility = Shown(unlock != null);
+        LockItem.Visibility = Shown(unlock == null);
+        ItemsItem.Visibility = Shown(vault != null);
+        // With a single vault there is nothing to choose, unless it could not be opened.
+        VaultsItem.Visibility = Shown(unlock == null && (vaults.Length > 1 || vault == null));
+        AppTitleBar.Subtitle = vault?.VaultName ?? "";
+    }
+
+    private static Visibility Shown(bool yes) => yes ? Visibility.Visible : Visibility.Collapsed;
+
+    private void Go(NavigationViewItem item)
+    {
+        UpdateNavigation();
+        // Selecting the entry that is selected already would not change the page.
+        if (ReferenceEquals(Navigation.SelectedItem, item)) ShowPage(item);
+        else Navigation.SelectedItem = item;
+    }
+
+    private void OnNavigate(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    {
+        if (args.SelectedItem is NavigationViewItem item) ShowPage(item);
+    }
+
+    private void ShowPage(NavigationViewItem item)
+    {
+        Navigation.Content = item switch
+        {
+            _ when item == UnlockItem => unlock,
+            _ when item == ItemsItem => vault,
+            _ when item == VaultsItem => new VaultPicker(worker, vaults, OnOpened),
+            _ when item == SettingsItem => new SettingsPage(settings, Save),
+            _ => new AboutPage(),
+        };
+    }
+
+    private void OnInvoke(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    {
+        if (ReferenceEquals(args.InvokedItemContainer, LockItem)) Lock();
+    }
+
+    private void OnTogglePane(TitleBar sender, object args) => Navigation.IsPaneOpen = !Navigation.IsPaneOpen;
+
+    private void AddLockKey()
+    {
+        // On the content, not on the entry in the pane: it has to work on every page.
+        var key = new KeyboardAccelerator { Key = VirtualKey.L, Modifiers = VirtualKeyModifiers.Control };
+        key.Invoked += (_, args) =>
+        {
+            args.Handled = true;
+            if (unlock == null) Lock();
+        };
+        Content.KeyboardAccelerators.Add(key);
+        Content.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
+    }
+
+    // ---- settings
+
+    /// <summary>Use and save new settings; returns the message for the user when that failed.</summary>
+    private string? Save(GuiSettings changed)
+    {
+        settings = changed;
+        idle.Minutes = settings.IdleLockMinutes;
+        try
+        {
+            Bridge.SaveGuiSettings(home, settings);
+            return null;
+        }
+        catch (RvException e)
+        {
+            return $"The settings could not be saved: {Errors.Text(e)}";
+        }
+    }
+
+    private void RestoreSize()
+    {
+        var scale = GetDpiForWindow(handle) / 96.0;
+        var screen = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+        AppWindow.Resize(new SizeInt32(
+            Math.Min((int)Math.Round(settings.Width * scale), screen.Width),
+            Math.Min((int)Math.Round(settings.Height * scale), screen.Height)));
+        presenter.PreferredMinimumWidth = (int)(640 * scale);
+        presenter.PreferredMinimumHeight = (int)(440 * scale);
+        AppWindow.SetPresenter(presenter);
+    }
+
+    private void SaveSize()
+    {
+        // The size the window has when it is neither maximized nor minimized.
+        var placement = new WindowPlacement { Length = (uint)Marshal.SizeOf<WindowPlacement>() };
+        if (!GetWindowPlacement(handle, ref placement)) return;
+        var scale = GetDpiForWindow(handle) / 96.0;
+        var size = settings with
+        {
+            Width = (int)Math.Round((placement.Right - placement.Left) / scale),
+            Height = (int)Math.Round((placement.Bottom - placement.Top) / scale),
+        };
+        if (size != settings) Save(size);
+    }
+
+    // ---- clipboard and closing
 
     /// <summary>Copy a value; returns the message for the user, or null when it did not work.</summary>
     private string? Copy(string what, string value)
     {
-        var seconds = Settings.Load(home).ClipboardSeconds;
+        var seconds = settings.ClipboardSeconds;
         clearing.Stop();
         if (!clipboard.Copy(value)) return null;
         if (seconds > 0)
@@ -110,9 +261,22 @@ internal sealed partial class MainWindow : Window
     private void OnClosed(object sender, WindowEventArgs args)
     {
         clipboard.Clear();
+        SaveSize();
         // The process ends right after this. Do not keep the user waiting for a slow store.
         worker.Lock().Wait(TimeSpan.FromSeconds(2));
     }
+
+    /// <summary>WINDOWPLACEMENT.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowPlacement
+    {
+        public uint Length, Flags, ShowCommand;
+        public int MinX, MinY, MaxX, MaxY, Left, Top, Right, Bottom;
+    }
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetWindowPlacement(nint window, ref WindowPlacement placement);
 
     [LibraryImport("user32.dll")]
     private static partial uint GetDpiForWindow(nint window);
