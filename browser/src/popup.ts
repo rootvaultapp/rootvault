@@ -89,12 +89,14 @@ async function render() {
  * browser, or the browser looks for it in a folder Rootvault does not know. */
 function connectorScreen(detail?: string) {
   const chromium = !/Firefox\//.test(navigator.userAgent);
+  // Windows browsers find the connector through the registry.
+  const [files, place] = /Windows/.test(navigator.userAgent) ? ["looks for its connectors in a registry key", "key"] : ["keeps its connector files in a folder", "folder"];
   const steps = el(
     "ol",
     { cls: "steps" },
     el("li", {}, "Open Rootvault on this computer and switch on Settings → Browser extension (in rootvault-tui: press B)."),
     el("li", {}, chromium
-      ? "Is it on already? Then this browser keeps its connector files in a folder Rootvault does not know. Add the browser's NativeMessagingHosts folder under Settings → Browser extension → Other Chromium-based browsers (rootvault-tui: B, then a)."
+      ? `Is it on already? Then this browser ${files} Rootvault does not know. Add the browser's NativeMessagingHosts ${place} under Settings → Browser extension → Other Chromium-based browsers (rootvault-tui: B, then a).`
       : "Is it on already? Then switch it off and on again once, so Rootvault writes the connector file again."),
   );
   screen(
