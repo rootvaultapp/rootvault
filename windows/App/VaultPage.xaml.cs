@@ -60,13 +60,23 @@ public sealed partial class FieldRow : INotifyPropertyChanged
 
     public async void Copy()
     {
-        if ((view.Sensitive ? await fetch(this) : view.Value) is { } value) copy(Label, value);
+        if (!view.Sensitive)
+        {
+            copy(Label, view.Value ?? "");
+        }
+        else if (await fetch(this) is { } value)
+        {
+            copy(Label, value);
+            SecretText.Wipe(value);
+        }
     }
 
     internal void SetRevealed(string? value)
     {
+        var old = revealed;
         revealed = value;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(""));
+        SecretText.Wipe(old);
     }
 }
 
@@ -179,8 +189,10 @@ internal sealed partial class VaultPage : UserControl
     {
         if (shown is not { } id) return null;
         var value = await Try(engine => field.IsTotp ? engine.Totp(id, field.Key).Code : engine.FieldValue(id, field.Key));
-        // Another item may be on screen by now.
-        return fields.Contains(field) ? value : null;
+        if (fields.Contains(field)) return value;
+        // Another item is on screen by now.
+        SecretText.Wipe(value);
+        return null;
     }
 
     private void CopyValue(string what, string value)

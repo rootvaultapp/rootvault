@@ -11,6 +11,7 @@ internal sealed partial class SecretClipboard(nint window)
 {
     private const uint UnicodeText = 13;
     private const uint Moveable = 0x0002;
+    private const uint Zeroed = 0x0040;
 
     /// <summary>Formats Windows and clipboard managers look for; each holds a DWORD 0 ("no").</summary>
     private static readonly string[] Refusals = ["ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"];
@@ -23,8 +24,8 @@ internal sealed partial class SecretClipboard(nint window)
         {
             // The refusals first: a value without them must never be there, even for a moment.
             var copied = EmptyClipboard()
-                && Refusals.All(name => Put(RegisterClipboardFormatW(name), ['\0', '\0']))
-                && Put(UnicodeText, [.. value, '\0']);
+                && Refusals.All(name => Put(RegisterClipboardFormatW(name), "\0"))
+                && Put(UnicodeText, value);
             if (!copied) EmptyClipboard();
             return copied;
         }
@@ -59,10 +60,11 @@ internal sealed partial class SecretClipboard(nint window)
         return false;
     }
 
-    private static unsafe bool Put(uint format, ReadOnlySpan<char> data)
+    /// <summary>Puts the text and a zero after it there, so that "\0" makes a DWORD 0.</summary>
+    private static unsafe bool Put(uint format, string data)
     {
         if (format == 0) return false;
-        var memory = GlobalAlloc(Moveable, (nuint)data.Length * sizeof(char));
+        var memory = GlobalAlloc(Moveable | Zeroed, ((nuint)data.Length + 1) * sizeof(char));
         if (memory == 0) return false;
         var target = GlobalLock(memory);
         if (target != null)

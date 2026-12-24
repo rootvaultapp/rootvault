@@ -44,7 +44,16 @@ internal sealed partial class UnlockView : UserControl
         SetBusy(false);
     }
 
-    private void OnPasswordChanged(object sender, RoutedEventArgs e) => UnlockButton.IsEnabled = !busy && Password.Password.Length > 0;
+    private void OnPasswordChanged(object sender, RoutedEventArgs e) => UnlockButton.IsEnabled = !busy && HasPassword();
+
+    /// <summary>The box makes a new string each time it is asked.</summary>
+    private bool HasPassword()
+    {
+        var password = Password.Password;
+        var any = password.Length > 0;
+        SecretText.Wipe(password);
+        return any;
+    }
 
     private void OnPasswordKey(object sender, KeyRoutedEventArgs e)
     {
@@ -55,7 +64,7 @@ internal sealed partial class UnlockView : UserControl
 
     private async void OnUnlock(object sender, RoutedEventArgs e)
     {
-        if (busy || Password.Password.Length == 0) return;
+        if (busy || !HasPassword()) return;
         Message.IsOpen = false;
         SetBusy(true);
         try
@@ -77,19 +86,28 @@ internal sealed partial class UnlockView : UserControl
         }
     }
 
-    /// <summary>A method of its own, so that <see cref="OnUnlock"/> holds no reference to the password while it waits.</summary>
-    private Task<VaultInfo[]> Start(string password) => worker.Run(engine =>
+    private async Task<VaultInfo[]> Start(string password)
     {
-        engine.Unlock(password);
-        return engine.Vaults();
-    });
+        try
+        {
+            return await worker.Run(engine =>
+            {
+                engine.Unlock(password);
+                return engine.Vaults();
+            });
+        }
+        finally
+        {
+            SecretText.Wipe(password);
+        }
+    }
 
     private void SetBusy(bool on)
     {
         busy = on;
         // The button stays enabled for the keyboard focus only when there is something to do.
         Password.IsEnabled = !on;
-        UnlockButton.IsEnabled = !on && Password.Password.Length > 0;
+        UnlockButton.IsEnabled = !on && HasPassword();
         Progress.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
     }
 
