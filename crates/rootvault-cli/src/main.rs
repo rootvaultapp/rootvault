@@ -1907,6 +1907,7 @@ fn status(app: &App, s: &Session) -> Result<()> {
             Access::Ready => "not bound (a TPM is available: rootvault unlock --tpm)".into(),
             Access::NoPermission { group, .. } => format!("not bound (a TPM exists; join the group {group:?} to use it)"),
             Access::NotBuilt => "not bound (this build has no TPM support)".into(),
+            Access::Absent if cfg!(windows) => "not bound (Rootvault cannot use the TPM on Windows yet)".into(),
             Access::Absent => "not bound (no TPM on this device)".into(),
             Access::Error(e) => format!("not bound (TPM error: {e})"),
         }

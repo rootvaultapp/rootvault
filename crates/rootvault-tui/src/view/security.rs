@@ -179,6 +179,7 @@ impl Tui {
 pub(super) fn tpm_text(a: &Access) -> String {
     match a {
         Access::Ready => "a TPM is available".into(),
+        Access::Absent if cfg!(windows) => "Rootvault cannot use the TPM on Windows yet".into(),
         Access::Absent => "this device has no TPM".into(),
         Access::NotBuilt => "this build has no TPM support".into(),
         Access::NoPermission { group, listed: true, .. } => format!("you are in the group {group:?}; log out and in again to use the TPM"),
