@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using Microsoft.UI.Content;
+using Microsoft.UI.Input;
 
 namespace Rootvault.App;
 
@@ -14,6 +16,7 @@ internal sealed unsafe partial class InputWatch
 
     private readonly HookProc callback; // Windows keeps only the pointer.
     private readonly Func<bool> input;
+    private readonly List<InputPointerSource> pointers = []; // Keeps them alive.
 
     /// <summary>False when Windows refused: then nothing counts as input.</summary>
     public bool Works { get; }
@@ -24,6 +27,18 @@ internal sealed unsafe partial class InputWatch
         this.input = input;
         callback = OnMessage;
         Works = SetWindowsHookExW(GetMessageHook, Marshal.GetFunctionPointerForDelegate(callback), 0, GetCurrentThreadId()) != 0;
+    }
+
+    /// <summary>
+    /// Watch the mouse, pen and touch in a window, with its menus and dialogs: WinUI gets that
+    /// input past the message queue, except on the title bar.
+    /// </summary>
+    public void Watch(ContentIsland island)
+    {
+        var source = InputPointerSource.GetForIsland(island);
+        source.PointerPressed += (_, _) => input();
+        source.PointerWheelChanged += (_, _) => input();
+        pointers.Add(source);
     }
 
     private nint OnMessage(int code, nuint what, Message* message)

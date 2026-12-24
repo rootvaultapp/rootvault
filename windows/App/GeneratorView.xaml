@@ -1,0 +1,142 @@
+<UserControl
+    x:Class="Rootvault.App.GeneratorView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Rootvault.App">
+    <UserControl.KeyboardAccelerators>
+        <KeyboardAccelerator Key="Escape" Invoked="OnBackKey" />
+    </UserControl.KeyboardAccelerators>
+    <ScrollViewer x:Name="Scroller" AutomationProperties.Name="Generator">
+        <Grid>
+            <StackPanel MaxWidth="720" Padding="24" Spacing="4" HorizontalAlignment="Stretch">
+                <Grid ColumnSpacing="8" Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="Heading" Text="Generator" Style="{ThemeResource TitleTextBlockStyle}" AutomationProperties.HeadingLevel="Level1" />
+                    <Button x:Name="HistoryButton" Grid.Column="1" Content="Generated values" Click="OnHistory" />
+                    <Button x:Name="BackButton" Grid.Column="2" Content="Back" ToolTipService.ToolTip="Esc" Visibility="Collapsed" Click="OnBack" />
+                </Grid>
+                <InfoBar x:Name="Message" />
+
+                <StackPanel x:Name="Generate" Spacing="4">
+                    <Grid Style="{StaticResource Card}" RowSpacing="8">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBox
+                            x:Name="Output"
+                            FontFamily="Cascadia Mono, Consolas"
+                            TextWrapping="Wrap"
+                            MaxHeight="200"
+                            IsSpellCheckEnabled="False"
+                            IsTextPredictionEnabled="False"
+                            KeyDown="OnOutputKey"
+                            ToolTipService.ToolTip="Type to change the value; the strength follows"
+                            AutomationProperties.Name="Generated value" />
+                        <TextBlock x:Name="Rating" Grid.Row="1" Style="{StaticResource Note}" />
+                        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="UseButton" Content="Use" Style="{StaticResource AccentButtonStyle}" Visibility="Collapsed" Click="OnUse" />
+                            <Button x:Name="CopyButton" Content="Copy" Click="OnCopy" AutomationProperties.Name="Copy the generated value" />
+                            <Button x:Name="AgainButton" Content="Generate another" Click="OnAgain" />
+                        </StackPanel>
+                    </Grid>
+
+                    <ComboBox x:Name="Kind" Header="Generate" Margin="0,12,0,0" HorizontalAlignment="Stretch" SelectionChanged="OnChoice">
+                        <x:String>Password</x:String>
+                        <x:String>Passphrase</x:String>
+                        <x:String>User name</x:String>
+                        <x:String>Email address</x:String>
+                    </ComboBox>
+
+                    <StackPanel x:Name="PasswordOptions" Spacing="8" Margin="0,8,0,0">
+                        <NumberBox x:Name="Length" Header="Length" Minimum="1" Maximum="1024" SpinButtonPlacementMode="Inline" ValueChanged="OnNumber" />
+                        <local:CharacterSet x:Name="Lower" Label="Lowercase letters (a–z)" Changed="OnOption" />
+                        <local:CharacterSet x:Name="Upper" Label="Uppercase letters (A–Z)" Changed="OnOption" />
+                        <local:CharacterSet x:Name="Digits" Label="Digits (0–9)" Changed="OnOption" />
+                        <local:CharacterSet x:Name="Symbols" Label="Symbols" Changed="OnOption" />
+                        <TextBlock Text="On: at least once in every password. Exactly: a fixed number, for a site that asks for, say, exactly one special character." Style="{StaticResource Note}" />
+                        <ToggleSwitch x:Name="Ambiguous" OnContent="On" OffContent="Off" Header="Avoid look-alike characters (l, 1, O, 0 …)" Toggled="OnToggle" />
+                    </StackPanel>
+
+                    <StackPanel x:Name="PassphraseOptions" Spacing="8" Margin="0,8,0,0">
+                        <NumberBox x:Name="Words" Header="Words" Minimum="1" Maximum="64" SpinButtonPlacementMode="Inline" ValueChanged="OnNumber" />
+                        <TextBox x:Name="Separator" Header="Separator" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False" TextChanged="OnText" />
+                        <ToggleSwitch x:Name="CapitalWords" OnContent="On" OffContent="Off" Header="Capitalize the words" Toggled="OnToggle" />
+                        <ToggleSwitch x:Name="Number" OnContent="On" OffContent="Off" Header="Add a number" Toggled="OnToggle" />
+                        <ToggleSwitch x:Name="ShortWords" OnContent="On" OffContent="Off" Header="Short words" Toggled="OnToggle" />
+                    </StackPanel>
+
+                    <StackPanel x:Name="UsernameOptions" Spacing="8" Margin="0,8,0,0">
+                        <ComboBox x:Name="NameStyle" Header="Style" HorizontalAlignment="Stretch" SelectionChanged="OnChoice">
+                            <x:String>Memorable (two words)</x:String>
+                            <x:String>Random letters and digits</x:String>
+                        </ComboBox>
+                        <NumberBox x:Name="NameLength" Header="Length" Minimum="1" Maximum="64" SpinButtonPlacementMode="Inline" ValueChanged="OnNumber" />
+                        <NumberBox x:Name="NameDigits" Header="Digits at the end" Minimum="0" Maximum="1024" SpinButtonPlacementMode="Inline" ValueChanged="OnNumber" />
+                        <ToggleSwitch x:Name="CapitalName" OnContent="On" OffContent="Off" Header="Capitalize" Toggled="OnToggle" />
+                    </StackPanel>
+
+                    <StackPanel x:Name="EmailOptions" Spacing="8" Margin="0,8,0,0">
+                        <ComboBox x:Name="AddressStyle" Header="Kind" HorizontalAlignment="Stretch" SelectionChanged="OnChoice">
+                            <x:String>Plus address (name+site@…)</x:String>
+                            <x:String>Random address at your catch-all domain</x:String>
+                        </ComboBox>
+                        <ComboBox x:Name="BaseAddress" Header="Your address" HorizontalAlignment="Stretch" SelectionChanged="OnChoice" />
+                        <TextBox x:Name="SiteName" Header="Name of the site" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False" TextChanged="OnText" />
+                        <TextBlock Text="Your addresses" Style="{StaticResource Section}" />
+                        <TextBlock Text="Saved in the vault, so every device offers them." Style="{StaticResource Note}" />
+                        <TextBox x:Name="Addresses" Header="Email addresses (separate with commas)" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False" />
+                        <TextBox x:Name="CatchAll" Header="Catch-all domain (for example example.com)" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False" />
+                        <Button x:Name="SaveAddresses" Content="Save the addresses" Click="OnSaveAddresses" />
+                    </StackPanel>
+
+                    <StackPanel x:Name="Presets" Spacing="4">
+                        <TextBlock Text="Presets" Style="{StaticResource Section}" />
+                        <TextBlock Text="The generator starts with the default preset, on every device." Style="{StaticResource Note}" />
+                        <StackPanel x:Name="PresetList" Spacing="4" />
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox
+                                x:Name="PresetName"
+                                PlaceholderText="Save these settings as…"
+                                IsSpellCheckEnabled="False"
+                                IsTextPredictionEnabled="False"
+                                KeyDown="OnPresetNameKey"
+                                AutomationProperties.Name="Name of the new preset" />
+                            <Button x:Name="SavePreset" Grid.Column="1" Content="Save" Click="OnSavePreset" AutomationProperties.Name="Save the preset" />
+                        </Grid>
+                    </StackPanel>
+
+                    <StackPanel x:Name="Crack">
+                        <TextBlock Text="Average time to crack" Style="{StaticResource Section}" />
+                        <TextBlock Text="If somebody steals a site's password file, by the way the site protected it." Style="{StaticResource Note}" />
+                        <Grid x:Name="CrackTable" ColumnSpacing="12" RowSpacing="4" Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                        </Grid>
+                    </StackPanel>
+                </StackPanel>
+
+                <StackPanel x:Name="History" Spacing="8" Visibility="Collapsed">
+                    <TextBlock
+                        Text="Values you copied or used from the generator, newest first. They are kept so that a password that was generated but not saved is not lost."
+                        TextWrapping="Wrap"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <Button x:Name="ClearButton" Content="Clear the list…" Click="OnClear" />
+                    <local:FieldList x:Name="Generated" />
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</UserControl>

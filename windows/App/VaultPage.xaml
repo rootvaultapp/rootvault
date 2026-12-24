@@ -3,112 +3,181 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Rootvault.App">
-    <UserControl.KeyboardAccelerators>
-        <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="OnFind" />
-    </UserControl.KeyboardAccelerators>
     <Grid>
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="2*" MaxWidth="380" />
-            <ColumnDefinition Width="3*" />
-        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <InfoBar x:Name="Warning" Margin="16,8,16,0" Severity="Warning" IsClosable="False" />
 
-        <Grid Padding="12,8,12,0" RowSpacing="8">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-            </Grid.RowDefinitions>
-            <AutoSuggestBox
-                x:Name="Search"
-                PlaceholderText="Search (Ctrl+F)"
-                QueryIcon="Find"
-                AutomationProperties.Name="Search items"
-                TextChanged="OnSearch"
-                PreviewKeyDown="OnSearchKey" />
-            <TextBlock
-                x:Name="Nothing"
-                Grid.Row="1"
-                Margin="4,8"
-                TextWrapping="Wrap"
-                Visibility="Collapsed"
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                AutomationProperties.LiveSetting="Polite" />
-            <ListView
-                x:Name="Items"
-                Grid.Row="2"
-                Margin="-4,0"
-                AutomationProperties.Name="Items"
-                SelectionChanged="OnSelect">
-                <ListView.ItemTemplate>
-                    <DataTemplate x:DataType="local:ItemRow">
-                        <StackPanel Padding="0,8">
-                            <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="{x:Bind Subtitle}" Style="{StaticResource Note}" TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
-                    </DataTemplate>
-                </ListView.ItemTemplate>
-            </ListView>
-        </Grid>
+        <Grid x:Name="Browser" Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*" MaxWidth="380" />
+                <ColumnDefinition Width="3*" />
+            </Grid.ColumnDefinitions>
 
-        <Grid Grid.Column="1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1,0,0,0">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-                <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
-            <InfoBar x:Name="Warning" Margin="16,12,16,0" Severity="Warning" IsClosable="False" />
-            <TextBlock
-                x:Name="Hint"
-                Grid.Row="1"
-                Text="Select an item to see its details."
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center"
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            <ScrollViewer x:Name="Detail" Grid.Row="1" Visibility="Collapsed" AutomationProperties.Name="Item">
-                <StackPanel Padding="24" Spacing="4">
-                    <TextBlock
-                        x:Name="ItemTitle"
-                        Style="{ThemeResource TitleTextBlockStyle}"
-                        TextWrapping="Wrap"
-                        AutomationProperties.HeadingLevel="Level1" />
-                    <TextBlock x:Name="ItemKind" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
-                    <ItemsControl x:Name="Fields" IsTabStop="False" Margin="0,12,0,0">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="local:FieldRow">
-                                <Grid Margin="0,0,0,4" Padding="16,12,8,12" ColumnSpacing="4" Style="{StaticResource Card}">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center" Spacing="2">
-                                        <TextBlock Text="{x:Bind Label}" Style="{StaticResource Note}" />
-                                        <!-- A shown secret cannot be selected: Ctrl+C would put it into the clipboard history. -->
-                                        <TextBlock
-                                            Text="{x:Bind Shown, Mode=OneWay}"
-                                            FontFamily="{x:Bind Font, Mode=OneWay}"
-                                            IsTextSelectionEnabled="{x:Bind Selectable}"
-                                            TextWrapping="Wrap"
-                                            AutomationProperties.Name="{x:Bind SpokenValue, Mode=OneWay}" />
+            <Grid Padding="12,8,12,0" RowSpacing="8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid ColumnSpacing="4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <AutoSuggestBox
+                        x:Name="Search"
+                        PlaceholderText="Search (Ctrl+F)"
+                        QueryIcon="Find"
+                        AutomationProperties.Name="Search items"
+                        TextChanged="OnSearch"
+                        PreviewKeyDown="OnSearchKey" />
+                    <Button x:Name="FilterButton" Grid.Column="1" Padding="8" VerticalAlignment="Stretch" ToolTipService.ToolTip="Filters (Ctrl+Shift+F)" AutomationProperties.Name="Filters">
+                        <FontIcon Glyph="&#xE71C;" FontSize="16" />
+                        <Button.Flyout>
+                            <Flyout x:Name="FilterFlyout" Placement="BottomEdgeAlignedLeft" Opening="OnFilterOpening" Closed="OnFilterClosed">
+                                <StackPanel MinWidth="220" MaxWidth="320">
+                                    <TextBlock Text="Show" Style="{StaticResource BodyStrongTextBlockStyle}" AutomationProperties.HeadingLevel="Level2" />
+                                    <CheckBox x:Name="ShowActive" Content="Active" Click="OnFilterState" ToolTipService.ToolTip="Items neither in the archive nor in the trash" />
+                                    <CheckBox x:Name="ShowArchive" Content="Archive" Click="OnFilterState" />
+                                    <CheckBox x:Name="ShowTrash" Content="Trash" Click="OnFilterState" />
+                                    <StackPanel x:Name="TagFilter">
+                                        <TextBlock Text="Tags" Style="{StaticResource Section}" />
+                                        <RadioButtons x:Name="TagMode" MaxColumns="2" AutomationProperties.Name="How to use the picked tags" SelectionChanged="OnTagMode">
+                                            <x:String>Any of them</x:String>
+                                            <x:String>All of them</x:String>
+                                        </RadioButtons>
+                                        <StackPanel x:Name="TagChoices" />
                                     </StackPanel>
-                                    <Button
-                                        Grid.Column="1"
-                                        Content="{x:Bind RevealText, Mode=OneWay}"
-                                        Visibility="{x:Bind RevealVisibility}"
-                                        Click="{x:Bind Reveal}"
-                                        AutomationProperties.Name="{x:Bind RevealName, Mode=OneWay}" />
-                                    <Button
-                                        Grid.Column="2"
-                                        Content="Copy"
-                                        Click="{x:Bind Copy}"
-                                        AutomationProperties.Name="{x:Bind CopyName}" />
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                                    <StackPanel x:Name="TypeFilter">
+                                        <TextBlock Text="Type" Style="{StaticResource Section}" />
+                                        <StackPanel x:Name="TypeChoices" />
+                                    </StackPanel>
+                                    <Button x:Name="ResetFilter" Content="Reset the filters" Margin="0,12,0,0" Click="OnResetFilter" />
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+                    <Button x:Name="NewButton" Grid.Column="2" Padding="8" VerticalAlignment="Stretch" ToolTipService.ToolTip="New item (Ctrl+N: new login)" AutomationProperties.Name="New item">
+                        <FontIcon Glyph="&#xE710;" FontSize="16" />
+                        <Button.Flyout>
+                            <MenuFlyout x:Name="NewMenu" Placement="BottomEdgeAlignedRight" Opening="OnNewOpening" />
+                        </Button.Flyout>
+                    </Button>
+                </Grid>
+                <Grid x:Name="FilterSummary" Grid.Row="1" ColumnSpacing="4" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="FilterText" Margin="4,0,0,0" Style="{StaticResource Note}" VerticalAlignment="Center" />
+                    <HyperlinkButton x:Name="ClearFilter" Grid.Column="1" Content="Clear" Padding="8,4" Click="OnResetFilter" AutomationProperties.Name="Clear the filters" />
+                </Grid>
+                <StackPanel x:Name="Empty" Grid.Row="2" Visibility="Collapsed">
+                    <TextBlock
+                        x:Name="Nothing"
+                        Margin="4,8"
+                        TextWrapping="Wrap"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        AutomationProperties.LiveSetting="Polite" />
+                    <Button x:Name="ShowElsewhere" Margin="4,0" Content="Show them" Click="OnShowElsewhere" />
                 </StackPanel>
-            </ScrollViewer>
-            <InfoBar x:Name="Message" Grid.Row="2" Margin="16,0,16,16" />
+                <ListView
+                    x:Name="Items"
+                    Grid.Row="3"
+                    Margin="-4,0"
+                    AutomationProperties.Name="Items"
+                    KeyDown="OnListKey"
+                    SelectionChanged="OnSelect">
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="local:ItemRow">
+                            <StackPanel Padding="0,8">
+                                <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{x:Bind Subtitle}" Style="{StaticResource Note}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+                <Grid Grid.Row="4" ColumnSpacing="8" Margin="4,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="SyncText" Style="{StaticResource Note}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                    <Button x:Name="SyncButton" Grid.Column="1" Padding="8" Click="OnSync" ToolTipService.ToolTip="Sync now (F5)" AutomationProperties.Name="Sync now">
+                        <Grid Width="16" Height="16">
+                            <FontIcon x:Name="SyncIcon" Glyph="&#xE895;" FontSize="16" />
+                            <ProgressRing x:Name="SyncRing" Width="16" Height="16" MinWidth="16" MinHeight="16" IsActive="False" Visibility="Collapsed" AutomationProperties.Name="Syncing" />
+                        </Grid>
+                    </Button>
+                </Grid>
+            </Grid>
+
+            <Grid Grid.Column="1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1,0,0,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock
+                    x:Name="Hint"
+                    Text="Select an item to see its details."
+                    Margin="24"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    TextWrapping="Wrap"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Grid x:Name="Detail" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <CommandBar x:Name="Commands" DefaultLabelPosition="Right" IsDynamicOverflowEnabled="False" SizeChanged="OnCommandsSize" Background="Transparent" AutomationProperties.Name="Item actions">
+                        <AppBarButton x:Name="EditButton" Label="Edit" Click="OnEdit" ToolTipService.ToolTip="Edit (Ctrl+E)">
+                            <AppBarButton.Icon><FontIcon Glyph="&#xE70F;" /></AppBarButton.Icon>
+                        </AppBarButton>
+                        <AppBarButton x:Name="RestoreButton" Label="Restore" Click="OnRestore" ToolTipService.ToolTip="Restore">
+                            <AppBarButton.Icon><FontIcon Glyph="&#xE7A7;" /></AppBarButton.Icon>
+                        </AppBarButton>
+                        <AppBarButton x:Name="HistoryButton" Label="History" Click="OnHistory" ToolTipService.ToolTip="Earlier values (Ctrl+H)">
+                            <AppBarButton.Icon><FontIcon Glyph="&#xE81C;" /></AppBarButton.Icon>
+                        </AppBarButton>
+                        <AppBarButton x:Name="ArchiveButton" Label="Archive" Click="OnArchive" ToolTipService.ToolTip="Move to the archive or out of it">
+                            <AppBarButton.Icon><FontIcon Glyph="&#xE7B8;" /></AppBarButton.Icon>
+                        </AppBarButton>
+                        <AppBarButton x:Name="TrashButton" Label="Trash" Click="OnTrash" ToolTipService.ToolTip="Move to the trash (Del in the list)" AutomationProperties.Name="Move to the trash">
+                            <AppBarButton.Icon><FontIcon Glyph="&#xE74D;" /></AppBarButton.Icon>
+                        </AppBarButton>
+                        <AppBarButton x:Name="PurgeButton" Label="Delete for good" Click="OnPurge" ToolTipService.ToolTip="Delete for good (Del in the list)">
+                            <AppBarButton.Icon><FontIcon Glyph="&#xE74D;" /></AppBarButton.Icon>
+                        </AppBarButton>
+                    </CommandBar>
+                    <ScrollViewer x:Name="Scroller" Grid.Row="1" AutomationProperties.Name="Item">
+                        <StackPanel Padding="24,8,24,24" Spacing="4">
+                            <TextBlock
+                                x:Name="ItemTitle"
+                                Style="{ThemeResource TitleTextBlockStyle}"
+                                TextWrapping="Wrap"
+                                AutomationProperties.HeadingLevel="Level1" />
+                            <TextBlock x:Name="ItemKind" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                            <InfoBar x:Name="Conflict" Severity="Informational" IsClosable="False" Message="This item was changed on two devices at the same time. The newer value was kept; the other one is in the history.">
+                                <InfoBar.ActionButton>
+                                    <Button x:Name="ConflictSeen" Content="OK" Click="OnConflictSeen" />
+                                </InfoBar.ActionButton>
+                            </InfoBar>
+                            <local:FieldList x:Name="Fields" Margin="0,12,0,0" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+                <InfoBar x:Name="Message" Grid.Row="1" Margin="16,0,16,16" />
+            </Grid>
         </Grid>
+
+        <!-- The item form or an item's history, instead of the list and the item. -->
+        <ContentControl x:Name="Layer" Grid.Row="1" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsTabStop="False" />
     </Grid>
 </UserControl>

@@ -19,11 +19,30 @@ internal sealed class VaultWorker(string home)
     /// Run <paramref name="job"/> and return its result on the calling (window) thread. Throws
     /// <see cref="OperationCanceledException"/> when the vault was locked in the meantime.
     /// </summary>
-    public async Task<T> Run<T>(Func<Engine, T> job)
+    public Task<T> Run<T>(Func<Engine, T> job)
     {
         var started = epoch;
-        var result = await Enqueue(() => Volatile.Read(ref epoch) == started ? job(engine) : throw new OperationCanceledException());
-        return epoch == started ? result : throw new OperationCanceledException();
+        return UnlessLocked(started, Enqueue(() => Volatile.Read(ref epoch) == started ? job(engine) : throw new OperationCanceledException()));
+    }
+
+    /// <summary>
+    /// Sync the open vault, next to the other calls instead of in line with them: the store may
+    /// be slow, and items must stay readable meanwhile (`Engine::sync`). A change made during a
+    /// sync waits for it. After a lock the call to the store still runs to its end, and its own
+    /// copy of the keys goes only then; what it brings is discarded.
+    /// </summary>
+    public async Task<(VaultView View, bool Offline)> Sync()
+    {
+        try
+        {
+            return await UnlessLocked(epoch, Task.Run(() => (engine.Sync(), engine.SyncIsOffline())));
+        }
+        catch (OperationCanceledException)
+        {
+            // The lock collected the garbage before this result was there.
+            _ = Enqueue(Collect);
+            throw;
+        }
     }
 
     /// <summary>Drop every key. Results on their way to the window are discarded from now on.</summary>
@@ -33,12 +52,31 @@ internal sealed class VaultWorker(string home)
         return Enqueue(() =>
         {
             engine.Lock();
-            // C# strings cannot be erased. This only frees the ones nothing uses any more and
-            // gives their memory back; copies the runtime made may remain until it is reused.
-            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-            return true;
+            return Collect();
         });
+    }
+
+    private async Task<T> UnlessLocked<T>(int started, Task<T> running)
+    {
+        T result;
+        try
+        {
+            result = await running;
+        }
+        catch (RvException) when (epoch != started)
+        {
+            throw new OperationCanceledException();
+        }
+        return epoch == started ? result : throw new OperationCanceledException();
+    }
+
+    private static bool Collect()
+    {
+        // C# strings cannot be erased. This only frees the ones nothing uses any more and
+        // gives their memory back; copies the runtime made may remain until it is reused.
+        GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        return true;
     }
 
     private Task<T> Enqueue<T>(Func<T> job)

@@ -13,4 +13,19 @@ internal static class SecretText
         if (secret is not { Length: > 1 }) return;
         fixed (char* text = secret) new Span<char>(text, secret.Length).Clear();
     }
+
+    /// <summary>
+    /// Half of an emoji, for example, is not text. The core would get something else in its
+    /// place, so it must not be saved.
+    /// </summary>
+    public static bool IsText(string value)
+    {
+        for (var i = 0; i < value.Length; i++)
+        {
+            if (!char.IsSurrogate(value[i])) continue;
+            if (i + 1 == value.Length || !char.IsSurrogatePair(value[i], value[i + 1])) return false;
+            i++;
+        }
+        return true;
+    }
 }

@@ -1,0 +1,52 @@
+<UserControl
+    x:Class="Rootvault.App.FieldList"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Rootvault.App">
+    <ItemsControl x:Name="List" IsTabStop="False">
+        <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="local:FieldRow">
+                <Grid Margin="0,0,0,4" Padding="16,12,8,12" ColumnSpacing="4" Style="{StaticResource Card}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                        <TextBlock Text="{x:Bind Label}" Style="{StaticResource Note}" />
+                        <!-- A shown secret cannot be selected: Ctrl+C would put it into the clipboard history. -->
+                        <TextBlock
+                            Text="{x:Bind Shown, Mode=OneWay}"
+                            FontFamily="{x:Bind Font, Mode=OneWay}"
+                            IsTextSelectionEnabled="{x:Bind Selectable}"
+                            TextWrapping="Wrap"
+                            AutomationProperties.Name="{x:Bind SpokenValue, Mode=OneWay}" />
+                        <TextBlock
+                            Text="{x:Bind Note, Mode=OneWay}"
+                            Visibility="{x:Bind NoteVisibility, Mode=OneWay}"
+                            Style="{StaticResource Note}" />
+                    </StackPanel>
+                    <Button
+                        Grid.Column="1"
+                        Content="{x:Bind RevealText, Mode=OneWay}"
+                        Visibility="{x:Bind RevealVisibility}"
+                        Click="{x:Bind Reveal}"
+                        AutomationProperties.Name="{x:Bind RevealName, Mode=OneWay}" />
+                    <Button
+                        Grid.Column="2"
+                        Content="Copy"
+                        Visibility="{x:Bind CopyVisibility}"
+                        Click="{x:Bind Copy}"
+                        AutomationProperties.Name="{x:Bind CopyName}" />
+                    <Button
+                        Grid.Column="3"
+                        Content="{x:Bind ExtraText}"
+                        Visibility="{x:Bind ExtraVisibility}"
+                        Click="{x:Bind RunExtra}"
+                        AutomationProperties.Name="{x:Bind ExtraName}" />
+                </Grid>
+            </DataTemplate>
+        </ItemsControl.ItemTemplate>
+    </ItemsControl>
+</UserControl>

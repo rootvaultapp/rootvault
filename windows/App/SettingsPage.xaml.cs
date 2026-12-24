@@ -29,7 +29,7 @@ internal sealed partial class SettingsPage : UserControl
     }
 
     /// <summary>The new number, or null when the box has to be put right first, which calls this again.</summary>
-    private static uint? Number(NumberBox box, NumberBoxValueChangedEventArgs args)
+    internal static uint? Number(NumberBox box, NumberBoxValueChangedEventArgs args)
     {
         var whole = double.IsNaN(args.NewValue) ? args.OldValue : Math.Round(args.NewValue);
         if (whole == args.NewValue) return (uint)whole;

@@ -4,6 +4,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Rootvault.Core;
 using Windows.Graphics;
 using WinRT.Interop;
@@ -31,6 +32,9 @@ internal sealed partial class MainWindow : Window
     private UnlockView? unlock; // null while unlocked
     private VaultInfo[] vaults = [];
     private VaultPage? vault;
+    private VaultSync? sync; // of the vault in `vault`
+    private readonly Dialogs dialogs;
+    private NavigationViewItem? page;
 
     internal MainWindow(string home)
     {
@@ -44,7 +48,9 @@ internal sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "rootvault.ico"));
         handle = WindowNative.GetWindowHandle(this);
         RestoreSize();
-        AddLockKey();
+        dialogs = new Dialogs(() => Content.XamlRoot, () => Lock());
+        AddKey(VirtualKey.L, () => { if (unlock == null) Lock(); });
+        AddKey(VirtualKey.G, () => { if (vault != null && !dialogs.IsOpen) Leave(GeneratorItem); });
 
         worker = new VaultWorker(home);
         clipboard = new SecretClipboard(handle);
@@ -57,10 +63,17 @@ internal sealed partial class MainWindow : Window
             suspending: () => Lock(),
             resumed: () => LockIfIdle());
         input = new InputWatch(OnInput);
+        ((FrameworkElement)Content).Loaded += (_, _) => input.Watch(Content.XamlRoot.ContentIsland);
         idleCheck = DispatcherQueue.CreateTimer();
         idleCheck.Interval = TimeSpan.FromSeconds(10);
         idleCheck.Tick += (_, _) => LockIfIdle();
         idleCheck.Start();
+        // Back in front after a while: look for changes right away.
+        Activated += (_, args) =>
+        {
+            if (args.WindowActivationState != WindowActivationState.Deactivated) sync?.StartAfter(TimeSpan.FromSeconds(5));
+        };
+        AppWindow.Closing += OnClosing;
         Closed += OnClosed;
         ShowUnlock(session.Works && input.Works ? null : "Rootvault cannot notice when Windows is locked or when nobody uses it. Lock it yourself before you leave.");
     }
@@ -76,6 +89,9 @@ internal sealed partial class MainWindow : Window
     internal void Lock(string? notice = null)
     {
         clipboard.Clear();
+        // Unsaved changes in a form go too, as in the other desktop apps (design.md §9).
+        dialogs.Close();
+        ClosePopups();
         if (unlock == null) ShowUnlock(notice);
         // Also while an unlock is still running: its result must not open the vault any more.
         else unlock.Reset();
@@ -117,8 +133,7 @@ internal sealed partial class MainWindow : Window
 
     private void ShowUnlock(string? notice)
     {
-        vault?.Forget();
-        vault = null;
+        CloseVault();
         vaults = [];
         unlock = new UnlockView(worker, OnUnlocked, notice);
         Go(UnlockItem);
@@ -135,17 +150,39 @@ internal sealed partial class MainWindow : Window
     /// <summary><paramref name="view"/> is null when this device cannot read the opened vault yet.</summary>
     private void OnOpened(VaultView? view)
     {
+        CloseVault();
+        if (view == null)
+        {
+            UpdateNavigation();
+            return;
+        }
+        sync = new VaultSync(worker, view, DispatcherQueue);
+        vault = new VaultPage(worker, sync, dialogs, Copy);
+        Go(ItemsItem);
+        // The items are there already, from this computer's copy.
+        sync.Start();
+    }
+
+    private void CloseVault()
+    {
+        sync?.Stop();
+        sync = null;
         vault?.Forget();
-        vault = view == null ? null : new VaultPage(worker, view, Copy);
-        if (view != null) Go(ItemsItem);
-        else UpdateNavigation();
+        vault = null;
+    }
+
+    /// <summary>Lists and menus that are open over the window may show something of the vault.</summary>
+    private void ClosePopups()
+    {
+        if (Content?.XamlRoot is not { } root) return;
+        foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(root)) popup.IsOpen = false;
     }
 
     private void UpdateNavigation()
     {
         UnlockItem.Visibility = Shown(unlock != null);
         LockItem.Visibility = Shown(unlock == null);
-        ItemsItem.Visibility = Shown(vault != null);
+        ItemsItem.Visibility = GeneratorItem.Visibility = Shown(vault != null);
         // With a single vault there is nothing to choose, unless it could not be opened.
         VaultsItem.Visibility = Shown(unlock == null && (vaults.Length > 1 || vault == null));
         AppTitleBar.Subtitle = vault?.VaultName ?? "";
@@ -163,15 +200,38 @@ internal sealed partial class MainWindow : Window
 
     private void OnNavigate(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
-        if (args.SelectedItem is NavigationViewItem item) ShowPage(item);
+        if (args.SelectedItem is not NavigationViewItem item || ReferenceEquals(item, page)) return;
+        if (vault?.IsDirty != true)
+        {
+            ShowPage(item);
+            return;
+        }
+        // Stay until the user has decided. Not from within the event.
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            Navigation.SelectedItem = page;
+            Leave(item);
+        });
     }
+
+    /// <summary>Go to another page, unless the user wants to stay with unsaved changes.</summary>
+    private async void Leave(NavigationViewItem item)
+    {
+        if (await MayLeave()) Go(item);
+    }
+
+    private async Task<bool> MayLeave() => vault == null || (await vault.MayLeave() && unlock == null);
 
     private void ShowPage(NavigationViewItem item)
     {
+        page = item;
+        (Navigation.Content as GeneratorView)?.Forget();
+        if (item != ItemsItem) vault?.CloseLayer();
         Navigation.Content = item switch
         {
             _ when item == UnlockItem => unlock,
             _ when item == ItemsItem => vault,
+            _ when item == GeneratorItem => NewGenerator(),
             _ when item == VaultsItem => new VaultPicker(worker, vaults, OnOpened),
             _ when item == SettingsItem => new SettingsPage(settings, Save),
             _ => new AboutPage(),
@@ -185,14 +245,21 @@ internal sealed partial class MainWindow : Window
 
     private void OnTogglePane(TitleBar sender, object args) => Navigation.IsPaneOpen = !Navigation.IsPaneOpen;
 
-    private void AddLockKey()
+    private GeneratorView NewGenerator()
+    {
+        var view = new GeneratorView(worker, dialogs, Copy);
+        view.Changed += () => sync?.Start();
+        return view;
+    }
+
+    private void AddKey(VirtualKey letter, Action run)
     {
         // On the content, not on the entry in the pane: it has to work on every page.
-        var key = new KeyboardAccelerator { Key = VirtualKey.L, Modifiers = VirtualKeyModifiers.Control };
+        var key = new KeyboardAccelerator { Key = letter, Modifiers = VirtualKeyModifiers.Control };
         key.Invoked += (_, args) =>
         {
             args.Handled = true;
-            if (unlock == null) Lock();
+            run();
         };
         Content.KeyboardAccelerators.Add(key);
         Content.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
@@ -258,10 +325,19 @@ internal sealed partial class MainWindow : Window
         return seconds == 0 ? $"{what} copied" : $"{what} copied. The clipboard is cleared in {seconds} s.";
     }
 
+    private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (vault?.IsDirty != true) return;
+        args.Cancel = true;
+        BringToFront();
+        if (await MayLeave()) Close();
+    }
+
     private void OnClosed(object sender, WindowEventArgs args)
     {
         clipboard.Clear();
         SaveSize();
+        CloseVault();
         // The process ends right after this. Do not keep the user waiting for a slow store.
         worker.Lock().Wait(TimeSpan.FromSeconds(2));
     }

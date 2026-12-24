@@ -1,0 +1,91 @@
+<UserControl
+    x:Class="Rootvault.App.ItemEditor"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.KeyboardAccelerators>
+        <KeyboardAccelerator Key="S" Modifiers="Control" Invoked="OnSaveKey" />
+        <KeyboardAccelerator Key="Enter" Modifiers="Control" Invoked="OnSaveKey" />
+        <KeyboardAccelerator Key="Escape" Invoked="OnCancelKey" />
+    </UserControl.KeyboardAccelerators>
+    <Grid>
+        <Grid x:Name="Form">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <StackPanel MaxWidth="720" Padding="24,16,24,8" Spacing="8" HorizontalAlignment="Stretch">
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        x:Name="Heading"
+                        Style="{ThemeResource SubtitleTextBlockStyle}"
+                        TextWrapping="Wrap"
+                        VerticalAlignment="Center"
+                        AutomationProperties.HeadingLevel="Level1" />
+                    <Button x:Name="CancelButton" Grid.Column="1" Content="Cancel" ToolTipService.ToolTip="Esc" Click="OnCancel" />
+                    <Button x:Name="SaveButton" Grid.Column="2" Content="Save" ToolTipService.ToolTip="Ctrl+S" Style="{StaticResource AccentButtonStyle}" Click="OnSave" />
+                </Grid>
+                <InfoBar x:Name="Message" />
+            </StackPanel>
+            <ScrollViewer x:Name="Scroller" Grid.Row="1" AutomationProperties.Name="Item form">
+                <Grid>
+                    <StackPanel MaxWidth="720" Padding="24,0,24,24" HorizontalAlignment="Stretch">
+                        <TextBox x:Name="ItemName" Header="Title" Margin="0,0,0,12" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False" />
+                        <Button x:Name="NewKey" Content="Generate a new key pair (Ed25519)" Margin="0,0,0,12" Visibility="Collapsed" Click="OnNewKey" />
+                        <StackPanel x:Name="Fields" />
+
+                        <TextBlock Text="Add a field" Style="{StaticResource Section}" />
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox
+                                x:Name="FieldName"
+                                PlaceholderText="Name of the field"
+                                IsSpellCheckEnabled="False"
+                                IsTextPredictionEnabled="False"
+                                KeyDown="OnFieldNameKey"
+                                AutomationProperties.Name="Name of the new field" />
+                            <ComboBox x:Name="FieldKind" Grid.Column="1" SelectedIndex="0" AutomationProperties.Name="Kind of the new field">
+                                <x:String>Text</x:String>
+                                <x:String>Secret</x:String>
+                                <x:String>Web address</x:String>
+                                <x:String>Email</x:String>
+                                <x:String>One-time code</x:String>
+                                <x:String>Multi-line text</x:String>
+                                <x:String>Yes / No</x:String>
+                                <x:String>Date</x:String>
+                            </ComboBox>
+                            <Button x:Name="AddField" Grid.Column="2" Content="Add" Click="OnAddField" AutomationProperties.Name="Add the field" />
+                        </Grid>
+
+                        <TextBlock Text="Tags" Style="{StaticResource Section}" />
+                        <StackPanel x:Name="Tags" />
+                        <Grid ColumnSpacing="8" Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox
+                                x:Name="TagName"
+                                PlaceholderText="New tag"
+                                IsSpellCheckEnabled="False"
+                                IsTextPredictionEnabled="False"
+                                KeyDown="OnTagNameKey"
+                                AutomationProperties.Name="Name of the new tag" />
+                            <Button x:Name="AddTag" Grid.Column="1" Content="Add" Click="OnAddTag" AutomationProperties.Name="Add the tag" />
+                        </Grid>
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
+        </Grid>
+        <!-- The generator, over the form, while a field needs a value. -->
+        <ContentControl x:Name="Generator" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsTabStop="False" />
+    </Grid>
+</UserControl>
