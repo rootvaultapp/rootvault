@@ -10,6 +10,8 @@
   <ItemGroup>
     <Compile Include="../App/IdleLock.cs" />
     <Compile Include="../App/SecretClipboard.cs" />
+    <Compile Include="../App/SecretText.cs" />
+    <Compile Include="../App/VaultWorker.cs" />
     <ProjectReference Include="../Core/Core.csproj" />
   </ItemGroup>
 </Project>

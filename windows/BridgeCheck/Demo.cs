@@ -19,10 +19,27 @@ internal static class Demo
         Item(engine, "note", "Wi-Fi at home", [], ("notes", "SSID: example\nKey: see the router"));
         for (var i = 1; i <= 40; i++) Item(engine, "login", $"Forum {i:00}", [], ("username", $"alice{i}"), ("password", $"forum password {i}"), ("url", $"https://forum{i}.example.com"));
         engine.SetArchived(Item(engine, "login", "Old newsletter", [], ("username", "alice"), ("password", "unused")), true);
+        using (var other = new Engine(Path.Combine(folder, "other"), false))
+        {
+            other.Setup(false, password);
+            Devices.Join(engine, other, Path.Combine(folder, "store-Personal"), password, "Test laptop");
+        }
         Vault(engine, folder, "Travel", password);
         Item(engine, "login", "Hotel", [], ("username", "alice"), ("password", "room 12"));
         engine.Lock();
         Console.WriteLine(home);
+    }
+
+    /// <summary>What another device of the vault "Personal" does: set a field of an item, and sync.</summary>
+    public static void Change(string folder, string password, string title, string field, string value)
+    {
+        using var other = new Engine(Path.Combine(folder, "other"), false);
+        other.Unlock(password);
+        other.OpenVault(other.Vaults().Single().LocalId);
+        other.Sync();
+        var item = other.FindItems(title, new ItemFilterSpec(true, true, true, [], [], false)).Items.Single();
+        other.SetField(item.Id, field, value);
+        if (other.Sync().SyncError is { } error) throw new InvalidOperationException(error);
     }
 
     private static void Vault(Engine engine, string folder, string name, string password)

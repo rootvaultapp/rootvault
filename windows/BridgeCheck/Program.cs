@@ -2,8 +2,11 @@
 // object lifetime, memory, and callbacks from Rust into C# on Rust's own thread.
 //
 //   bridge-check                      run the checks in a new temporary folder
-//   bridge-check demo <folder> <pw>   make a test installation there (home, store) for ui-test.ps1;
-//                                     its key derivation has the normal cost, as in real use
+//   bridge-check demo <folder> <pw>   make a test installation there for ui-test.ps1: home, stores,
+//                                     and "other", the home of a second device; the key
+//                                     derivation has the normal cost, as in real use
+//   bridge-check change <folder> <pw> <item> <field> <value>
+//                                     let that second device change an item and sync
 //   bridge-check scan <pid> <text>    how often a running program has the text in its memory
 
 using System.Diagnostics;
@@ -25,6 +28,11 @@ internal static class Program
             Demo.Make(folder, password);
             return 0;
         }
+        if (args is ["change", var installation, var master, var title, var field, var value])
+        {
+            Demo.Change(installation, master, title, field, value);
+            return 0;
+        }
         if (args is ["scan", var process, var text])
         {
             Console.WriteLine(Scan.Count(int.Parse(process), text));
@@ -41,6 +49,7 @@ internal static class Program
             Lifetime(temp);
             Memory(temp);
             ManyThreads(temp);
+            WriteCheck.Run(temp, Check);
             // Last: the sealer stays installed until the process ends.
             Callbacks(temp);
         }
