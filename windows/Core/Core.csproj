@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The generated bindings of crates/rootvault-ffi (build.ps1 writes them) and the native library. -->
+  <PropertyGroup>
+    <AssemblyName>Rootvault.Core</AssemblyName>
+    <RootNamespace>Rootvault.Core</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- Generated code. -->
+    <NoWarn>$(NoWarn);CS1591;CS0649;CS8981</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="Generated/rootvault_ffi.dll" Link="rootvault_ffi.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="CheckBindings" BeforeTargets="BeforeBuild" Condition="!Exists('Generated/rootvault_ffi.cs')">
+    <Error Text="The bindings are missing. Run windows/build.ps1 once." />
+  </Target>
+</Project>

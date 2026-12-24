@@ -1,0 +1,31 @@
+using Microsoft.UI.Xaml;
+
+namespace Rootvault.App;
+
+public partial class App : Application
+{
+    private readonly Home home;
+    private readonly EventWaitHandle show;
+    private MainWindow? window;
+
+    internal App(Home home, EventWaitHandle show)
+    {
+        this.home = home;
+        this.show = show;
+        InitializeComponent();
+        // Without this Windows writes the exception and its text into the event log. A bug must
+        // not leave the vault open either.
+        UnhandledException += (_, e) =>
+        {
+            e.Handled = true;
+            window?.LockAfterError(e.Exception);
+        };
+    }
+
+    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    {
+        window = new MainWindow(home);
+        window.Activate();
+        ThreadPool.RegisterWaitForSingleObject(show, (_, _) => window.DispatcherQueue.TryEnqueue(window.BringToFront), null, Timeout.Infinite, executeOnlyOnce: false);
+    }
+}

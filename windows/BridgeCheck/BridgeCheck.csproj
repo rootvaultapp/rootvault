@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Checks the C# side of the bridge without a window, and makes the test vault of ui-test.ps1. -->
+  <PropertyGroup>
+    <AssemblyName>bridge-check</AssemblyName>
+    <RootNamespace>Rootvault.BridgeCheck</RootNamespace>
+    <OutputType>Exe</OutputType>
+    <SelfContained>false</SelfContained>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../App/SecretClipboard.cs" />
+    <ProjectReference Include="../Core/Core.csproj" />
+  </ItemGroup>
+</Project>

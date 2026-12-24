@@ -1,0 +1,35 @@
+<UserControl
+    x:Class="Rootvault.App.UnlockView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer>
+        <!-- The grid centers the form; a ScrollViewer places a child with a MaxWidth off center. -->
+        <Grid>
+            <StackPanel MaxWidth="360" Padding="24" Spacing="16" HorizontalAlignment="Stretch" VerticalAlignment="Center">
+                <Image Width="72" Height="72" AutomationProperties.AccessibilityView="Raw">
+                    <Image.Source>
+                        <SvgImageSource UriSource="ms-appx:///Assets/rootvault.svg" />
+                    </Image.Source>
+                </Image>
+                <TextBlock
+                    x:Name="Heading"
+                    Text="Rootvault is locked"
+                    Style="{ThemeResource SubtitleTextBlockStyle}"
+                    HorizontalAlignment="Center"
+                    AutomationProperties.HeadingLevel="Level1" />
+                <InfoBar x:Name="Message" IsClosable="False" />
+                <StackPanel x:Name="Form" Spacing="16">
+                    <PasswordBox x:Name="Password" KeyDown="OnPasswordKey" PasswordChanged="OnPasswordChanged" />
+                    <Button
+                        x:Name="UnlockButton"
+                        Content="Unlock"
+                        Style="{ThemeResource AccentButtonStyle}"
+                        HorizontalAlignment="Stretch"
+                        IsEnabled="False"
+                        Click="OnUnlock" />
+                    <ProgressBar x:Name="Progress" IsIndeterminate="True" Visibility="Collapsed" AutomationProperties.Name="Unlocking" />
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</UserControl>

@@ -1,3 +1,8 @@
 [bindings.kotlin]
 package_name = "io.github.rootvaultapp.rootvault.core"
 android = true
+
+[bindings.csharp]
+namespace = "Rootvault.Core"
+access_modifier = "public"
+global_methods_class_name = "Bridge"

@@ -1,0 +1,83 @@
+<#
+.SYNOPSIS
+    Build the Windows app: the Rust core as a DLL, its C# bindings, and the app itself.
+.DESCRIPTION
+    Output: windows/out/app/rootvault-windows.exe with everything it needs next to it.
+    Needs Rust (MSVC), the .NET 10 SDK and uniffi-bindgen-cs (see README.md).
+#>
+[CmdletBinding()]
+param(
+    # Folder for the finished app; default: windows/out/app.
+    [string]$Output,
+    # The bindings generator; default: $env:UNIFFI_BINDGEN_CS, else the one on PATH.
+    [string]$Generator = $env:UNIFFI_BINDGEN_CS,
+    # Also build bridge-check.exe into windows/out/bridge-check.
+    [switch]$Checks
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version 3
+if (-not $Output) { $Output = Join-Path $PSScriptRoot 'out\app' }
+
+# Must fit the uniffi version in Cargo.lock: the tag of uniffi-bindgen-cs names both.
+$generatorTag = 'v0.12.1+v0.32.2'
+
+$root = Split-Path $PSScriptRoot -Parent
+$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+$env:DOTNET_NOLOGO = '1'
+$env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
+
+function Invoke-Tool([string]$Name, [string[]]$Arguments) {
+    & $Name @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "$Name failed (exit code $LASTEXITCODE)" }
+}
+
+if (-not $Generator) {
+    $found = Get-Command uniffi-bindgen-cs -ErrorAction Ignore
+    if (-not $found) {
+        throw "uniffi-bindgen-cs is missing. Install it with: cargo install uniffi-bindgen-cs --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag $generatorTag --locked"
+    }
+    $Generator = $found.Source
+}
+$version = (& $Generator --version) -join ' '
+if ($version -notlike "*$($generatorTag.TrimStart('v'))") { throw "uniffi-bindgen-cs $generatorTag is needed, but this is $version" }
+
+Push-Location $root
+try {
+    # Its own folder: other flags than the normal build, which would otherwise be rebuilt each time.
+    $metadata = (& cargo metadata --format-version 1 --no-deps) | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
+    $target = Join-Path $metadata.target_directory 'windows'
+    # Without crt-static the DLL needs the Visual C++ runtime, which not every computer has.
+    $flags = $env:RUSTFLAGS
+    try {
+        $env:RUSTFLAGS = "$flags -C target-feature=+crt-static".Trim()
+        Invoke-Tool cargo @('build', '--release', '--locked', '-p', 'rootvault-ffi', '--target-dir', $target)
+    } finally {
+        $env:RUSTFLAGS = $flags
+    }
+    $library = Join-Path $target 'release\rootvault_ffi.dll'
+
+    $generated = Join-Path $PSScriptRoot 'Core\Generated'
+    New-Item -ItemType Directory -Force $generated | Out-Null
+    $fresh = Join-Path $generated 'new'
+    Invoke-Tool $Generator @('--library', $library, '--config', 'crates\rootvault-ffi\uniffi.toml', '--out-dir', $fresh, '--no-format')
+    # Replace only what changed, so the next steps have nothing to do after a change in the app alone.
+    foreach ($file in @((Get-ChildItem $fresh -Filter *.cs).FullName) + $library) {
+        $to = Join-Path $generated (Split-Path $file -Leaf)
+        if (-not (Test-Path $to) -or (Get-FileHash $file).Hash -ne (Get-FileHash $to).Hash) { Copy-Item $file $to }
+    }
+    Remove-Item -Recurse -Force $fresh
+
+    # Old files must not stay in the finished folder, but never empty a folder that is something else.
+    if (Test-Path $Output) {
+        if ((Get-ChildItem -Force $Output) -and -not (Test-Path (Join-Path $Output 'rootvault-windows.exe'))) { throw "$Output is not empty and holds no earlier build" }
+        Remove-Item -Recurse -Force $Output
+    }
+    Invoke-Tool dotnet @('publish', (Join-Path $PSScriptRoot 'App\App.csproj'), '-c', 'Release', '-o', $Output)
+    if ($Checks) {
+        Invoke-Tool dotnet @('publish', (Join-Path $PSScriptRoot 'BridgeCheck\BridgeCheck.csproj'), '-c', 'Release', '-o', (Join-Path $PSScriptRoot 'out\bridge-check'))
+    }
+} finally {
+    Pop-Location
+}
+Write-Host "Built $(Join-Path $Output 'rootvault-windows.exe')"

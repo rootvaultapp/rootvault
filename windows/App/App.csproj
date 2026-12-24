@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- The name the native host and `rootvault gui` start (core::desktop_app). -->
+    <AssemblyName>rootvault-windows</AssemblyName>
+    <RootNamespace>Rootvault.App</RootNamespace>
+    <OutputType>WinExe</OutputType>
+    <UseWinUI>true</UseWinUI>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <!-- No MSIX, and nothing to install first: .NET and the Windows App SDK lie next to the program. -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <!-- Despite its name also needed without MSIX: `dotnet publish` leaves out the compiled XAML (.pri) otherwise. -->
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <!-- Crash dumps and remote debugging of the runtime have no place in a password manager. -->
+    <EventSourceSupport>false</EventSourceSupport>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Only the parts the app uses; the package Microsoft.WindowsAppSDK also brings AI, ML, Search and Widgets. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+    <ProjectReference Include="../Core/Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="../../packaging/icons/hicolor/scalable/apps/io.github.rootvaultapp.Rootvault.svg" Link="Assets/rootvault.svg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
