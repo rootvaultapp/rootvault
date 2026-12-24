@@ -47,13 +47,15 @@ try {
     $metadata = (& cargo metadata --format-version 1 --no-deps) | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
     $target = Join-Path $metadata.target_directory 'windows'
-    # Without crt-static the DLL needs the Visual C++ runtime, which not every computer has.
-    $flags = $env:RUSTFLAGS
+    # Without crt-static the DLL needs the Visual C++ runtime, which not every computer has. The
+    # remaps keep home directories out of the DLL, where panic messages name source files.
+    $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+    $flags = $env:CARGO_ENCODED_RUSTFLAGS
     try {
-        $env:RUSTFLAGS = "$flags -C target-feature=+crt-static".Trim()
+        $env:CARGO_ENCODED_RUSTFLAGS = @('-Ctarget-feature=+crt-static', "--remap-path-prefix=$cargoHome=cargo", "--remap-path-prefix=$root=rootvault") -join [char]0x1f
         Invoke-Tool cargo @('build', '--release', '--locked', '-p', 'rootvault-ffi', '--target-dir', $target)
     } finally {
-        $env:RUSTFLAGS = $flags
+        $env:CARGO_ENCODED_RUSTFLAGS = $flags
     }
     $library = Join-Path $target 'release\rootvault_ffi.dll'
 
