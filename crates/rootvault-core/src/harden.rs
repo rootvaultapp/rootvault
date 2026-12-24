@@ -5,8 +5,8 @@
 /// blocks `ptrace` and makes `/proc/<pid>/mem` unreadable for them). Call it first thing
 /// in `main`. Returns false when the kernel refused, which only weakens the protection.
 ///
-/// On Windows it keeps the heap out of the reports Windows Error Reporting writes after a
-/// crash. Other processes of the same user can still read this one's memory there.
+/// On Windows a crash writes no dump and sends no report (see [`no_crash_reports`]). Other
+/// processes of the same user can still read this one's memory there.
 pub fn disable_core_dumps() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -18,14 +18,44 @@ pub fn disable_core_dumps() -> bool {
     }
     #[cfg(windows)]
     {
-        use windows_sys::Win32::System::ErrorReporting::{WER_FAULT_REPORTING_FLAG_NOHEAP, WerSetFlags};
-        // SAFETY: only sets a flag of this process.
-        unsafe { WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP) >= 0 }
+        no_crash_reports()
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {
         false
     }
+}
+
+/// End this process at a crash without Windows Error Reporting, which would otherwise save a
+/// memory dump and may send it to Microsoft. This also stops the dumps an administrator can
+/// switch on for every program (`LocalDumps`), which [`exclude_from_reports`] does not.
+/// Processes started from this one inherit the setting unless they are created with
+/// `CREATE_DEFAULT_ERROR_MODE`. Lasts until the process ends.
+#[cfg(windows)]
+pub fn no_crash_reports() -> bool {
+    use windows_sys::Win32::System::Diagnostics::Debug::{GetErrorMode, SEM_NOGPFAULTERRORBOX, SetErrorMode};
+    use windows_sys::Win32::System::ErrorReporting::{WER_FAULT_REPORTING_FLAG_NOHEAP, WerSetFlags};
+    // SAFETY: these only set flags of this process.
+    unsafe {
+        SetErrorMode(GetErrorMode() | SEM_NOGPFAULTERRORBOX);
+        // For the reports that do not start in this process: about a window that hangs.
+        WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP) >= 0
+    }
+}
+
+/// Ask Windows Error Reporting to leave out programs with this one's file name, for this
+/// user, or undo that. Windows also reports windows that hang, and [`no_crash_reports`] does
+/// not cover those. **This stays** after the process ended, as a value in the registry key
+/// `HKCU\Software\Microsoft\Windows\Windows Error Reporting\ExcludedApplications`.
+#[cfg(windows)]
+pub fn exclude_from_reports(exclude: bool) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::ErrorReporting::{WerAddExcludedApplication, WerRemoveExcludedApplication};
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let Some(name) = exe.file_name() else { return false };
+    let name: Vec<u16> = name.encode_wide().chain([0]).collect();
+    // SAFETY: `name` ends with a zero and outlives the call; 0 means for this user only.
+    unsafe { (if exclude { WerAddExcludedApplication(name.as_ptr(), 0) } else { WerRemoveExcludedApplication(name.as_ptr(), 0) }) >= 0 }
 }
 
 #[cfg(test)]
@@ -42,7 +72,9 @@ mod tests {
 
     #[test]
     #[cfg(windows)]
-    fn no_heap_in_crash_reports() {
+    fn crashes_are_not_reported() {
+        use windows_sys::Win32::System::Diagnostics::Debug::{GetErrorMode, SEM_NOGPFAULTERRORBOX};
         assert!(super::disable_core_dumps());
+        assert_ne!(unsafe { GetErrorMode() } & SEM_NOGPFAULTERRORBOX, 0);
     }
 }

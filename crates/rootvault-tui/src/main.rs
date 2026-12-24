@@ -38,6 +38,8 @@ fn profile() -> KdfProfile {
 }
 
 fn main() -> Result<()> {
+    #[cfg(windows)]
+    rootvault_core::harden::no_crash_reports();
     let cli = Cli::parse();
     if std::env::var_os("TSS2_LOG").is_none() {
         // The TPM library logs every failed authorization to stderr. Safe: no other

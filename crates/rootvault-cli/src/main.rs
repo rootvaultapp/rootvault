@@ -597,6 +597,8 @@ enum ForkCmd {
 }
 
 fn main() {
+    #[cfg(windows)]
+    rootvault_core::harden::no_crash_reports();
     let cli = Cli::parse();
     if std::env::var_os("TSS2_LOG").is_none() {
         // The TPM library logs every failed authorization to stderr; Rootvault reports
@@ -1333,6 +1335,13 @@ fn run_cmd(s: &Session, env_files: Vec<PathBuf>, env: Vec<String>, command: Vec<
     }
     #[cfg(not(unix))]
     {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // This process turned crash reports off for itself, not for the command.
+            const CREATE_DEFAULT_ERROR_MODE: u32 = 0x0400_0000;
+            cmd.creation_flags(CREATE_DEFAULT_ERROR_MODE);
+        }
         let status = cmd.status().with_context(|| format!("cannot run {:?}", command[0]))?;
         std::process::exit(status.code().unwrap_or(1));
     }
