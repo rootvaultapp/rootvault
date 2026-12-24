@@ -32,7 +32,7 @@ windows\out\bridge-check\bridge-check.exe
 powershell -ExecutionPolicy Bypass -File windows\ui-test.ps1
 ```
 
-`bridge-check` tests the bridge from C#: text, errors, object lifetime, memory, callbacks from Rust threads, and the app's clipboard code (on a clipboard of its own). `ui-test.ps1` drives the built app through UI Automation and real key presses, with a made-up vault in a temporary folder; `-Shots FOLDER` saves pictures of the window, `-Dark` also tries the dark theme.
+`bridge-check` tests the bridge from C#: text, errors, object lifetime, memory, callbacks from Rust threads, and the app's clipboard code (on a clipboard other than the user's). `ui-test.ps1` drives the built app through UI Automation and real key presses, with a made-up vault in a temporary folder; `-Shots FOLDER` saves pictures of the window, `-Dark` also tries the dark theme.
 
 ## Layout
 

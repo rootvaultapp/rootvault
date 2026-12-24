@@ -5,7 +5,7 @@ namespace Rootvault.BridgeCheck;
 
 /// <summary>
 /// Checks the app's clipboard code without touching the user's clipboard: this process moves to
-/// a window station of its own, which has its own clipboard. The clipboard history does not
+/// a window station without a screen, which has its own clipboard. The clipboard history does not
 /// watch that one, so only the marks for it can be checked here.
 /// </summary>
 internal static partial class ClipboardCheck
@@ -16,7 +16,7 @@ internal static partial class ClipboardCheck
 
     public static void Run(Action<bool, string> check)
     {
-        Console.WriteLine("clipboard (in a window station of its own)");
+        Console.WriteLine("clipboard (in a window station without a screen)");
         var station = CreateWindowStationW(null, 0, AllAccess, 0);
         if (station == 0 || station == GetProcessWindowStation() || !SetProcessWindowStation(station))
         {
@@ -30,7 +30,13 @@ internal static partial class ClipboardCheck
         }
         var window = CreateWindowExW(0, "STATIC", null, 0, 0, 0, 0, 0, MessageOnly, 0, 0, 0);
         var other = CreateWindowExW(0, "STATIC", null, 0, 0, 0, 0, 0, MessageOnly, 0, 0, 0);
-        check(window != 0 && other != 0 && CountClipboardFormats() == 0, "the clipboard of the new window station is empty");
+        check(window != 0 && other != 0, "windows in it");
+        // Windows gives every program of this login the same station, so it may be in use.
+        if (CountClipboardFormats() != 0)
+        {
+            Console.WriteLine("  SKIP there is something in its clipboard; it stays untouched");
+            return;
+        }
 
         var clipboard = new SecretClipboard(window);
         const string secret = "Pässwört 🔑 日本";
@@ -41,13 +47,17 @@ internal static partial class ClipboardCheck
         check(CountClipboardFormats() == 0, "Clear empties it");
 
         clipboard.Copy(secret);
-        new SecretClipboard(other).Copy("from another program");
+        var another = new SecretClipboard(other);
+        another.Copy("from another program");
         clipboard.Clear();
         check(Read(13) is { } kept && Marshal.PtrToStringUni(kept) == "from another program", "Clear leaves what another program copied since");
 
         var held = OpenClipboard(other);
         check(held && !clipboard.Copy(secret), "Copy reports that another program holds the clipboard");
         CloseClipboard();
+        // The station can outlive this process, and the copy with it.
+        another.Clear();
+        check(CountClipboardFormats() == 0, "nothing is left behind");
     }
 
     /// <summary>The data stays valid because nothing else uses this clipboard.</summary>
