@@ -350,6 +350,19 @@ impl VaultState {
         Ok(())
     }
 
+    /// Delete an item that is in the trash for good, before its time there is over. As with
+    /// the automatic purge a tombstone stays, so an older copy on another device does not
+    /// bring the item back, but a restore or an edit made there meanwhile does.
+    pub fn purge_item(&mut self, id: &str) -> Result<()> {
+        let item = self.item(id)?;
+        if !item.is_trashed() {
+            return Err(Error::invalid("only an item in the trash can be deleted for good"));
+        }
+        let trashed = item.trash.hlc;
+        self.purge(&[(id.to_string(), trashed)]);
+        Ok(())
+    }
+
     /// Make an earlier version from an item's history current again: the title when
     /// `key` is `None`, else that field (a version without the field removes it again).
     /// The value that was current goes into the history, like any edit.
@@ -765,6 +778,27 @@ mod tests {
 
     fn setup() -> (VaultState, Clock) {
         (VaultState::empty("a", Hlc::ZERO), Clock::new([1; 8], Hlc::ZERO))
+    }
+
+    #[test]
+    fn purge_item_deletes_one_trashed_item_for_good() {
+        let (mut st, mut c) = setup();
+        let gone = st.add_item(&mut c, "note", "Gone").unwrap();
+        let stays = st.add_item(&mut c, "note", "Stays").unwrap();
+        assert!(st.purge_item(&gone).is_err(), "only from the trash");
+        st.delete_item(&mut c, &gone).unwrap();
+        st.delete_item(&mut c, &stays).unwrap();
+        let (other, mut c2) = (st.clone(), Clock::new([2; 8], c.last));
+        st.purge_item(&gone).unwrap();
+        assert!(st.item(&gone).is_err() && st.item(&stays).is_ok());
+        assert!(st.purge_item(&gone).is_err(), "it is gone");
+
+        // Another device that still has it in the trash loses it with the next sync ...
+        assert!(!VaultState::merge(&other, &st).items.contains_key(&gone));
+        // ... unless somebody restored it there.
+        let mut restored = other;
+        restored.restore_item(&mut c2, &gone).unwrap();
+        assert!(!VaultState::merge(&st, &restored).item(&gone).unwrap().is_trashed());
     }
 
     #[test]
