@@ -15,8 +15,12 @@ public static partial class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        // For the uninstaller: remove what the next line leaves in the user's registry.
-        if (args is ["--uninstall"]) return Bridge.RemoveRegistryEntries() ? 0 : 1;
+        // For the uninstaller: remove what the app leaves in the user's registry.
+        if (args is ["--uninstall"])
+        {
+            Bridge.UnregisterBrowsers(Bridge.DesktopHome());
+            return Bridge.RemoveRegistryEntries() ? 0 : 1;
+        }
         Bridge.HardenProcess();
         // .NET would write the text of the exception into the event log, which every user of this
         // computer can read. What happens in the window ends in App.UnhandledException instead.

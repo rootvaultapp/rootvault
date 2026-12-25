@@ -67,6 +67,8 @@
                         SpinButtonPlacementMode="Inline"
                         AutomationProperties.LabeledBy="{x:Bind ClipboardLabel}" />
                 </Grid>
+
+                <ContentControl x:Name="Browsers" HorizontalContentAlignment="Stretch" IsTabStop="False" />
             </StackPanel>
         </Grid>
     </ScrollViewer>

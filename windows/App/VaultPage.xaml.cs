@@ -497,6 +497,17 @@ internal sealed partial class VaultPage : UserControl, IPage
         await Renew();
     }
 
+    /// <summary>A browser saved something in the vault.</summary>
+    internal async void OnChangedOutside()
+    {
+        if (await Try(engine => engine.LocalView()) is not { } view) return;
+        sync.Update(view);
+        sync.Start();
+        if (Layer.Content != null) return; // The list is filled again when the form closes.
+        await Find();
+        await Renew();
+    }
+
     private async void OnArchive(object sender, RoutedEventArgs e)
     {
         if (item is not { Id: var id, Archived: var archived }) return;
@@ -686,6 +697,7 @@ internal sealed partial class VaultPage : UserControl, IPage
         ClearItem();
         Items.ItemsSource = null;
         OnFilterClosed(this, this);
+        FilterTags.Tags = [];
         (found, choices) = (null, new([], []));
         Search.Text = Nothing.Text = FilterText.Text = SyncText.Text = Message.Message = Warning.Message = Requests.Message = "";
     }
@@ -697,10 +709,10 @@ internal sealed partial class VaultPage : UserControl, IPage
     {
         shown = null;
         item = null;
-        FilterTags.Tags = [];
         seconds.Stop();
         Fields.Show([]);
         ItemTitle.Text = ItemKind.Text = "";
+        ItemTags.Tags = [];
         Detail.Visibility = Visibility.Collapsed;
         Hint.Visibility = Visibility.Visible;
     }
@@ -712,7 +724,6 @@ internal sealed partial class VaultPage : UserControl, IPage
         {
             return await worker.Run(job);
         }
-        ItemTags.Tags = [];
         catch (OperationCanceledException)
         {
             return null;

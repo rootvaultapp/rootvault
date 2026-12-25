@@ -21,6 +21,8 @@ use rootvault_core::{App, Error, Home, Session};
 use zeroize::Zeroizing;
 
 #[cfg(windows)]
+mod browser;
+#[cfg(windows)]
 mod desktop;
 mod generator;
 mod paper;

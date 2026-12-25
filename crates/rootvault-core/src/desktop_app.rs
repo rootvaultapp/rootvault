@@ -105,6 +105,16 @@ pub fn start_detached(program: &Path) -> io::Result<Child> {
     }
 }
 
+/// Windows keeps a program that the user is not working with from coming to the front. The
+/// browser, which they do work with, started this process: pass its permission on, so that the
+/// app can show what the browser asked for. It ends with the user's next input.
+#[cfg(windows)]
+pub fn let_app_come_forward() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+    // SAFETY: no pointers. Without the permission the call fails, and the app only blinks in the taskbar.
+    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+}
+
 /// A new process inherits every inheritable handle, not only the three it is given. The
 /// ones we got from our own parent must not live on in the app: the browser would never
 /// see its pipes to the native host close.

@@ -18,6 +18,9 @@ internal sealed class VaultWorker(string home)
     /// <summary>There is a keystore on this computer. Looks at the disk only and does not wait.</summary>
     public bool IsSetUp => engine.IsSetUp();
 
+    /// <summary>For the browser extension, whose requests wait in line with the calls of the core.</summary>
+    public BrowserLink NewBrowserLink(BrowserWindow window) => new(engine, window);
+
     /// <summary>
     /// For a call that needs nothing of an unlocked app, such as looking at a server: it does not
     /// wait for the others, and the user can go on without waiting for its end.

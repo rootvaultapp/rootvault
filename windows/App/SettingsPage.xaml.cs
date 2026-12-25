@@ -14,7 +14,7 @@ internal sealed partial class SettingsPage : UserControl
     private readonly Func<GuiSettings, string?> save;
     private GuiSettings settings;
 
-    internal SettingsPage(GuiSettings settings, Func<GuiSettings, string?> save)
+    internal SettingsPage(GuiSettings settings, Func<GuiSettings, string?> save, BrowserConnection browser, Dialogs dialogs)
     {
         this.settings = settings;
         this.save = save;
@@ -22,6 +22,7 @@ internal sealed partial class SettingsPage : UserControl
         Idle.Value = settings.IdleLockMinutes;
         Screen.IsOn = settings.LockOnScreenLock;
         Seconds.Value = settings.ClipboardSeconds;
+        Browsers.Content = new BrowserSettings(browser, dialogs, settings.BrowserExtension, on => Change(this.settings with { BrowserExtension = on }));
         ShowNotes();
         Idle.ValueChanged += (box, args) => { if (Number(box, args) is { } minutes) Change(this.settings with { IdleLockMinutes = minutes }); };
         Screen.Toggled += (_, _) => Change(this.settings with { LockOnScreenLock = Screen.IsOn });

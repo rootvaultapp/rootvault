@@ -7,12 +7,17 @@
 //   node tools/browser-test/run.mjs [chromium|firefox|zen|edge|all]   (default: all)
 //     ROOTVAULT_TEST_CHROMIUM, _FIREFOX, _ZEN and _EDGE name the programs to use, for
 //     example Chrome for Testing. "all" skips Zen when its variable is not set.
-//   node tools/browser-test/run.mjs desktop      (Linux only)
+//   node tools/browser-test/run.mjs desktop [firefox|chromium|edge]
 //
 // `desktop` runs the real desktop app (debug build) in a hidden KWin (tools/gui-test)
 // with a demo vault and a fake HOME, so the host manifest it writes lands in the
 // temporary directory; Chromium then uses that manifest. The app's in-app script allows
 // the pairing and later locks the app.
+//
+// On Windows `desktop` runs the finished app of windows/build.ps1 -Checks (or the one in
+// ROOTVAULT_TEST_APP) with a made-up vault, worked by windows/browser-app.ps1; leave mouse and
+// keyboard alone. The part with the clipboard is left out when something is in it, unless that is
+// exactly ROOTVAULT_TEST_CLIPBOARD. ROOTVAULT_TEST_SHOTS names a folder for pictures.
 //
 // Nothing outside a new temporary directory is touched: the browser profile, the
 // Rootvault home, the native host manifest (and, for Firefox-based browsers, HOME) all
@@ -30,7 +35,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
-import { PROFILE, WINDOWS, forgetProfile, guardRegistration, installed, isRunning, killTree, processesOf } from "./windows.mjs";
+import { HOST_FILE, PROFILE, WINDOWS, forgetProfile, guardRegistration, installed, isRunning, killTree, processesOf } from "./windows.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const HOST_NAME = "io.github.rootvaultapp.rootvault";
@@ -778,6 +783,186 @@ async function runDesktop() {
   }
 }
 
+// ---------------------------------------------------------------- the real app on Windows
+
+/** The finished app, worked by windows/browser-app.ps1. */
+class WindowsApp {
+  constructor(app, home, password) {
+    const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(ROOT, "windows/browser-app.ps1"), "-App", app, "-Password", password];
+    if (process.env.ROOTVAULT_TEST_SHOTS) args.push("-Shots", process.env.ROOTVAULT_TEST_SHOTS);
+    if (process.env.ROOTVAULT_TEST_CLIPBOARD) args.push("-ClipboardText", process.env.ROOTVAULT_TEST_CLIPBOARD);
+    this.answers = [];
+    this.proc = spawn("powershell.exe", args, { env: { ...process.env, ROOTVAULT_HOME: home }, stdio: ["pipe", "pipe", "inherit"] });
+    createInterface({ input: this.proc.stdout }).on("line", (l) => {
+      if (l.startsWith("{")) this.answers.shift()?.(JSON.parse(l));
+    });
+    this.proc.on("exit", () => this.answers.forEach((a) => a({ error: "the script for the app ended" })));
+  }
+  async do(command) {
+    const answer = await new Promise((r) => {
+      this.answers.push(r);
+      this.proc.stdin.write(`${command}\n`);
+    });
+    if (answer.error) throw new Error(`${command}: ${answer.error}`);
+    return answer.ok;
+  }
+  async end() {
+    this.proc.stdin.end();
+    await Promise.race([new Promise((r) => this.proc.once("exit", r)), sleep(15000)]);
+  }
+}
+
+/** Logins of the vault that bridge-check makes: title, site to confirm, user name, password. */
+const MAIL = ["Example <Mail> & Co", "mail.example.org", "alice@example.org", "correct horse battery staple"];
+const ROUTER = ["Router", "192.0.2.1", "admin", "0O1lI|5S8B"];
+
+async function windowsAppScenario(b, app, web) {
+  const helper = await b.open(`${b.extBase}options.html`);
+  const loginUrl = `${web}/login`;
+  const login = await b.open(loginUrl);
+  let popup = await popupFor(b, helper, loginUrl);
+  const shows = (what, ms = 20000) =>
+    until(async () => (await text(b, popup)).includes(what), `"${what}"`, ms).catch(async (e) => {
+      throw new Error(`${e.message}; the popup shows: ${JSON.stringify(await text(b, popup))}`);
+    });
+  const search = (what) => b.evalIn(popup, `(() => { const s = document.querySelector("input[type=search]"); s.value = ${JSON.stringify(what)}; s.dispatchEvent(new Event("input")); })()`);
+  const typed = () => b.evalIn(login, `[document.querySelector("[name=user]").value, document.querySelector("[name=pass]").value]`);
+
+  // Pairing, while the app is locked: refused, then taken away by a lock, then allowed.
+  await shows("Pair this browser");
+  await clickText(b, popup, "Pair");
+  const code = await app.do("code");
+  check(/^[A-Z]{5}-[A-Z]{5}-[A-Z]{5}$/.test(code) && (await text(b, popup)).includes(code), `the app and the browser show the same code (${code})`);
+  await app.do("shot browser-pairing");
+  await app.do("answer Deny");
+  await shows("not allowed");
+  check(true, "Deny refuses the browser");
+  await app.do("unlock");
+  await clickText(b, popup, "Pair");
+  await app.do("code");
+  await app.do("answer Allow");
+  await shows("Personal");
+  check(true, "Allow pairs it, and it shows the open vault");
+  check((await app.do("browsers")).length === 1, "the settings list the browser");
+  check((await app.do("status")).startsWith("On."), "and say that the connection is on");
+  await app.do("shot browser-settings");
+
+  // Filling. A login with a one-time code also copies the code.
+  const mayCopy = await app.do("maycopy");
+  const [title, site, user, password] = mayCopy ? MAIL : ROUTER;
+  await search(title);
+  await shows(title);
+  check(true, "search finds a login, its title shown as plain text");
+  await clickText(b, popup, "Fill");
+  if (site) {
+    await shows(`This login is for ${site}`);
+    check((await typed())[1] === "", "nothing is filled before the answer for another site");
+    await clickText(b, popup, "Fill anyway");
+  }
+  const values = await until(async () => [await typed()].find((v) => v[1]), "filled fields");
+  check(values[0] === user && values[1] === password, "user name and password are filled");
+  if (mayCopy) check(/^\d{6}$/.test(await app.do("copied")), "the app copies the one-time code");
+  else console.log("  skip the one-time code: there is something in the clipboard; it stays untouched");
+  await b.close(popup);
+
+  // Saving, while another page of the app is open.
+  check((await b.evalIn(helper, `chrome.runtime.sendMessage({ op: "set_save_enabled", on: true }).then(a => a.ok && a.value)`)) === true, "saving switched on");
+  const page = await b.open(loginUrl);
+  await b.evalIn(page, `document.querySelector("[name=user]").value = "carol"; document.querySelector("[name=pass]").value = "typed in the browser"`);
+  const spot = await b.evalIn(page, `(() => { const r = document.getElementById("go").getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+  await app.do("items");
+  await b.click(page, spot[0], spot[1]);
+  const bar = `[...document.querySelectorAll("body > div")].find(d => d.shadowRoot)?.shadowRoot`;
+  const save = await until(() => b.evalIn(page, `(() => { const btn = [...(${bar}?.querySelectorAll("button") ?? [])].find(x => x.textContent === "Save"); if (!btn) return null; const r = btn.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`), "the save bar");
+  await b.click(page, save[0], save[1]);
+  await until(() => b.evalIn(page, `${bar}?.textContent.includes("Saved to Rootvault") ?? false`), "the saved message", 30000);
+  check((await app.do("item 127.0.0.1")).includes("carol"), "a login typed in the browser is saved, and the app lists it at once");
+  popup = await popupFor(b, helper, loginUrl);
+  await shows("carol");
+  check(true, "and offers it for the page");
+
+  // Locked.
+  await app.do("lock");
+  await shows("Rootvault is locked");
+  check(true, "the popup follows the lock");
+  const refused = await b.evalIn(helper, `chrome.runtime.sendMessage({ op: "matches", url: ${JSON.stringify(loginUrl)} }).then(a => JSON.stringify(a))`);
+  check(!refused.includes("carol"), "a locked app tells no login");
+  await app.do("minimize");
+  await clickText(b, popup, "Unlock");
+  // Whether it may come to the front depends on what the user works with; it is shown in any case.
+  console.log(`       after Unlock the app is ${(await app.do("front")) ? "" : "not "}in front`);
+  await app.do("unlock");
+  await shows("carol");
+  check(true, "after unlocking the popup lists the logins again");
+
+  // Closed, and started again from the popup.
+  check(await app.do("close"), "the app ends");
+  await shows("Rootvault is closed");
+  check(true, "the popup notices it");
+  await clickText(b, popup, "Start Rootvault");
+  await app.do("attach");
+  await shows("Rootvault is locked", 30000);
+  check(true, "Start Rootvault starts the app, and the browser is still paired");
+  await app.do("unlock");
+  await shows("carol");
+  check(true, "it can be used right after unlocking");
+
+  // Switched off, on again, and the permission taken back.
+  await app.do("switch");
+  await shows("Rootvault is closed");
+  check(true, "switched off, the app does not answer");
+  await app.do("switch");
+  await until(async () => (await app.do("status")).startsWith("On."), "the connection");
+  await b.evalIn(popup, "location.reload()");
+  await shows("carol");
+  check(true, "switched on, it does again");
+  const [name] = await app.do("browsers");
+  await app.do(`remove ${name}`);
+  check((await app.do("browsers")).length === 0, "a browser can be removed");
+  await b.evalIn(popup, "location.reload()");
+  await shows("Pair this browser");
+  check(true, "and has to be paired again then");
+  await b.close(login);
+}
+
+async function runWindowsApp(name) {
+  const binary = program(name);
+  console.log(`\n== the app with ${name} (${binary})`);
+  const app = resolve(process.env.ROOTVAULT_TEST_APP ?? join(ROOT, "windows/out/app/rootvault-windows.exe"));
+  const bridgeCheck = join(ROOT, "windows/out/bridge-check/bridge-check.exe");
+  if (!binary || !existsSync(app) || !existsSync(bridgeCheck)) throw new Error(`missing: ${binary ? `${app} or ${bridgeCheck}` : name}`);
+  if (processesOf(app).length) throw new Error("the app runs already; close it first");
+  const tmp = mkdtempSync(join(tmpdir(), "rootvault-browser-test-"));
+  const home = join(tmp, "home");
+  const password = "browser test";
+  execFileSync(bridgeCheck, ["demo", tmp, password], { stdio: "ignore" });
+  writeFileSync(join(home, "gui.json"), JSON.stringify({ browser_extension: true, idle_lock_minutes: 0, clipboard_seconds: 3 }));
+  const web = await pages();
+  const script = new WindowsApp(app, home, password);
+  let browser;
+  try {
+    await script.do("start");
+    await until(() => existsSync(HOST_FILE), "the app to register the connector");
+    check(true, "the app registers the connector");
+    browser = await (name === "firefox" || name === "zen" ? Bidi : Cdp).launch(tmp, { ...process.env, ROOTVAULT_HOME: home }, binary);
+    await windowsAppScenario(browser, script, `http://127.0.0.1:${web.address().port}`);
+  } catch (e) {
+    failures++;
+    console.log(`  FAIL ${e.stack ?? e}`);
+    await script.do("shot browser-failed").catch(() => {});
+  } finally {
+    await browser?.quit();
+    started.forEach(killTree);
+    if (browser) await leftovers(dirname(app), app);
+    await script.end();
+    processesOf(app).forEach(killTree);
+    web.close();
+    await sleep(300);
+    if (process.env.ROOTVAULT_TEST_KEEP) console.log(`  kept ${tmp}`);
+    else rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  }
+}
+
 // ---------------------------------------------------------------- main
 
 async function runOne(name) {
@@ -829,8 +1014,8 @@ async function runOne(name) {
 }
 
 const which = process.argv[2] ?? "all";
-if (WINDOWS && which === "desktop") throw new Error("the desktop test runs on Linux only");
-buildAll();
+if (WINDOWS && which === "desktop") execFileSync(process.execPath, ["build.mjs", "--test"], { cwd: join(ROOT, "browser"), stdio: "inherit" });
+else buildAll();
 if (WINDOWS) {
   process.on("exit", () => {
     started.forEach(killTree);
@@ -840,7 +1025,8 @@ if (WINDOWS) {
   guardRegistration(HOST_KEYS, HOST_NAME);
 }
 const all = WINDOWS ? ["firefox", "chromium", "edge", "zen"].filter(program) : ["chromium", "firefox", ...(process.env.ROOTVAULT_TEST_ZEN ? ["zen"] : [])];
-if (which === "desktop") await runDesktop();
+if (which === "desktop" && WINDOWS) for (const n of process.argv[3] ? [process.argv[3]] : ["firefox", "chromium"]) await runWindowsApp(n);
+else if (which === "desktop") await runDesktop();
 else for (const n of which === "all" ? all : [which]) await runOne(n);
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

@@ -99,6 +99,8 @@ function withParents(key) {
 
 const MANIFESTS = join(process.env.LOCALAPPDATA ?? "", "rootvault", "native-messaging");
 const FILES = ["firefox.json", "chromium.json"].map((f) => join(MANIFESTS, f));
+/** Written when the host is registered. */
+export const HOST_FILE = FILES[0];
 const BACKUP = join(process.env.LOCALAPPDATA ?? "", "rootvault-browser-test");
 const STATE = join(BACKUP, "state.json");
 

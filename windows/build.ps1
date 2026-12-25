@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Build the Windows app: the Rust core as a DLL, its C# bindings, and the app itself.
+    Build the Windows app: the Rust core as a DLL, its C# bindings, the app itself, and the connector for browsers.
 .DESCRIPTION
     Output: windows/out/app/rootvault-windows.exe with everything it needs next to it.
     Needs Rust (MSVC, with the Visual Studio Build Tools), the .NET 10 SDK and uniffi-bindgen-cs
@@ -59,7 +59,7 @@ try {
     $flags = $env:CARGO_ENCODED_RUSTFLAGS
     try {
         $env:CARGO_ENCODED_RUSTFLAGS = @('-Ctarget-feature=+crt-static', "--remap-path-prefix=$cargoHome=cargo", "--remap-path-prefix=$root=rootvault") -join [char]0x1f
-        Invoke-Tool cargo @('build', '--release', '--locked', '-p', 'rootvault-ffi', '--target-dir', $target)
+        Invoke-Tool cargo @('build', '--release', '--locked', '-p', 'rootvault-ffi', '-p', 'rootvault-native-host', '--target-dir', $target)
     } finally {
         $env:CARGO_ENCODED_RUSTFLAGS = $flags
     }
@@ -85,6 +85,8 @@ try {
     $app = @('publish', (Join-Path $PSScriptRoot 'App\App.csproj'), '-c', 'Release', "-p:Version=$appVersion")
     if ($CrashTest) { Invoke-Tool dotnet ($app + @('-p:CrashTest=true', '-o', (Join-Path $PSScriptRoot 'out\crash-test'))) }
     Invoke-Tool dotnet ($app + @('-o', $Output))
+    # The browsers start it for the extension; the app registers the one in its own folder.
+    Copy-Item (Join-Path $target 'release\rootvault-native-host.exe') $Output
     & (Join-Path $PSScriptRoot 'licenses.ps1') -Output (Join-Path $Output 'licenses')
     if ($Checks) {
         Invoke-Tool dotnet @('publish', (Join-Path $PSScriptRoot 'BridgeCheck\BridgeCheck.csproj'), '-c', 'Release', '-o', (Join-Path $PSScriptRoot 'out\bridge-check'))

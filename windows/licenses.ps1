@@ -33,10 +33,10 @@ function Write-Licenses([string]$File, [string]$Intro, $Packages) {
     [IO.File]::WriteAllText((Join-Path $Output $File), $out.ToString().Replace("`n", "`r`n"))
 }
 
-# ---- Rust: what the DLL links, without what only runs during the build
+# ---- Rust: what the DLL and the connector for browsers link, without what only runs during the build
 Push-Location $root
 try {
-    $tree = & cargo tree --locked -p rootvault-ffi --target x86_64-pc-windows-msvc -e 'normal,no-proc-macro' --prefix none --format '{p}'
+    $tree = & cargo tree --locked -p rootvault-ffi -p rootvault-native-host --target x86_64-pc-windows-msvc -e 'normal,no-proc-macro' --prefix none --format '{p}'
     if ($LASTEXITCODE -ne 0) { throw 'cargo tree failed' }
     $metadata = (& cargo metadata --locked --format-version 1) | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
@@ -49,7 +49,7 @@ foreach ($line in $tree) { if ($line -match '^(\S+) v(\S+)') { $linked["$($Match
 $crates = $metadata.packages | Where-Object { $_.source -and $linked["$($_.name) $($_.version)"] } | Sort-Object name, version | ForEach-Object {
     @{ Name = "$($_.name) $($_.version)"; License = $_.license; Source = "https://crates.io/crates/$($_.name)/$($_.version)"; Folder = Split-Path $_.manifest_path }
 }
-Write-Licenses 'Rust libraries.txt' 'The Rust libraries in rootvault_ffi.dll, their licenses, and where to get their source code. The license texts follow the list; a library without a text here brought none in its package. The bindings in rootvault-windows.exe contain code of uniffi-bindgen-cs (MPL-2.0, https://github.com/NordSecurity/uniffi-bindgen-cs). For the standard library see "Rust standard library.html".' $crates
+Write-Licenses 'Rust libraries.txt' 'The Rust libraries in rootvault_ffi.dll and rootvault-native-host.exe, their licenses, and where to get their source code. The license texts follow the list; a library without a text here brought none in its package. The bindings in rootvault-windows.exe contain code of uniffi-bindgen-cs (MPL-2.0, https://github.com/NordSecurity/uniffi-bindgen-cs). For the standard library see "Rust standard library.html".' $crates
 Copy-Item (Join-Path $sysroot 'share\doc\rust\COPYRIGHT-library.html') (Join-Path $Output 'Rust standard library.html')
 
 # ---- NuGet: what lies next to the program or is compiled into it

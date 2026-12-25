@@ -196,6 +196,10 @@ fn relay(input: &mut impl io::Read, out: &Arc<Mutex<impl Write + Send + 'static>
             send(out, &reply)?;
             continue;
         }
+        #[cfg(windows)]
+        if matches!(kind.as_str(), "unlock" | "pair") {
+            desktop_app::let_app_come_forward();
+        }
         // A failed write means the app closed the old connection (it restarted): try once
         // more on a new one.
         let sent = (0..2).any(|_| link.connect(out).is_ok() && link.forward(&msg, &head).is_ok());

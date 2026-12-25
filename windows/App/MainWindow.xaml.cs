@@ -15,7 +15,7 @@ using VirtualKeyModifiers = Windows.System.VirtualKeyModifiers;
 namespace Rootvault.App;
 
 /// <summary>The window around the pages: what is open, when it locks, and the settings.</summary>
-internal sealed partial class MainWindow : Window
+internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
 {
     private readonly nint handle;
     private readonly string home;
@@ -38,6 +38,7 @@ internal sealed partial class MainWindow : Window
     private bool justUnlocked;
     private VaultPage? vault;
     private VaultSync? sync; // of the vault in `vault`
+    private readonly BrowserConnection browser;
     private readonly Dialogs dialogs;
     private readonly Files files;
     private NavigationViewItem? page;
@@ -54,13 +55,14 @@ internal sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "rootvault.ico"));
         handle = WindowNative.GetWindowHandle(this);
         RestoreSize();
-        files = new Files(handle);
         TagChip.Follow(AppWindow.Id);
+        files = new Files(handle);
         dialogs = new Dialogs(() => Content.XamlRoot, () => Lock());
         AddKey(VirtualKey.L, () => { if (!Locked) Lock(); });
         AddKey(VirtualKey.G, () => { if (vault != null && !dialogs.IsOpen) Leave(GeneratorItem); });
 
         worker = new VaultWorker(home);
+        browser = new BrowserConnection(worker, this, idle, DispatcherQueue);
         clipboard = new SecretClipboard(handle);
         clearing = DispatcherQueue.CreateTimer();
         clearing.IsRepeating = false;
@@ -88,6 +90,7 @@ internal sealed partial class MainWindow : Window
         AppWindow.Closing += OnClosing;
         Closed += OnClosed;
         ShowStart(session.Works && input.Works ? null : "Rootvault cannot notice when Windows is locked or when nobody uses it. Lock it yourself before you leave.");
+        if (settings.BrowserExtension) browser.Switch(true);
     }
 
     internal void BringToFront()
@@ -100,6 +103,7 @@ internal sealed partial class MainWindow : Window
     /// <summary>Forget everything the window shows, clear the clipboard and drop the keys.</summary>
     internal void Lock(string? notice = null)
     {
+        browser.SetState(false, null);
         clipboard.Clear();
         // Unsaved changes in a form go too, as in the other desktop apps (design.md §9).
         dialogs.Close();
@@ -276,6 +280,7 @@ internal sealed partial class MainWindow : Window
 
     private void CloseVault()
     {
+        browser.CloseVault();
         sync?.Stop();
         sync = null;
         vault?.Forget();
@@ -297,6 +302,7 @@ internal sealed partial class MainWindow : Window
         ItemsItem.Visibility = TagsItem.Visibility = GeneratorItem.Visibility = DevicesItem.Visibility = SecurityItem.Visibility = VaultItem.Visibility = Shown(vault != null);
         ShowBadges();
         AppTitleBar.Subtitle = vault?.VaultName ?? "";
+        browser.SetState(!Locked, vault?.VaultName);
     }
 
     private static Visibility Shown(bool yes) => yes ? Visibility.Visible : Visibility.Collapsed;
@@ -350,13 +356,13 @@ internal sealed partial class MainWindow : Window
             _ when item == SetupItem => setup,
             _ when item == UnlockItem => unlock,
             _ when item == ItemsItem => vault,
+            _ when item == TagsItem && sync != null => new TagsPage(worker, sync, dialogs, ShowTag),
             _ when item == GeneratorItem => NewGenerator(),
             _ when item == DevicesItem && sync != null => new DevicesPage(worker, sync, dialogs, files),
             _ when item == SecurityItem && sync != null => new SecurityPage(worker, sync, dialogs),
             _ when item == VaultItem && sync != null => new VaultSettingsPage(worker, sync, dialogs, files, OnRemoved),
             _ when item == VaultsItem => given ?? NewPicker(null),
-            _ when item == SettingsItem => new SettingsPage(settings, Save),
-            _ when item == TagsItem && sync != null => new TagsPage(worker, sync, dialogs, ShowTag),
+            _ when item == SettingsItem => new SettingsPage(settings, Save, browser, dialogs),
             _ => new AboutPage(),
         });
     }
@@ -382,18 +388,18 @@ internal sealed partial class MainWindow : Window
         return view;
     }
 
-    private void AddKey(VirtualKey letter, Action run)
-    {
-        // On the content, not on the entry in the pane: it has to work on every page.
-        var key = new KeyboardAccelerator { Key = letter, Modifiers = VirtualKeyModifiers.Control };
-        key.Invoked += (_, args) =>
-        {
     private void ShowTag(string id)
     {
         vault?.ShowTag(id);
         Go(ItemsItem);
     }
 
+    private void AddKey(VirtualKey letter, Action run)
+    {
+        // On the content, not on the entry in the pane: it has to work on every page.
+        var key = new KeyboardAccelerator { Key = letter, Modifiers = VirtualKeyModifiers.Control };
+        key.Invoked += (_, args) =>
+        {
             args.Handled = true;
             run();
         };
@@ -406,7 +412,9 @@ internal sealed partial class MainWindow : Window
     /// <summary>Use and save new settings; returns the message for the user when that failed.</summary>
     private string? Save(GuiSettings changed)
     {
+        var switched = settings.BrowserExtension != changed.BrowserExtension;
         settings = changed;
+        if (switched) browser.Switch(settings.BrowserExtension);
         idle.Minutes = settings.IdleLockMinutes;
         try
         {
@@ -461,6 +469,33 @@ internal sealed partial class MainWindow : Window
         return seconds == 0 ? $"{what} copied" : $"{what} copied. The clipboard is cleared in {seconds} s.";
     }
 
+    // ---- what browsers want
+
+    async Task<bool> BrowserConnection.IWindow.AllowBrowser(string name, PairingCode code)
+    {
+        BringToFront();
+        return await dialogs.AskInTurn(
+            "Allow a browser?",
+            $"“{name}” asks to fill and save logins with Rootvault.\n\nAllow it only if the browser shows the same emoji and letters. A browser you allow can ask for any login of the open vault while Rootvault is unlocked; it gets one only when you pick it there.",
+            "Allow", "Deny", new CodeView(code));
+    }
+
+    void BrowserConnection.IWindow.ComeForward() => BringToFront();
+
+    void BrowserConnection.IWindow.CopyForBrowser(string value, string what)
+    {
+        if (!Locked) Copy(what, value);
+    }
+
+    void BrowserConnection.IWindow.OnBrowserInput()
+    {
+        OnInput();
+        // The connection may have stopped answering because the idle time was over.
+        if (!Locked && !idle.Expired) browser.SetState(true, vault?.VaultName);
+    }
+
+    void BrowserConnection.IWindow.OnBrowserChange() => vault?.OnChangedOutside();
+
     private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         if (OnScreen?.IsDirty != true) return;
@@ -473,9 +508,10 @@ internal sealed partial class MainWindow : Window
     {
         clipboard.Clear();
         SaveSize();
+        browser.SetState(false, null);
         CloseVault();
         // The process ends right after this. Do not keep the user waiting for a slow store.
-        worker.Lock().Wait(TimeSpan.FromSeconds(2));
+        Task.WaitAll([worker.Lock(), browser.End()], TimeSpan.FromSeconds(2));
     }
 
     /// <summary>WINDOWPLACEMENT.</summary>
