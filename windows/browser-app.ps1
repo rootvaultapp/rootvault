@@ -57,7 +57,7 @@ function Invoke-Command-Line([string]$Command, [string]$Rest) {
             Go-To 'SettingsItem'
             [void](Wait-For { Find-Id 'BrowserStatus' } 'the settings')
             Start-Sleep -Milliseconds 800
-            @(Get-Texts | Where-Object { $_ -like 'Remove *' -and $_ -notlike 'Remove HKCU*' } | ForEach-Object { $_.Substring(7) })
+            , @(Get-Texts | Where-Object { $_ -like 'Remove *' -and $_ -notlike 'Remove HKCU*' } | ForEach-Object { $_.Substring(7) })
         }
         'remove' { Press-Name "Remove $Rest"; Answer 'Remove'; $true }
         'items' { Go-To 'ItemsItem'; [void](Wait-For { @(Get-Rows 'Items').Count -gt 0 } 'the items'); $true }

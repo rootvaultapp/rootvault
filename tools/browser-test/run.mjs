@@ -336,12 +336,12 @@ class Bidi {
       ].join("\n"),
     );
     // Firefox and Zen read ~/.mozilla/native-messaging-hosts (on Windows the registry).
-    const manifest = JSON.stringify({ name: HOST_NAME, description: "test", path: join(built, "rootvault-native-host"), type: "stdio", allowed_extensions: [FIREFOX_ID] });
+    const manifest = () => JSON.stringify({ name: HOST_NAME, description: "test", path: join(built, "rootvault-native-host"), type: "stdio", allowed_extensions: [FIREFOX_ID] });
     // ROOTVAULT_TEST_MANIFEST_DIRS (comma-separated) checks which folder a browser reads.
     const dirs = WINDOWS ? [] : process.env.ROOTVAULT_TEST_MANIFEST_DIRS?.split(",") ?? [".mozilla/native-messaging-hosts"];
     for (const dir of dirs) {
       mkdirSync(join(fakeHome, dir), { recursive: true });
-      writeFileSync(join(fakeHome, dir, `${HOST_NAME}.json`), manifest);
+      writeFileSync(join(fakeHome, dir, `${HOST_NAME}.json`), manifest());
     }
     const proc = spawn(binary, ["--headless", "--no-remote", "--remote-debugging-port", "0", "--profile", profile, "about:blank"], {
       // System access: BiDi may then run scripts in the extension's own pages (throwaway profile only).
