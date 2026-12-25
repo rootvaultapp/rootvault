@@ -190,11 +190,13 @@ internal sealed partial class JoinView : Sheet
             if ((place = await form.Place()) is not { } where) return;
             var code = await Worker.Run(engine => engine.OpenSigninAt(bytes, where));
             if (Gone) return;
+            Busy(false);
             if (await Dialogs.Ask("Compare the second code", "Does the device that approved the request show exactly this code?", "They match, join", danger: true, more: new CodeView(code)) != true)
             {
                 Tell("This computer did not join. If the codes differ, the file did not come from your device.", InfoBarSeverity.Warning);
                 return;
             }
+            Busy(true);
             var result = await Worker.Run(engine => engine.ConfirmSignin());
             if (!Gone) joined(result);
         }
