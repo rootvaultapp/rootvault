@@ -1,0 +1,248 @@
+# What the UI tests share. They set $App, $Shots, $ClipboardText and $bridgeCheck.
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
+Add-Type -Namespace Test -Name Win -ReferencedAssemblies System.Drawing -MemberDefinition @'
+[DllImport("user32.dll")] public static extern int CountClipboardFormats();
+[DllImport("user32.dll")] public static extern bool IsClipboardFormatAvailable(uint format);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterClipboardFormatW(string name);
+[DllImport("user32.dll")] public static extern bool OpenClipboard(IntPtr owner);
+[DllImport("user32.dll")] public static extern bool CloseClipboard();
+[DllImport("user32.dll")] public static extern IntPtr GetClipboardData(uint format);
+[DllImport("kernel32.dll")] public static extern IntPtr GlobalLock(IntPtr memory);
+[DllImport("kernel32.dll")] public static extern bool GlobalUnlock(IntPtr memory);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern IntPtr GetClipboardOwner();
+[DllImport("user32.dll")] static extern bool EmptyClipboard();
+public static void ClearClipboard() { if (OpenClipboard(IntPtr.Zero)) { EmptyClipboard(); CloseClipboard(); } }
+[DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(System.Drawing.Point point);
+[DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint which);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
+[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr what, IntPtr data);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr what, string data, uint flags, uint ms, out IntPtr result);
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+[DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool SystemParametersInfoW(uint action, uint size, ref HighContrast data, uint flags);
+[DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
+[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+[DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, IntPtr extra);
+[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint state);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, System.Text.StringBuilder name, int size);
+[DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr window);
+delegate bool Each(IntPtr window, IntPtr data);
+[DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Each each, IntPtr data);
+// The box for the name in Windows' own dialogs for files; UI Automation does not show it in all of them.
+public static IntPtr FileNameBox(IntPtr dialog) {
+    IntPtr found = IntPtr.Zero;
+    EnumChildWindows(dialog, delegate(IntPtr w, IntPtr d) {
+        System.Text.StringBuilder name = new System.Text.StringBuilder(32); GetClassNameW(w, name, 32);
+        int id = GetDlgCtrlID(w);
+        if (name.ToString() == "Edit" && (id == 1001 || id == 1148 || id == 1152)) found = w;
+        return found == IntPtr.Zero;
+    }, IntPtr.Zero);
+    return found;
+}
+[DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")] static extern IntPtr ReadInto(IntPtr window, uint message, IntPtr size, System.Text.StringBuilder text);
+public static string TextOf(IntPtr box) { System.Text.StringBuilder text = new System.Text.StringBuilder(1024); ReadInto(box, 0xD, (IntPtr)1024, text); return text.ToString(); }
+public struct Rect { public int Left, Top, Right, Bottom; }
+[StructLayout(LayoutKind.Sequential)] struct HighContrast { public int Size; public uint Flags; public IntPtr Scheme; }
+public static bool Contrast(bool? on) {
+    HighContrast c = new HighContrast(); c.Size = System.Runtime.InteropServices.Marshal.SizeOf(c);
+    SystemParametersInfoW(0x42, (uint)c.Size, ref c, 0);
+    if (on == null) return (c.Flags & 1) != 0;
+    c.Flags = on.Value ? c.Flags | 1 : c.Flags & ~1u;
+    return SystemParametersInfoW(0x43, (uint)c.Size, ref c, 2);
+}
+public static uint ReadNumber(uint format) {
+    IntPtr h = GetClipboardData(format); if (h == IntPtr.Zero) return 99;
+    uint v = (uint)System.Runtime.InteropServices.Marshal.ReadInt32(GlobalLock(h)); GlobalUnlock(h); return v;
+}
+public static string ReadText() {
+    IntPtr h = GetClipboardData(13); if (h == IntPtr.Zero) return null;
+    string s = System.Runtime.InteropServices.Marshal.PtrToStringUni(GlobalLock(h)); GlobalUnlock(h); return s;
+}
+'@
+[void][Test.Win]::SetProcessDPIAware()
+
+$failures = 0
+function Check([bool]$Ok, [string]$What) {
+    if ($Ok) { Write-Host "  ok   $What" } else { Write-Host "  FAIL $What"; $script:failures++ }
+}
+function Wait-For([scriptblock]$Condition, [string]$What, [int]$Seconds = 30) {
+    $end = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $end) {
+        $r = & $Condition
+        if ($r) { return $r }
+        Start-Sleep -Milliseconds 50
+    }
+    throw "timed out waiting for $What"
+}
+
+$automation = [System.Windows.Automation.AutomationElement]
+$scope = [System.Windows.Automation.TreeScope]::Descendants
+function Find-Id([string]$Id) { $script:root.FindFirst($scope, (New-Object System.Windows.Automation.PropertyCondition($automation::AutomationIdProperty, $Id))) }
+function Find-Name([string]$Name) { $script:root.FindFirst($scope, (New-Object System.Windows.Automation.PropertyCondition($automation::NameProperty, $Name))) }
+function Get-Rows([string]$List) {
+    $l = Find-Id $List
+    if (-not $l) { return @() }
+    @($l.FindAll($scope, (New-Object System.Windows.Automation.PropertyCondition($automation::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))))
+}
+# While a page is being replaced, UI Automation sometimes fails; then look again.
+function Get-Texts {
+    for ($try = 1; ; $try++) {
+        try { return @($script:root.FindAll($scope, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) } catch { if ($try -ge 5) { throw }; Start-Sleep -Milliseconds 200 }
+    }
+}
+function Invoke-Element($Element) { $Element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+function Select-Element($Element) { $Element.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() }
+function Set-Text($Element, [string]$Text) { $Element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Text) }
+# The box shows a caret but keeps no text the test could read, as it should.
+function Enter-Password([string]$Text) {
+    Set-Text (Wait-For { $b = Find-Id 'Password'; if ($b -and $b.Current.IsEnabled) { $b } } 'the password box') $Text
+    Invoke-Element (Wait-For { $b = Find-Id 'UnlockButton'; if ($b -and $b.Current.IsEnabled) { $b } } 'the unlock button')
+}
+function Open-Vault {
+    Enter-Password $password
+    $row = Wait-For { Get-Rows 'List' | Where-Object { $_.Current.Name -like 'Personal*' } } 'the list of vaults'
+    Invoke-Element $row
+    [void](Wait-For { @(Get-Rows 'Items').Count -gt 0 } 'the items')
+}
+function Search-Items([string]$Text) {
+    $edit = New-Object System.Windows.Automation.PropertyCondition($automation::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
+    $box = Wait-For { $s = Find-Id 'Search'; if ($s) { $s.FindFirst($scope, $edit) } } 'the search box'
+    Set-Text $box $Text
+}
+# Real key presses, but never into another program.
+function Send-Keys([string]$Keys) {
+    if ([Test.Win]::GetForegroundWindow() -ne $window) { throw "the app is not in front" }
+    [System.Windows.Forms.SendKeys]::SendWait($Keys)
+}
+# A text box by its name, for the fields of a form.
+function Find-Box([string]$Name) {
+    $script:root.FindFirst($scope, (New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition($automation::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)),
+        (New-Object System.Windows.Automation.PropertyCondition($automation::NameProperty, $Name)))))
+}
+function Get-Value($Element) { $Element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value }
+function Get-Name([string]$Id) { $e = Find-Id $Id; if ($e) { $e.Current.Name } else { '' } }
+function Test-On($Element) { $Element.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq 'On' }
+function Switch-Element($Element) { $Element.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
+function Press([string]$Id) { Invoke-Element (Wait-For { $b = Find-Id $Id; if ($b -and $b.Current.IsEnabled) { $b } } "the button $Id") }
+function Press-Name([string]$Name) { Invoke-Element (Wait-For { $b = Find-Name $Name; if ($b -and $b.Current.IsEnabled) { $b } } "the button $Name") }
+function Select-Choice([string]$Id, [string]$Name) {
+    $list = Wait-For { Find-Id $Id } $Id
+    $expand = $list.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $expand.Expand()
+    $item = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition($automation::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)),
+        (New-Object System.Windows.Automation.PropertyCondition($automation::NameProperty, $Name)))
+    Select-Element (Wait-For { $script:root.FindFirst($scope, $item) } "the choice $Name")
+    if ($expand.Current.ExpandCollapseState -ne 'Collapsed') { $expand.Collapse() }
+}
+# Presses a button of the question on screen and waits until it is gone.
+function Answer([string]$Button, [int]$Seconds = 5) {
+    $question = Wait-For { Find-Id 'Question' } 'the question' 5
+    $name = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition($automation::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)),
+        (New-Object System.Windows.Automation.PropertyCondition($automation::NameProperty, $Button)))
+    Invoke-Element (Wait-For { $question.FindFirst($scope, $name) } "the answer $Button" 5)
+    [void](Wait-For { -not (Find-Id 'Question') } 'the end of the question' $Seconds)
+}
+function Open-Item([string]$Title) {
+    Search-Items $Title
+    Select-Element (Wait-For { $r = @(Get-Rows 'Items'); if ($r.Count -eq 1 -and $r[0].Current.Name -like "$Title*") { $r[0] } } "$Title in the list")
+    [void](Wait-For { (Get-Name 'ItemTitle') -eq $Title } $Title)
+}
+function Set-Filter([string[]]$Boxes) {
+    Press 'FilterButton'
+    foreach ($box in $Boxes) { Switch-Element (Wait-For { Find-Name $box } "the filter $box" 5); Start-Sleep -Milliseconds 300 }
+}
+function Close-Filter { Send-Keys '{ESC}'; [void](Wait-For { -not (Find-Id 'ShowTrash') } 'the end of the filters' 5) }
+function Wait-Synced([string]$What) { [void](Wait-For { (Get-Name 'SyncText') -like 'Synced*' } $What 20) }
+# The second device changes a field and syncs.
+function Set-Elsewhere([string]$Title, [string]$Field, [string]$Value) {
+    & $bridgeCheck change $temp $password $Title $Field $Value | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'the second device could not change the item' }
+}
+# May the test replace what is in the clipboard? Yes when it is empty, holds the app's own copy or
+# exactly the text the user named. What else is in there is compared and never shown.
+function Test-MayCopy {
+    if ([Test.Win]::CountClipboardFormats() -eq 0 -or [Test.Win]::GetClipboardOwner() -eq $window) { return $true }
+    if (-not $ClipboardText) { return $false }
+    [void](Wait-For { [Test.Win]::OpenClipboard([IntPtr]::Zero) } 'the clipboard')
+    try { return [Test.Win]::ReadText() -ceq $ClipboardText } finally { [void][Test.Win]::CloseClipboard() }
+}
+# Something another program copies; kept out of the clipboard history like the app's copies.
+function Copy-Other([string]$Text) {
+    $data = New-Object System.Windows.Forms.DataObject
+    $data.SetData('ExcludeClipboardContentFromMonitorProcessing', (New-Object IO.MemoryStream(, [byte[]](0, 0, 0, 0))))
+    $data.SetData('CanIncludeInClipboardHistory', (New-Object IO.MemoryStream(, [byte[]](0, 0, 0, 0))))
+    $data.SetData([System.Windows.Forms.DataFormats]::UnicodeText, $Text)
+    [System.Windows.Forms.Clipboard]::SetDataObject($data, $true, 10, 50)
+}
+function Test-Other([string]$Text) {
+    [void](Wait-For { [Test.Win]::OpenClipboard([IntPtr]::Zero) } 'the clipboard')
+    try { [Test.Win]::ReadText() -ceq $Text } finally { [void][Test.Win]::CloseClipboard() }
+}
+# The mouse in the empty part of the pane, and only while the app is what lies there.
+function Use-Mouse([scriptblock]$Do) {
+    if ([Test.Win]::GetForegroundWindow() -ne $window) { throw 'the app is not in front' }
+    $r = New-Object Test.Win+Rect
+    [void][Test.Win]::GetWindowRect($window, [ref]$r)
+    $before = [System.Windows.Forms.Cursor]::Position
+    $spot = New-Object System.Drawing.Point(($r.Left + 24), ([int](($r.Top * 2 + $r.Bottom * 3) / 5)))
+    [System.Windows.Forms.Cursor]::Position = $spot
+    try {
+        if ([Test.Win]::GetAncestor([Test.Win]::WindowFromPoint($spot), 2) -ne $window) { throw 'something else is over the app' }
+        & $Do
+        Start-Sleep -Milliseconds 200
+    } finally { [System.Windows.Forms.Cursor]::Position = $before }
+}
+function Test-Locked { [bool]((Find-Id 'UnlockButton') -and -not (Find-Id 'Items')) }
+function Save-Shot([string]$Name) {
+    if (-not $Shots) { return }
+    Start-Sleep -Milliseconds 700
+    $r = New-Object Test.Win+Rect
+    [void][Test.Win]::GetWindowRect($window, [ref]$r)
+    $bitmap = New-Object System.Drawing.Bitmap(($r.Right - $r.Left), ($r.Bottom - $r.Top))
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $dc = $graphics.GetHdc()
+    [void][Test.Win]::PrintWindow($window, $dc, 2)
+    $graphics.ReleaseHdc($dc)
+    $bitmap.Save((Join-Path $Shots "$Name.png"))
+    $graphics.Dispose(); $bitmap.Dispose()
+}
+function Send-ThemeChange { $x = [IntPtr]::Zero; [void][Test.Win]::SendMessageTimeoutW([IntPtr]0xffff, 0x1A, [IntPtr]::Zero, 'ImmersiveColorSet', 2, 1000, [ref]$x) }
+
+# Ready is the id of what is there when the first page is.
+function Start-App([string]$Path = $App, [string]$Ready = 'Password') {
+    $script:process = Start-Process $Path -PassThru
+    [void]$process.Handle # keeps the exit code readable
+    $script:window = Wait-For { $process.Refresh(); if ($process.HasExited) { throw "the app ended with code $($process.ExitCode)" }; $h = $process.MainWindowHandle; if ($h -ne 0) { $h } } 'the window'
+    $script:root = $automation::FromHandle($window)
+    [void](Wait-For { Find-Id $Ready } 'the first page')
+}
+function Close-App {
+    $script:root.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+    $process.WaitForExit(10000) -and $process.ExitCode -eq 0
+}
+function Go-To([string]$Entry) { Select-Element (Wait-For { Find-Id $Entry } "the entry $Entry") }
+function Lock-App {
+    Go-To 'LockItem'
+    [void](Wait-For { Test-Locked } 'the lock' 5)
+}
+function Set-Number([string]$Id, [string]$Value) {
+    $edit = New-Object System.Windows.Automation.PropertyCondition($automation::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
+    $box = (Wait-For { Find-Id $Id } $Id).FindFirst($scope, $edit)
+    $box.SetFocus()
+    Set-Text $box $Value
+    Send-Keys '~'
+}
+function Get-Settings { [IO.File]::ReadAllText((Join-Path $testHome 'gui.json')) | ConvertFrom-Json }
+function Get-Size {
+    $r = New-Object Test.Win+Rect
+    [void][Test.Win]::GetWindowRect($window, [ref]$r)
+    $scale = [Test.Win]::GetDpiForWindow($window) / 96
+    '{0:0}x{1:0}' -f (($r.Right - $r.Left) / $scale), (($r.Bottom - $r.Top) / $scale)
+}
+function Measure-Copies([string]$Text) { [int](& $bridgeCheck scan $process.Id $Text) }
