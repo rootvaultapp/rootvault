@@ -118,6 +118,8 @@ if ($Shots) {
     Start-Sleep -Seconds 3
 }
 Assert-NoHost
+# The app is in use in this account: its entry in the registry has to stay.
+$inUse = (Test-Path $reports) -and (Get-Item $reports).Property -contains 'rootvault-windows.exe'
 try {
     New-Item -ItemType Directory $temp | Out-Null
     & $bridgeCheck demo $temp $password | Out-Null
@@ -790,9 +792,13 @@ try {
     }
 
     Write-Host 'uninstall'
-    $process = Start-Process $App -ArgumentList '--uninstall' -PassThru
-    [void]$process.Handle
-    Check ($process.WaitForExit(10000) -and $process.ExitCode -eq 0 -and (Get-Item $reports).Property -notcontains 'rootvault-windows.exe') '--uninstall removes the entry in the registry'
+    if ($inUse) {
+        Write-Host '  SKIP the entry in the registry was there before this test; it stays'
+    } else {
+        $process = Start-Process $App -ArgumentList '--uninstall' -PassThru
+        [void]$process.Handle
+        Check ($process.WaitForExit(10000) -and $process.ExitCode -eq 0 -and (Get-Item $reports).Property -notcontains 'rootvault-windows.exe') '--uninstall removes the entry in the registry'
+    }
 } catch {
     $failures++
     Write-Host "  FAIL $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
