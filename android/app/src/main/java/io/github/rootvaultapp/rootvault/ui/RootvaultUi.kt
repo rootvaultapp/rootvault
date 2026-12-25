@@ -23,7 +23,8 @@ fun RootvaultUi(c: Controller, activity: FragmentActivity) {
     }
     when (s) {
         Screen.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        Screen.Welcome -> WelcomeScreen(c)
+        Screen.Welcome -> WelcomeScreen(c, firstRun = true)
+        Screen.NoVault -> WelcomeScreen(c, firstRun = false)
         is Screen.AddVault -> AddVaultScreen(c, s)
         Screen.Unlock -> UnlockScreen(c, activity)
         is Screen.Joining -> if (s.file) FileJoinScreen(c, s) else JoiningScreen(c, s)

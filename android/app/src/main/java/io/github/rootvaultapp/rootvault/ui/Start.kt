@@ -66,7 +66,7 @@ import io.github.rootvaultapp.rootvault.Screen
 import io.github.rootvaultapp.rootvault.core.storeLoginLabels
 
 @Composable
-fun WelcomeScreen(c: Controller) {
+fun WelcomeScreen(c: Controller, firstRun: Boolean) {
     Page(c, "Rootvault") {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Icon(Icons.Default.Lock, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
@@ -76,10 +76,10 @@ fun WelcomeScreen(c: Controller) {
                     "Only your devices can open it.",
             )
             Spacer(Modifier.height(8.dp))
-            Button(onClick = { c.navigate(Screen.AddVault(join = true, firstRun = true)) }, Modifier.fillMaxWidth()) {
-                Text("I already use Rootvault on another device")
+            Button(onClick = { c.navigate(Screen.AddVault(join = true, firstRun = firstRun)) }, Modifier.fillMaxWidth()) {
+                Text(if (firstRun) "I already use Rootvault on another device" else "Join your vault")
             }
-            OutlinedButton(onClick = { c.navigate(Screen.AddVault(join = false, firstRun = true)) }, Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { c.navigate(Screen.AddVault(join = false, firstRun = firstRun)) }, Modifier.fillMaxWidth()) {
                 Text("Create a new vault")
             }
         }

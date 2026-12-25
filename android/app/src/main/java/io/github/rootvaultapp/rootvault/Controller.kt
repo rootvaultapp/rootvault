@@ -63,6 +63,8 @@ sealed interface Screen {
     data object Loading : Screen
     /** First launch: nothing is set up on this phone. */
     data object Welcome : Screen
+    /** Unlocked, but this phone holds no vault, for example in Travel Mode. */
+    data object NoVault : Screen
     data class AddVault(val join: Boolean, val firstRun: Boolean) : Screen
     data object Unlock : Screen
     /** [file]: a join without a shared store, finished by a QR code or a sign-in file. */
@@ -335,7 +337,7 @@ class Controller(
         val last = prefs.getString("last_vault", null)
         val pick = vaults.firstOrNull { it.localId == last } ?: vaults.firstOrNull()
         if (pick == null) {
-            replace(Screen.AddVault(join = false, firstRun = false))
+            replace(Screen.NoVault)
             return
         }
         open(pick.localId)
@@ -664,7 +666,7 @@ class Controller(
         poller?.cancel()
         io { engine.cancelJoin() }
         vaults = io { engine.vaults() }
-        if (vaults.isEmpty()) replace(Screen.AddVault(join = true, firstRun = false)) else afterUnlock()
+        afterUnlock()
     }
 
     // ---------------------------------------------------------------- vault
