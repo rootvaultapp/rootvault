@@ -19,7 +19,7 @@ internal sealed partial class VaultSettingsPage : Sheet
     private readonly InfoBar plain = new()
     {
         Name = "PlainWarning", IsClosable = false, Severity = InfoBarSeverity.Warning, Title = "This file is NOT encrypted",
-        Message = "It holds your passwords in plain text. Anyone and any program that gets it can read them, and a sync tool or a backup may keep copies. Delete it when you no longer need it.",
+        Message = "The file holds your passwords in plain text. Anyone and any program that gets it can read them, and a sync tool or a backup may keep copies. Delete it when you no longer need it.",
     };
     private StoreForm? move;
     private bool busy;
