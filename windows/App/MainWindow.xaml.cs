@@ -367,11 +367,18 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         });
     }
 
+    private int left; // Pages that are gone.
+
     private void Replace(UIElement? view)
     {
         // These stay while another page is on screen.
-        if (!ReferenceEquals(OnScreen, view) && !ReferenceEquals(OnScreen, vault) && !ReferenceEquals(OnScreen, setup) && !ReferenceEquals(OnScreen, unlock)) OnScreen?.Forget();
+        var old = OnScreen;
+        var leaves = old != null && !ReferenceEquals(old, view) && !ReferenceEquals(old, vault) && !ReferenceEquals(old, setup) && !ReferenceEquals(old, unlock);
+        if (leaves) old!.Forget();
         Navigation.Content = view;
+        // The garbage collector sees the small C# objects of a page, but not the megabytes WinUI
+        // keeps for them, and would wait for hundreds of pages.
+        if (leaves && ++left % 10 == 0) _ = Task.Run(() => GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false));
     }
 
     private void OnInvoke(NavigationView sender, NavigationViewItemInvokedEventArgs args)
