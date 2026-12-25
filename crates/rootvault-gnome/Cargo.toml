@@ -14,7 +14,6 @@ gtk = { package = "gtk4", version = "0.11.5", features = ["v4_16"] }
 qrcode = { version = "0.15.0", default-features = false }
 rootvault-core = { version = "0.1.0", path = "../rootvault-core" }
 rootvault-desktop = { version = "0.1.0", path = "../rootvault-desktop" }
-rqrr = { version = "0.11.0", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 zeroize = "1.9.1"

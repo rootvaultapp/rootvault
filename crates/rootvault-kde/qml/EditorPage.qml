@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls as QQC2
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import io.github.rootvaultapp.Rootvault
@@ -139,6 +140,21 @@ ReadablePage {
             go()
     }
 
+    // Values of a Wi-Fi network read from a QR code.
+    function fillWifi(r) {
+        error.visible = false
+        for (const name in r.fields) {
+            const i = fieldIndex(name)
+            if (i >= 0) fields.setProperty(i, "value", r.fields[name])
+        }
+        if (titleField.text.trim() === "") titleField.text = r.title
+        dirty = true
+    }
+
+    function readWifiPicture(path) {
+        win().call("wifiReadPicture", { path: path }, function(r) { page.fillWifi(r) }, function(e) { page.fail(e) })
+    }
+
     function submit() {
         if (busy || !form)
             return
@@ -218,6 +234,13 @@ ReadablePage {
     ListModel { id: fields }
     ListModel { id: tags }
     TagDialog { id: tagDialog }
+    FileDialog {
+        id: pictureDialog
+        title: "Open a picture with a Wi-Fi QR code"
+        fileMode: FileDialog.OpenFile
+        nameFilters: ["Pictures (*.png *.jpg *.jpeg *.webp)"]
+        onAccepted: page.readWifiPicture(selectedFile.toString())
+    }
 
     ColumnLayout {
         spacing: Kirigami.Units.largeSpacing
@@ -246,6 +269,26 @@ ReadablePage {
                 text: "Generate a new key pair (Ed25519)"
                 icon.name: "view-refresh"
                 onClicked: page.generateSsh()
+            }
+            QQC2.Button {
+                visible: page.form !== null && page.form.template === "wifi"
+                text: "Scan a Wi-Fi QR code…"
+                icon.name: "camera-photo"
+                onClicked: page.win().scan("wifi", "Scan a Wi-Fi QR code",
+                    "Hold a Wi-Fi QR code in front of this computer's camera. Android shows it under Settings → Internet → (network) → Share; some routers have it on a sticker.",
+                    function(ok, r) { if (ok) page.fillWifi(r); else page.fail(r) })
+            }
+            QQC2.Button {
+                visible: page.form !== null && page.form.template === "wifi"
+                text: "Read a Wi-Fi QR code from a picture…"
+                icon.name: "document-open"
+                onClicked: pictureDialog.open()
+            }
+            QQC2.Button {
+                visible: page.form !== null && page.form.template === "wifi"
+                text: "Read a Wi-Fi QR code from a copied screenshot"
+                icon.name: "edit-paste"
+                onClicked: page.readWifiPicture("")
             }
 
             Kirigami.Separator { Kirigami.FormData.isSection: true }

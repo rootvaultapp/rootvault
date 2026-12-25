@@ -329,3 +329,21 @@ fn one_network_per_ssid() {
     assert_eq!(sync(&mut e.s, &mut sys, false).unwrap().added_to_system, 0);
     assert_eq!(sys.nets.len(), 1);
 }
+
+#[test]
+fn qr_codes() {
+    let read = |t: &str| Network::from_qr(t).map(|n| (n.ssid.clone(), n.security, n.password.to_string(), n.hidden));
+    assert_eq!(read("WIFI:T:WPA;S:Home;P:secret pw;;"), Ok(("Home".into(), Security::Wpa, "secret pw".into(), false)));
+    // As Android's share screen writes it: other order, SAE, hidden, a transition flag.
+    assert_eq!(read("WIFI:S:Caf\\;e\\:1;T:SAE;P:a\\\\b\\,c\\\"d;H:true;R:1;;"), Ok(("Caf;e:1".into(), Security::Wpa3, "a\\b,c\"d".into(), true)));
+    assert_eq!(read(" wifi:s:Guest;t:nopass;; "), Ok(("Guest".into(), Security::Open, String::new(), false)));
+    assert_eq!(read("WIFI:S:Guest;;").unwrap().1, Security::Open);
+    assert_eq!(read("WIFI:S:NoType;P:12345678;;").unwrap().1, Security::Wpa);
+    assert_eq!(read("WIFI:T:WEP;S:Old;P:12345;;").unwrap().1, Security::Wep);
+    // A password on an open network is dropped; a cut-off code still reads.
+    assert_eq!(read("WIFI:T:nopass;S:Guest;P:x;;").unwrap().2, "");
+    assert_eq!(read("WIFI:T:WPA;S:Köln ☕;P:12345678"), Ok(("Köln ☕".into(), Security::Wpa, "12345678".into(), false)));
+    for bad in ["", "WIF", "https://example.org", "otpauth://totp/x", "WIFI:T:WPA;P:12345678;;", "WIFI:T:WPA2-EAP;S:eduroam;;", "Wïfi:"] {
+        assert!(read(bad).is_err(), "{bad}");
+    }
+}

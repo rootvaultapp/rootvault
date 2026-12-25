@@ -145,8 +145,8 @@ pub mod qobject {
         fn answer_pairing(self: Pin<&mut Controller>, allow: bool);
 
         /// Read a QR code with camera `index`: `purpose` "request" (a new device's
-        /// request, kept for approving it) or "answer" (the answer for this joining
-        /// device). Ends with `scanDone`.
+        /// request, kept for approving it), "answer" (the answer for this joining
+        /// device) or "wifi" (a Wi-Fi network for the item form). Ends with `scanDone`.
         #[qinvokable]
         fn scan_start(self: Pin<&mut Controller>, purpose: &QString, index: i32);
 
@@ -159,8 +159,8 @@ pub mod qobject {
         #[qsignal]
         fn scan_problem(self: Pin<&mut Controller>, text: QString);
 
-        /// `json`: for a request `{name, code}`, for an answer `{}`; an error text when
-        /// not `ok`.
+        /// `json`: for a request `{name, code}`, for an answer `{}`, for a Wi-Fi network
+        /// its item fields; an error text when not `ok`.
         #[qsignal]
         fn scan_done(self: Pin<&mut Controller>, ok: bool, json: QString);
 
@@ -884,13 +884,26 @@ impl qobject::Controller {
         });
     }
 
-    pub fn scan_start(mut self: Pin<&mut Self>, purpose: &QString, index: i32) {
+    pub fn scan_start(self: Pin<&mut Self>, purpose: &QString, index: i32) {
+        use rootvault_desktop::qr::{payload_reader, wifi_reader};
+        match purpose.to_string().as_str() {
+            "wifi" => self.scan_for(index, wifi_reader(), |n| Ok(ops::wifi::fields_json(&n).to_string())),
+            "request" => self.scan_for(index, payload_reader(), |p| ops::take_request(p).map(|v| v.to_string())),
+            _ => self.scan_for(index, payload_reader(), |p| {
+                ops::keep_answer(p);
+                Ok("{}".to_string())
+            }),
+        }
+    }
+
+    /// Run camera `index` until `reader` is done; `finish` turns the find into the JSON of
+    /// `scanDone`.
+    fn scan_for<T: Send + 'static>(mut self: Pin<&mut Self>, index: i32, reader: rootvault_desktop::qr::Reader<T>, finish: fn(T) -> Result<String, String>) {
         use crate::qr::ScanEvent;
         self.as_mut().scan_stop();
         let generation = self.rust().scan_gen;
-        let request = purpose.to_string() == "request";
         let thread = self.qt_thread();
-        let started = crate::qr::start(index.max(0) as usize, move |ev| {
+        let started = crate::qr::start(index.max(0) as usize, reader, move |ev| {
             let _ = thread.queue(move |mut c| {
                 if c.rust().scan_gen != generation || c.rust().camera.is_none() {
                     return;
@@ -898,15 +911,9 @@ impl qobject::Controller {
                 match ev {
                     ScanEvent::Frame { picture, progress } => c.as_mut().scan_frame(qs(&picture), qs(&progress)),
                     ScanEvent::Problem(text) => c.as_mut().scan_problem(qs(&text)),
-                    ScanEvent::Done(payload) => {
+                    ScanEvent::Done(found) => {
                         c.as_mut().scan_stop();
-                        let r = if request {
-                            ops::take_request(payload).map(|v| v.to_string())
-                        } else {
-                            ops::keep_answer(payload);
-                            Ok("{}".to_string())
-                        };
-                        match r {
+                        match finish(found) {
                             Ok(j) => c.as_mut().scan_done(true, qs(&j)),
                             Err(e) => c.as_mut().scan_done(false, qs(&e)),
                         }

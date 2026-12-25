@@ -110,6 +110,7 @@ pub fn run(c: &mut Core, op: &str, a: &Value) -> OpResult {
         "wifiStatus" => wifi::status(c),
         "wifiSet" => wifi::set(c, a),
         "wifiSyncNow" => wifi::sync_now(c),
+        "wifiReadPicture" => wifi::read_picture(a),
         "export" => transfer::export(c, a),
         "inspectImport" => transfer::inspect_import(c, a),
         "import" => transfer::import(c, a),

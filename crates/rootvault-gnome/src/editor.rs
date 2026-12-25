@@ -8,12 +8,15 @@ use gtk::glib;
 use rootvault_core::flows::{DraftValue, ItemDraft};
 use rootvault_core::generator as gen_core;
 use rootvault_core::model::{FieldKind, eq_fold};
+use rootvault_core::wifi::Network;
 use rootvault_core::{ssh, strength};
+use rootvault_desktop::qr::{wifi_in_file, wifi_in_picture, wifi_reader};
 use zeroize::Zeroizing;
 
 use crate::generator::{self, Insert, Kind};
+use crate::launcher::sentence;
 use crate::ui::Ui;
-use crate::{manage, vault, widgets};
+use crate::{manage, qr, vault, widgets};
 
 const KINDS: [(FieldKind, &str); 8] = [
     (FieldKind::Text, "Text"),
@@ -250,6 +253,23 @@ pub fn show(ui: &Rc<Ui>, item: Option<String>, template: &str) {
         });
         head.add(&b);
     }
+    if template == rootvault_core::wifi::TEMPLATE {
+        let rows: [(&str, &str, WifiFrom); 3] = [
+            ("Scan a Wi-Fi QR code with the camera…", "camera-photo-symbolic", WifiFrom::Camera),
+            ("Read a Wi-Fi QR code from a picture…", "image-x-generic-symbolic", WifiFrom::File),
+            ("Read a Wi-Fi QR code from a copied screenshot", "edit-paste-symbolic", WifiFrom::Clipboard),
+        ];
+        for (title, icon, from) in rows {
+            let b = adw::ButtonRow::builder().title(title).start_icon_name(icon).build();
+            let w = Rc::downgrade(&ed);
+            b.connect_activated(move |_| {
+                if let Some(ed) = w.upgrade() {
+                    ed.read_wifi(from);
+                }
+            });
+            head.add(&b);
+        }
+    }
     for (id, t) in st.live_tags() {
         let on = existing.is_some_and(|i| i.tags.val.iter().any(|x| x == id));
         ed.add_tag_row(&t.name, &t.color, on, false);
@@ -366,6 +386,19 @@ pub fn show(ui: &Rc<Ui>, item: Option<String>, template: &str) {
     if existing.is_none() {
         ed.title.grab_focus();
     }
+}
+
+/// Where the QR code of a Wi-Fi network comes from.
+#[derive(Clone, Copy)]
+enum WifiFrom {
+    Camera,
+    File,
+    Clipboard,
+}
+
+/// Reading a large picture takes a moment; the window stays responsive.
+async fn in_background(f: impl FnOnce() -> Result<Network, String> + Send + 'static) -> Result<Network, String> {
+    gtk::gio::spawn_blocking(f).await.unwrap_or_else(|_| Err("Cannot read this picture.".into()))
 }
 
 fn strength_note(label: &gtk::Label, value: &str) {
@@ -757,6 +790,56 @@ impl Editor {
             ed.touch();
             let public = key.public_key.clone();
             let _ = vault::session_call(&ui, move |s| s.record_generated("ssh", &public)).await;
+        });
+    }
+
+    /// Fill the form of a Wi-Fi network from a QR code.
+    fn read_wifi(self: &Rc<Self>, from: WifiFrom) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let ed = self.clone();
+        Ui::spawn(async move {
+            let found = match from {
+                WifiFrom::Camera => {
+                    let intro = "Hold a Wi-Fi QR code in front of this computer's camera. Android shows it under Settings → Internet → (network) → Share; some routers have it on a sticker.";
+                    let Some(n) = qr::scan_with(&ui, "Scan a Wi-Fi QR code", intro, wifi_reader).await else { return };
+                    Ok(n)
+                }
+                WifiFrom::File => {
+                    let fd = gtk::FileDialog::builder().title("Open a picture with a Wi-Fi QR code").modal(true).build();
+                    let filter = gtk::FileFilter::new();
+                    filter.set_name(Some("Pictures"));
+                    for suffix in ["png", "jpg", "jpeg", "webp"] {
+                        filter.add_suffix(suffix);
+                    }
+                    let filters = gtk::gio::ListStore::new::<gtk::FileFilter>();
+                    filters.append(&filter);
+                    fd.set_filters(Some(&filters));
+                    let Ok(f) = fd.open_future(Some(&ui.window)).await else { return };
+                    let Some(path) = f.path() else { return };
+                    in_background(move || wifi_in_file(&path)).await
+                }
+                // GTK converts whatever picture format was copied.
+                WifiFrom::Clipboard => match ui.window.clipboard().read_texture_future().await {
+                    Ok(Some(t)) => {
+                        let png = t.save_to_png_bytes();
+                        in_background(move || wifi_in_picture(&png)).await
+                    }
+                    _ => Err("There is no picture on the clipboard. Copy a screenshot first.".into()),
+                },
+            };
+            let net = match found {
+                Ok(n) => n,
+                Err(e) => return ed.fail(&sentence(&e)),
+            };
+            for (name, v) in [("ssid", net.ssid.as_str()), ("password", net.password.as_str()), ("security", net.security.label()), ("hidden", if net.hidden { "yes" } else { "no" })] {
+                if let Some(r) = ed.row(name) {
+                    r.set(v);
+                }
+            }
+            if ed.title.text().trim().is_empty() {
+                ed.title.set_text(&net.name);
+            }
+            ed.touch();
         });
     }
 

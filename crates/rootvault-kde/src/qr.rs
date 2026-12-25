@@ -1,11 +1,10 @@
-//! QR codes for pairing without a shared store (README "2-Way QR-Code"): the modules of
-//! the animated request and answer codes for QML to draw, and reading codes with a camera.
+//! QR codes: the modules of the animated codes for pairing without a shared store (README
+//! "2-Way QR-Code") for QML to draw, and reading those and Wi-Fi codes with a camera.
 //!
 //! The camera runs through GStreamer like in the GNOME app: the chosen source (a webcam
 //! from the device monitor, or `ROOTVAULT_CAMERA_SOURCE`) → `videoconvert` → gray frames
-//! → `appsink`. Frames are decoded with `rqrr` on GStreamer's streaming thread; the
-//! parts are put together with `pairing::QrAssembler`. QML sees a small preview picture
-//! and the progress.
+//! → `appsink`. Frames are decoded on GStreamer's streaming thread and go to the scan's
+//! `rootvault_desktop::qr::Reader`. QML sees a small preview picture and the progress.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -13,7 +12,7 @@ use std::time::{Duration, Instant};
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
-use rootvault_core::pairing::QrAssembler;
+use rootvault_desktop::qr::{Reader, Step, decode_gray};
 use serde_json::{Value, json};
 
 /// The dark modules of each frame's code, row by row as "0"/"1" strings. Level L holds
@@ -31,18 +30,6 @@ pub fn modules_json(frames: &[String]) -> Value {
             })
             .collect(),
     )
-}
-
-/// The texts of the QR codes in a gray image (`stride` bytes per row).
-pub fn decode_gray(w: usize, h: usize, stride: usize, data: &[u8]) -> Vec<String> {
-    if w == 0 || h == 0 || stride < w || data.len() < stride * (h - 1) + w {
-        return Vec::new();
-    }
-    // Big frames are halved first: a code that fills part of a 1080p picture still has
-    // several pixels per module, and decoding gets about four times faster.
-    let step = if w > 1280 { 2 } else { 1 };
-    let mut img = rqrr::PreparedImage::prepare_from_greyscale(w / step, h / step, |x, y| data[y * step * stride + x * step]);
-    img.detect_grids().into_iter().filter_map(|g| g.decode().ok().map(|(_, text)| text)).collect()
 }
 
 /// A gray frame as a small BMP picture (a data URL QML can show), at most `max` pixels
@@ -83,13 +70,13 @@ fn preview(w: usize, h: usize, stride: usize, data: &[u8], max: usize) -> String
 }
 
 /// What the camera thread reports to the Qt thread.
-pub enum ScanEvent {
+pub enum ScanEvent<T> {
     /// A preview picture and the progress text ("" while no part was read).
     Frame { picture: String, progress: String },
     /// A part could not be used, or the camera stopped.
     Problem(String),
-    /// Every part was read: the whole payload.
-    Done(Vec<u8>),
+    /// The reader has what it wants.
+    Done(T),
 }
 
 /// A running camera; stops when dropped.
@@ -140,8 +127,8 @@ fn source(i: usize) -> Result<gst::Element, String> {
     d.create_element(None).map_err(|e| format!("Cannot open {}: {e}", d.display_name()))
 }
 
-/// Start camera `i`; `events` gets previews, progress and the payload once complete.
-pub fn start(i: usize, events: impl Fn(ScanEvent) + Send + Sync + 'static) -> Result<Camera, String> {
+/// Start camera `i`; `events` gets previews, progress and what `reader` was looking for.
+pub fn start<T: 'static>(i: usize, reader: Reader<T>, events: impl Fn(ScanEvent<T>) + Send + Sync + 'static) -> Result<Camera, String> {
     gst::init().map_err(|e| format!("GStreamer could not start: {e}"))?;
     let fail = |e: &dyn std::fmt::Display| format!("Cannot start the camera: {e}");
     let source = source(i)?;
@@ -150,7 +137,7 @@ pub fn start(i: usize, events: impl Fn(ScanEvent) + Send + Sync + 'static) -> Re
     let caps = gst::Caps::builder("video/x-raw").field("format", "GRAY8").build();
     let sink = gst_app::AppSink::builder().caps(&caps).max_buffers(1).drop(true).sync(false).build();
     let events = Arc::new(events);
-    let state = Arc::new(Mutex::new((QrAssembler::new(), None::<Instant>, false)));
+    let state = Arc::new(Mutex::new((reader, None::<Instant>, false, String::new())));
     let ev = events.clone();
     sink.set_callbacks(
         gst_app::AppSinkCallbacks::builder()
@@ -166,28 +153,25 @@ pub fn start(i: usize, events: impl Fn(ScanEvent) + Send + Sync + 'static) -> Re
                 let (w, h) = (w as usize, h as usize);
                 // Rows of a raw video frame are padded (to 4 bytes for GRAY8).
                 let stride = map.len() / h;
-                let texts = decode_gray(w, h, stride, &map);
+                let text = decode_gray(w, h, stride, &map);
                 let Ok(mut st) = state.lock() else { return Err(gst::FlowError::Error) };
                 if st.2 {
                     return Err(gst::FlowError::Eos);
                 }
-                for text in texts {
-                    match st.0.push(&text) {
-                        Ok(Some(payload)) => {
-                            st.2 = true;
-                            ev(ScanEvent::Done(payload));
-                            return Err(gst::FlowError::Eos);
-                        }
-                        Ok(None) => {}
-                        Err(e) => ev(ScanEvent::Problem(crate::ops::sentence(&e.to_string()))),
+                match text.map(|t| (st.0)(&t)) {
+                    Some(Ok(Step::Done(found))) => {
+                        st.2 = true;
+                        ev(ScanEvent::Done(found));
+                        return Err(gst::FlowError::Eos);
                     }
+                    Some(Ok(Step::More(progress))) => st.3 = progress,
+                    Some(Err(e)) => ev(ScanEvent::Problem(crate::ops::sentence(&e))),
+                    None => {}
                 }
                 // About eight previews a second are enough to aim the camera.
                 if st.1.is_none_or(|t| t.elapsed() >= Duration::from_millis(120)) {
                     st.1 = Some(Instant::now());
-                    let (seen, total) = st.0.progress();
-                    let progress = if seen == 0 { String::new() } else { format!("Read {seen} of {total} parts") };
-                    ev(ScanEvent::Frame { picture: preview(w, h, stride, &map, 480), progress });
+                    ev(ScanEvent::Frame { picture: preview(w, h, stride, &map, 480), progress: st.3.clone() });
                 }
                 Ok(gst::FlowSuccess::Ok)
             })
@@ -230,7 +214,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(decode_gray(side, side, side, &img), vec![frames[0].clone()]);
+        assert_eq!(decode_gray(side, side, side, &img).as_ref(), Some(&frames[0]));
         assert!(preview(side, side, side, &img, 100).starts_with("data:image/bmp;base64,"));
     }
 }

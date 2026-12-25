@@ -11,6 +11,7 @@ pub mod clipboard;
 pub mod config;
 pub mod lock_watch;
 pub mod tray;
+pub mod qr;
 pub mod wifi;
 
 pub use backend::{Backend, Core, MemberView, View};
