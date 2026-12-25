@@ -7,6 +7,8 @@
 //                                     derivation has the normal cost, as in real use
 //   bridge-check change <folder> <pw> <item> <field> <value>
 //                                     let that second device change an item and sync
+//   bridge-check tag <folder> <pw> <tag> <name> <color>
+//                                     let it give a tag another name and color, and sync
 //   bridge-check fork <folder> <pw>  let the first two devices of the vault disagree about its devices
 //   bridge-check ask <home> <store> <name>
 //                                     a new device asks to join the vault in a folder; prints its code
@@ -18,6 +20,8 @@
 //   bridge-check serve <folder>       be a Nextcloud server on this computer until the input ends;
 //                                     prints its address (user alice, app password apppw)
 //   bridge-check scan <pid> <text>    how often a running program has the text in its memory
+//   bridge-check memory               print how much memory an unlock and 20 locks leave in use
+//                                     (takes six minutes)
 
 using System.Diagnostics;
 using Rootvault.Core;
@@ -88,6 +92,11 @@ internal static class Program
         var temp = Directory.CreateTempSubdirectory("rootvault-bridge-check-").FullName;
         try
         {
+            if (args is ["memory"])
+            {
+                MemoryUse.Measure(temp).Wait();
+                return 0;
+            }
             // First: only a process without windows can change its window station.
             ClipboardCheck.Run(Check);
             IdleCheck.Run(Check);
