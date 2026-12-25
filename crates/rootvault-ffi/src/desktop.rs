@@ -2,12 +2,14 @@
 //! that nothing of it is in the Android app or its bindings.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use rootvault_core::gui_settings::GuiSettings;
+use rootvault_core::model::Item;
 use rootvault_core::{Home, gc, harden, hlc};
 
-use crate::{Engine, R, tag_names};
+use crate::{Draft, DraftChanges, Engine, R, tag_names};
 
 /// Overwrites all memory the library frees. The bridge moves every value through buffers it
 /// allocates here, on both ways, and knows nothing about which of them are secret.
@@ -87,8 +89,35 @@ pub fn remove_registry_entries() -> bool {
     harden::exclude_from_reports(false)
 }
 
+/// A tag that is made together with an item.
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct NewTag {
+    pub name: String,
+    /// A palette name or `#rrggbb`.
+    pub color: String,
+}
+
 #[uniffi::export]
 impl Engine {
+    /// `save_item` and `save_item_changes` in one, with the colors the form chose for the tags
+    /// it makes. A tag that is there by then keeps its color.
+    pub fn save_form(&self, draft: Draft, changes: Option<DraftChanges>, new_tags: Vec<NewTag>) -> R<String> {
+        self.apply_item_draft(draft, changes, new_tags.into_iter().map(|t| (t.name, t.color)).collect())
+    }
+
+    /// The ids of the tags of every item that has some, ordered by name.
+    pub fn item_tags(&self) -> R<HashMap<String, Vec<String>>> {
+        self.call(|c| {
+            let st = c.state()?;
+            let tags = |i: &Item| {
+                let mut v: Vec<(String, String)> = i.tags.val.iter().filter_map(|id| Some((st.tag_name(id)?.to_lowercase(), id.clone()))).collect();
+                v.sort();
+                v.into_iter().map(|(_, id)| id).collect::<Vec<_>>()
+            };
+            Ok(st.items.iter().map(|(id, i)| (id.clone(), tags(i))).filter(|(_, t)| !t.is_empty()).collect())
+        })?
+    }
+
     /// Delete an item in the trash for good, on every device.
     pub fn purge_item(&self, id: String) -> R<()> {
         self.call(move |c| Ok(c.session()?.edit(|st, _| st.purge_item(&id))?))?
@@ -112,7 +141,10 @@ impl Engine {
                 for (key, f) in &i.fields {
                     (key, f.hlc, f.hist.len()).hash(&mut h);
                 }
-                // These change without the item: renamed tags and types, the days left.
+                for tag in &i.tags.val {
+                    st.tags.get(tag).and_then(|t| t.val.as_ref()).map(|t| &t.color).hash(&mut h);
+                }
+                // These change without the item: renamed and recolored tags, renamed types, the days left.
                 (tag_names(st, i), st.template_name(&i.template), gc::trash_days_left(i, hlc::now_millis())).hash(&mut h);
                 h.finish()
             }))
@@ -183,6 +215,9 @@ mod tests {
         let tag = e.tags().unwrap()[0].clone();
         e.update_tag(tag.id, "Office".into(), tag.color).unwrap();
         changed("the name of a tag");
+        let tag = e.tags().unwrap()[0].clone();
+        e.update_tag(tag.id, tag.name, "#123abc".into()).unwrap();
+        changed("the color of a tag");
         e.set_archived(id.clone(), true).unwrap();
         changed("the archive");
         e.set_field(other, "password".into(), "two".into()).unwrap();
@@ -191,6 +226,32 @@ mod tests {
         e.delete_item(id.clone()).unwrap();
         e.purge_item(id.clone()).unwrap();
         assert_eq!(e.item_mark(id).unwrap(), None);
+    }
+
+    #[test]
+    fn new_tags_get_the_color_of_the_form() {
+        let dir = tempfile::tempdir().unwrap();
+        let (e, _) = vault(dir.path());
+        let draft = |item: Option<String>, tags: &[&str]| Draft {
+            item,
+            template: "login".into(),
+            title: "Mail".into(),
+            fields: vec![],
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+        };
+        let new = |name: &str, color: &str| NewTag { name: name.into(), color: color.into() };
+        let color = |name: &str| e.tags().unwrap().into_iter().find(|t| t.name == name).map(|t| t.color);
+        let id = e.save_form(draft(None, &["Zoo", "Bank"]), None, vec![new("Zoo", "#123abc"), new("Bank", "pink"), new("Not chosen", "red")]).unwrap();
+        assert_eq!((color("Zoo").as_deref(), color("Bank").as_deref(), color("Not chosen")), (Some("#123abc"), Some("pink"), None));
+        let changes = || DraftChanges { original_title: "Mail".into(), removed_fields: vec![], added_tag_ids: vec![], removed_tag_ids: vec![] };
+        e.save_form(draft(Some(id.clone()), &["Work", "bank"]), Some(changes()), vec![new("Work", "teal"), new("bank", "red")]).unwrap();
+        assert_eq!((color("Work").as_deref(), color("Bank").as_deref()), (Some("teal"), Some("pink")), "a tag that is there keeps its color");
+        assert!(e.save_form(draft(Some(id.clone()), &["Odd"]), Some(changes()), vec![new("Odd", "no color")]).is_err());
+
+        let ids = |names: &[&str]| -> Vec<String> { names.iter().map(|n| e.tags().unwrap().into_iter().find(|t| t.name == *n).unwrap().id).collect() };
+        assert_eq!(e.item_tags().unwrap().get(&id), Some(&ids(&["Bank", "Work", "Zoo"])));
+        e.remove_tag(ids(&["Bank"]).remove(0)).unwrap();
+        assert_eq!(e.item_tags().unwrap().get(&id), Some(&ids(&["Work", "Zoo"])));
     }
 
     #[test]

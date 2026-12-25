@@ -13,7 +13,7 @@ use rootvault_core::audit;
 use rootvault_core::export;
 use rootvault_core::crypto::KdfProfile;
 use rootvault_core::flows::{self, AddVault, Added, DraftValue, FoundStore, ItemDraft, UnlockChoice};
-use rootvault_core::model::{FieldKind, Item, VaultState};
+use rootvault_core::model::{FieldKind, Item, VaultState, eq_fold};
 use rootvault_core::store::StoreSpec;
 use rootvault_core::tpm::{self, Sealer, TpmBlob};
 use rootvault_core::vault::{self as core_vault, ForkChoice, Status, UnlockLink};
@@ -1575,9 +1575,10 @@ impl Engine {
         }
     }
 
-    fn apply_item_draft(&self, draft: Draft, changes: Option<DraftChanges>) -> R<String> {
+    fn apply_item_draft(&self, draft: Draft, changes: Option<DraftChanges>, new_tags: Vec<(String, String)>) -> R<String> {
         self.call(move |c| {
             let mut d = item_draft(draft);
+            d.new_tags = new_tags;
             let s = c.session()?;
             let id = s.edit(|st, clk| {
                 let Some(changes) = changes else {
@@ -1585,6 +1586,7 @@ impl Engine {
                 };
                 d.removed = changes.removed_fields;
                 let new_tag_names = std::mem::take(&mut d.tags);
+                let colors = std::mem::take(&mut d.new_tags);
                 let id = st.save_draft_changes(clk, &d, &changes.original_title, &[], &[])?;
                 if changes.added_tag_ids.is_empty() && changes.removed_tag_ids.is_empty() && new_tag_names.is_empty() {
                     return Ok(id);
@@ -1595,7 +1597,10 @@ impl Engine {
                 for name in new_tag_names {
                     let tag = match st.tag_by_name(&name) {
                         Some(tag) => tag.to_string(),
-                        None => st.add_tag(clk, &name, st.next_tag_color())?,
+                        None => {
+                            let color = colors.iter().find(|(n, _)| eq_fold(n, &name)).map_or(st.next_tag_color(), |(_, color)| color);
+                            st.add_tag(clk, &name, color)?
+                        }
                     };
                     tags.push(tag);
                 }
@@ -2174,12 +2179,12 @@ impl Engine {
 
     /// Create or update an item. Returns its id.
     pub fn save_item(&self, draft: Draft) -> R<String> {
-        self.apply_item_draft(draft, None)
+        self.apply_item_draft(draft, None, Vec::new())
     }
 
     /// Save a form's explicit changes against the latest local item state.
     pub fn save_item_changes(&self, draft: Draft, changes: DraftChanges) -> R<String> {
-        self.apply_item_draft(draft, Some(changes))
+        self.apply_item_draft(draft, Some(changes), Vec::new())
     }
 
     /// Watchtower, offline: weak, reused, old, expiring passwords and missing one-time codes.
