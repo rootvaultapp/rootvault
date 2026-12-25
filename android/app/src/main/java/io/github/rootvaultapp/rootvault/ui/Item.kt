@@ -80,6 +80,7 @@ import io.github.rootvaultapp.rootvault.core.FieldType
 import io.github.rootvaultapp.rootvault.core.FieldView
 import io.github.rootvaultapp.rootvault.core.ItemDetail
 import io.github.rootvaultapp.rootvault.core.ItemEditView
+import io.github.rootvaultapp.rootvault.core.KeyWarning
 import io.github.rootvaultapp.rootvault.core.TotpCode
 import io.github.rootvaultapp.rootvault.core.UriMatch
 import io.github.rootvaultapp.rootvault.core.EmailPrefs
@@ -294,13 +295,15 @@ fun EditScreen(c: Controller, s: Screen.Edit) {
     // The generator over the form, for one field.
     var gen by remember { mutableStateOf<Pair<String, GenKind>?>(null) }
     var replaceKey by remember { mutableStateOf(false) }
+    // The question before saving a key and a passphrase that do not fit together.
+    var keyWarning by remember(s) { mutableStateOf<Pair<KeyWarning, () -> Unit>?>(null) }
     val sshKeys = listOf("private_key", "public_key", "fingerprint")
     val formScope = rememberCoroutineScope()
     // A new Ed25519 key pair into the form's key fields, as the desktop apps do.
     fun generateSshKey() {
         formScope.launch {
             try {
-                val k = c.generateSshKey(title)
+                val k = c.generateSshKey(title, values["passphrase"].orEmpty())
                 listOf(k.privateKey, k.publicKey, k.fingerprint).zip(sshKeys).forEach { (v, key) ->
                     if (order.any { it.key == key }) values[key] = v
                 }
@@ -495,28 +498,36 @@ fun EditScreen(c: Controller, s: Screen.Edit) {
                     val opening = baseline
                     val originalValues = opening?.fields.orEmpty().associate { it.key to it.value.orEmpty() }
                     val originalTags = opening?.selectedTagIds.orEmpty()
-                    c.save(
-                        Draft(
-                            item = existing?.id,
-                            template = s.template.id,
-                            title = title,
-                            fields = order.mapNotNull { field ->
-                                val value = values[field.key].orEmpty()
-                                if (value == originalValues[field.key].orEmpty()) null
-                                else DraftField(field.key, value, if (field.new) field.kind else null)
-                            },
-                            tags = newTags.toList(),
-                        ),
-                        DraftChanges(
-                            originalTitle = opening?.title.orEmpty(),
-                            removedFields = removed.toList(),
-                            addedTagIds = selectedTags.filterNot { it in originalTags },
-                            removedTagIds = originalTags.filterNot { it in selectedTags },
-                        ),
+                    val draft = Draft(
+                        item = existing?.id,
+                        template = s.template.id,
+                        title = title,
+                        fields = order.mapNotNull { field ->
+                            val value = values[field.key].orEmpty()
+                            if (value == originalValues[field.key].orEmpty()) null
+                            else DraftField(field.key, value, if (field.new) field.kind else null)
+                        },
+                        tags = newTags.toList(),
                     )
+                    val changes = DraftChanges(
+                        originalTitle = opening?.title.orEmpty(),
+                        removedFields = removed.toList(),
+                        addedTagIds = selectedTags.filterNot { it in originalTags },
+                        removedTagIds = originalTags.filterNot { it in selectedTags },
+                    )
+                    c.save(draft, changes) { warning -> keyWarning = warning to { c.save(draft, changes) } }
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(c.busy ?: "Save") }
+        }
+        keyWarning?.let { (warning, saveAnyway) ->
+            AlertDialog(
+                onDismissRequest = { keyWarning = null },
+                title = { Text(warning.title) },
+                text = { Text(warning.message) },
+                confirmButton = { TextButton(onClick = { keyWarning = null; saveAnyway() }) { Text("Save anyway") } },
+                dismissButton = { TextButton(onClick = { keyWarning = null }) { Text("Cancel") } },
+            )
         }
         if (replaceKey) {
             AlertDialog(

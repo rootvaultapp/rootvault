@@ -25,6 +25,7 @@ import io.github.rootvaultapp.rootvault.core.Opened
 import io.github.rootvaultapp.rootvault.core.PairingCode
 import io.github.rootvaultapp.rootvault.core.JoinRequest
 import io.github.rootvaultapp.rootvault.core.Joined
+import io.github.rootvaultapp.rootvault.core.KeyWarning
 import io.github.rootvaultapp.rootvault.core.QrJoin
 import io.github.rootvaultapp.rootvault.core.SigninFile
 import io.github.rootvaultapp.rootvault.core.SecurityChange
@@ -983,8 +984,17 @@ class Controller(
         navigate(Screen.Edit(detail, t))
     }
 
-    /** Save on the phone and show the item at once; the upload runs behind it. */
-    fun save(draft: Draft, changes: DraftChanges) = run("Saving…") {
+    /**
+     * Save on the phone and show the item at once; the upload runs behind it. An SSH key and
+     * a passphrase that do not fit together go to `ask` instead (null: save anyway).
+     */
+    fun save(draft: Draft, changes: DraftChanges, ask: ((KeyWarning) -> Unit)? = null) = run("Saving…") {
+        if (ask != null) {
+            io { engine.keyWarning(draft) }?.let { warning ->
+                ask(warning)
+                return@run
+            }
+        }
         val id = io { engine.saveItemChanges(draft, changes) }
         view = localView()
         // New item: the list stays below it. Edited item: back to its detail screen.
@@ -1017,7 +1027,7 @@ class Controller(
 
     suspend fun filterChoices() = io { engine.filterChoices() }
 
-    suspend fun generateSshKey(comment: String) = io { engine.generateSshKey(comment) }
+    suspend fun generateSshKey(comment: String, passphrase: String) = io { engine.generateSshKey(comment, passphrase) }
 
     suspend fun nextTagColor() = io { engine.nextTagColor() }
 
