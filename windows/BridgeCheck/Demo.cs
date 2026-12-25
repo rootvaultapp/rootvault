@@ -95,6 +95,30 @@ internal static class Demo
         }
     }
 
+    /// <summary>A new device writes a request file. Prints its code.</summary>
+    public static void Request(string home, string name, string file)
+    {
+        using var engine = new Engine(home, false);
+        engine.Setup(false, "x");
+        var request = engine.JoinWithoutStore(name);
+        File.WriteAllBytes(file, request.Bytes);
+        Console.WriteLine(request.Code.Letters);
+    }
+
+    /// <summary>The device with this home answers a request file with a sign-in file. Prints both codes.</summary>
+    public static void Answer(string home, string password, string request, string signin)
+    {
+        using var engine = new Engine(home, false);
+        engine.Unlock(password);
+        engine.OpenVault(engine.Vaults().First().LocalId);
+        engine.Sync();
+        var bytes = File.ReadAllBytes(request);
+        Console.WriteLine(Bridge.InspectRequest(bytes).Code.Letters);
+        var answer = engine.ApproveRequestFile(bytes, password);
+        File.WriteAllBytes(signin, answer.Bytes);
+        Console.WriteLine(answer.Code.Letters);
+    }
+
     private static Engine Open(string folder, string home, string password)
     {
         var engine = new Engine(Path.Combine(folder, home), false);

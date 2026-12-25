@@ -11,6 +11,10 @@
 //   bridge-check ask <home> <store> <name>
 //                                     a new device asks to join the vault in a folder; prints its code
 //   bridge-check approve <home> <pw>  a device lets in whoever asks to join its vault
+//   bridge-check request <home> <name> <file>
+//                                     a new device writes its request file; prints its code
+//   bridge-check answer <home> <pw> <request> <signin>
+//                                     a device answers that file with a sign-in file; prints both codes
 //   bridge-check serve <folder>       be a Nextcloud server on this computer until the input ends;
 //                                     prints its address (user alice, app password apppw)
 //   bridge-check scan <pid> <text>    how often a running program has the text in its memory
@@ -52,6 +56,16 @@ internal static class Program
         if (args is ["approve", var memberHome, var memberMaster])
         {
             Demo.Approve(memberHome, memberMaster);
+            return 0;
+        }
+        if (args is ["request", var joinHome, var joinName, var requestFile])
+        {
+            Demo.Request(joinHome, joinName, requestFile);
+            return 0;
+        }
+        if (args is ["answer", var answerHome, var answerMaster, var asked, var signinFile])
+        {
+            Demo.Answer(answerHome, answerMaster, asked, signinFile);
             return 0;
         }
         if (args is ["serve", var files])
