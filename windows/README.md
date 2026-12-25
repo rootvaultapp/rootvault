@@ -14,10 +14,16 @@ What it does:
 
 Not there yet; use `rootvault-tui` or `rootvault` for it:
 
-* rename, color and delete tags, make item types of your own, Watchtower, Travel Mode
+* make item types of your own, Watchtower, Travel Mode
 * pairing with a QR code. Use the storage or the files instead
 * TPM and Windows Hello
-* the browser extension, the tray icon, Wi-Fi sync
+* the tray icon, Wi-Fi sync
+
+Built, but not tried in the window yet, only underneath it (`bridge-check` and the Rust tests):
+
+* **Tags** as chips in their color, in the list, the item, the form and the filter, and a page to add, rename, color and delete them.
+* **The browser extension** (design.md §15): on and off in the settings, allowing a browser after comparing the code, and the list of allowed browsers.
+* **SSH keys:** a new key pair is encrypted with the passphrase in the form, and the app asks before it saves a key and a passphrase that do not fit together.
 
 ## Keys
 
@@ -62,7 +68,7 @@ When `uniffi` is updated, update the generator's tag here and in `build.ps1` wit
 
 ## Uninstall
 
-Delete the folder. Before that, `rootvault-windows.exe --uninstall` removes the only thing the app leaves outside of it and the Rootvault home (`%LOCALAPPDATA%\rootvault`): the value `rootvault-windows.exe` in the registry key `HKCU\Software\Microsoft\Windows\Windows Error Reporting\ExcludedApplications`. An installer has to call it too.
+Delete the folder. Before that, `rootvault-windows.exe --uninstall` removes what the app leaves outside of it and the Rootvault home (`%LOCALAPPDATA%\rootvault`): the value `rootvault-windows.exe` in the registry key `HKCU\Software\Microsoft\Windows\Windows Error Reporting\ExcludedApplications`, and the registration for the browsers if the extension is on. An installer has to call it too.
 
 ## Test
 
@@ -73,7 +79,9 @@ powershell -ExecutionPolicy Bypass -File windows\ui-test.ps1
 powershell -ExecutionPolicy Bypass -File windows\ui-test-setup.ps1
 ```
 
-`bridge-check` tests the bridge from C#: text, errors, object lifetime, memory, callbacks from Rust threads, and the app's code for the clipboard (on a clipboard other than the user's) and the idle lock. It also changes a vault the way the app does and syncs it over a local folder with a second device: items of all types, changes on both sides, archive, trash, history, a store that is away, a lock during a sync, a rollback and a fork. And it does what the pages for setting up do: create, join and approve or reject, link, move, remove and export vaults, change the secrets, settle a fork. For WebDAV and the browser login of Nextcloud it starts a small server of its own that only this computer reaches. S3 and SFTP have no server in these tests; only the addresses, the form and the question about the key of an SFTP server are covered.
+`bridge-check` tests the bridge from C#: text, errors, object lifetime, memory, callbacks from Rust threads, and the app's code for the clipboard (on a clipboard other than the user's) and the idle lock. It also changes a vault the way the app does and syncs it over a local folder with a second device: items of all types, changes on both sides, archive, trash, history, a store that is away, a lock during a sync, a rollback and a fork. And it does what the pages for setting up do: create, join and approve or reject, link, move, remove and export vaults, change the secrets, settle a fork. It checks that the text on a tag is readable on any color, and that SSH keys fit their passphrase. For WebDAV and the browser login of Nextcloud it starts a small server of its own that only this computer reaches. S3 and SFTP have no server in these tests; only the addresses, the form and the question about the key of an SFTP server are covered.
+
+`bridge-check memory` prints how much memory the core and `VaultWorker` keep, with the key derivation at its normal cost. Measured on 2026-12-25: 18 MiB before the first unlock, 274 MiB at most while it runs, then 17, 12 after five minutes and 11 after 20 more locks and unlocks. Making a vault takes 1 GiB for a moment. The window is not part of this.
 
 `ui-test.ps1` drives the finished app through UI Automation and real key presses, with a made-up vault in a temporary folder and a second device that changes it. Four minutes of it are waiting for the idle lock (`-NoIdle` leaves that out).
 
@@ -82,17 +90,23 @@ powershell -ExecutionPolicy Bypass -File windows\ui-test-setup.ps1
 * `-Looks` also tries dark, high contrast and 150 % text. It changes these settings of Windows for a moment and puts them back.
 * With `-CrashTest`, `build.ps1` also makes an app that crashes on purpose, in `windows\out\crash-test`. The test then crashes it 12 seconds after its start and looks for traces in the event log and in the user's folder for dumps. In the seconds before that a dump is possible, see "Crash reports" below.
 
+It leaves out `--uninstall` when the app is already in use in your account, and it does not start while the browser extension is registered for you.
+
 `ui-test-setup.ps1` drives setting up, pairing, devices, security, storage, import and export, in the same way and with the same `-Shots`; `-Looks` takes each picture in dark too. It answers Windows' dialogs for files and folders as well. The browser login is left out, because it would open your browser. For its pictures it gives the temporary folder a drive letter for a moment, so that they do not show your user name. Both scripts share `ui-common.ps1`.
+
+`node tools/browser-test/run.mjs desktop` tries the browser extension with the finished app, in headless browsers with new profiles; what it needs is described at its top.
 
 ## Layout
 
 | Path | What |
 | --- | --- |
 | `Core/` | the generated bindings and `rootvault_ffi.dll` (both made by `build.ps1`, not in Git) |
-| `App/` | the app, `rootvault-windows.exe`, the name the browser's native host starts |
+| `App/` | the app, `rootvault-windows.exe`, the name the browser's native host starts. `build.ps1` puts that host, `rootvault-native-host.exe`, next to it |
 | `BridgeCheck/` | the bridge checks, and the test vault, the second device, the server and the memory search for the UI tests |
 
-`VaultWorker` is the only way from the window to the core: calls run in the background one after another, and a lock discards the results of everything started before it. Only `Sync` runs beside that queue, so that a slow store holds up nothing. What may wait for a server that does not answer before anything is set up (`VaultWorker.Aside`) does too, so that it can be given up. `VaultSync` decides when a sync runs and knows how the last one went.
+`VaultWorker` is the only way from the window to the core: calls run in the background one after another, and a lock discards the results of everything started before it. Only `Sync` runs beside that queue, so that a slow store holds up nothing. `VaultWorker.Aside` does too, for what may wait for a server before anything is set up, so that it can be given up, and for trying the passphrase of an SSH key, so that a lock does not wait for it. Requests of browsers wait in the core's own line. `VaultSync` decides when a sync runs and knows how the last one went.
+
+`BrowserConnection` switches the connection of the browser extension on and off and tells the core on every lock and unlock what a browser may get. `TagColors` picks black or white for the text on a tag, whichever has more contrast; `Tags` has the chips and the choice of a color.
 
 `MainWindow` holds what is open and when it locks, and shows one page at a time next to the pane on the left. A new page is a `UserControl`, an entry in `MainWindow.xaml` and a line in `ShowPage`. An entry is only there while it leads somewhere. What a page shows of a vault has to go on a lock, also while the page is not on screen (see `VaultPage.Forget`).
 
