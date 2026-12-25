@@ -86,7 +86,10 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="FilterText" Margin="4,0,0,0" Style="{StaticResource Note}" VerticalAlignment="Center" />
+                    <StackPanel Margin="4,0,0,0" Spacing="4" VerticalAlignment="Center">
+                        <TextBlock x:Name="FilterText" Style="{StaticResource Note}" />
+                        <local:TagChips x:Name="FilterTags" />
+                    </StackPanel>
                     <HyperlinkButton x:Name="ClearFilter" Grid.Column="1" Content="Clear" Padding="8,4" Click="OnResetFilter" AutomationProperties.Name="Clear the filters" />
                 </Grid>
                 <StackPanel x:Name="Empty" Grid.Row="2" Visibility="Collapsed">
@@ -110,6 +113,7 @@
                             <StackPanel Padding="0,8">
                                 <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
                                 <TextBlock Text="{x:Bind Subtitle}" Style="{StaticResource Note}" TextTrimming="CharacterEllipsis" />
+                                <local:TagChips Row="{x:Bind}" Margin="0,4,0,0" />
                             </StackPanel>
                         </DataTemplate>
                     </ListView.ItemTemplate>
@@ -174,6 +178,7 @@
                                 Style="{ThemeResource TitleTextBlockStyle}"
                                 TextWrapping="Wrap"
                                 AutomationProperties.HeadingLevel="Level1" />
+                            <local:TagChips x:Name="ItemTags" Large="True" Margin="0,4,0,4" />
                             <TextBlock x:Name="ItemKind" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             <InfoBar x:Name="Conflict" Severity="Informational" IsClosable="False" Message="This item was changed on two devices at the same time. The newer value was kept; the other one is in the history.">
                                 <InfoBar.ActionButton>

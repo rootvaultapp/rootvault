@@ -10,16 +10,20 @@ using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 
 namespace Rootvault.App;
 
-public sealed partial class ItemRow(ItemSummary item)
+public sealed partial class ItemRow(ItemSummary item, TagView[] tags)
 {
     public string Id => item.Id;
     public string Title => item.Title;
     public string Subtitle => (item.Subtitle.Length > 0 ? item.Subtitle : item.TemplateName) + (item.Trashed ? " · in the trash" : item.Archived ? " · in the archive" : "");
 
-    /// <summary>What screen readers say for the row.</summary>
-    public override string ToString() => $"{Title}, {Subtitle}";
+    // Not public: the XAML compiler cannot handle the records of the core.
+    internal TagView[] Tags => tags;
 
-    internal bool LooksLike(ItemRow other) => Id == other.Id && Title == other.Title && Subtitle == other.Subtitle;
+    /// <summary>What screen readers say for the row.</summary>
+    public override string ToString() => $"{Title}, {Subtitle}{(tags.Length == 0 ? "" : $", {(tags.Length == 1 ? "tag" : "tags")}: {string.Join(", ", tags.Select(t => t.Name))}")}";
+
+    internal bool LooksLike(ItemRow other) => Id == other.Id && Title == other.Title && Subtitle == other.Subtitle
+        && tags.Select(t => (t.Name, t.Color)).SequenceEqual(other.Tags.Select(t => (t.Name, t.Color)));
 }
 
 /// <summary>
@@ -75,6 +79,7 @@ internal sealed partial class VaultPage : UserControl, IPage
         {
             if (Layer.Content == null) Search.Focus(FocusState.Programmatic);
             await Find();
+            await Renew();
         };
         Unloaded += (_, _) => HideSecrets();
     }
@@ -215,8 +220,8 @@ internal sealed partial class VaultPage : UserControl, IPage
         var current = ++search;
         var query = Search.Text;
         var wanted = filter;
-        if (await Try(engine => Tuple.Create(engine.FindItems(query, wanted), engine.FilterChoices())) is not { } result || current != search) return;
-        (found, choices) = result;
+        if (await Try(engine => Tuple.Create(engine.FindItems(query, wanted), engine.FilterChoices(), engine.ItemTags())) is not { } result || current != search) return;
+        (found, choices, var tagged) = result;
         // A tag or type that is gone would hide everything without a way to pick it off.
         var tags = wanted.Tags.Where(id => choices.Tags.Any(t => t.Id == id)).ToArray();
         var types = wanted.Types.Where(id => choices.Types.Any(t => t.Id == id)).ToArray();
@@ -227,7 +232,7 @@ internal sealed partial class VaultPage : UserControl, IPage
         }
         ShowFilter();
 
-        var rows = found.Items.Select(i => new ItemRow(i)).ToList();
+        var rows = found.Items.Select(i => new ItemRow(i, TagsOf(i.Id, tagged, choices.Tags))).ToList();
         filling = true;
         // A list that is the same stays, with its place and the focus: a sync comes every 30 seconds.
         if (Items.ItemsSource is not List<ItemRow> old || old.Count != rows.Count || !old.Zip(rows).All(p => p.First.LooksLike(p.Second)))
@@ -258,6 +263,10 @@ internal sealed partial class VaultPage : UserControl, IPage
         Announce(Nothing);
     }
 
+    /// <summary>With their colors, which an item does not tell.</summary>
+    private static TagView[] TagsOf(string item, Dictionary<string, string[]> tagged, TagView[] all) =>
+        tagged.TryGetValue(item, out var ids) ? [.. ids.Select(id => Array.Find(all, t => t.Id == id)).OfType<TagView>()] : [];
+
     private async void OnShowElsewhere(object sender, RoutedEventArgs e)
     {
         if (found == null) return;
@@ -274,6 +283,13 @@ internal sealed partial class VaultPage : UserControl, IPage
 
     private static bool IsDefault(ItemFilterSpec f) => f is { Active: true, Archived: false, Trash: false, Tags.Length: 0, Types.Length: 0 };
 
+    /// <summary>All items with a tag, for the page of the tags.</summary>
+    internal void ShowTag(string id)
+    {
+        Search.Text = "";
+        filter = new(true, true, false, [id], [], false);
+    }
+
     private Task SetFilter(ItemFilterSpec changed)
     {
         filter = changed;
@@ -284,18 +300,18 @@ internal sealed partial class VaultPage : UserControl, IPage
     {
         (ShowActive.IsChecked, ShowArchive.IsChecked, ShowTrash.IsChecked) = (filter.Active, filter.Archived, filter.Trash);
         TagMode.SelectedIndex = filter.AllTags ? 1 : 0;
-        FillChoices(TagChoices, choices.Tags.Select(t => (t.Id, t.Name)), filter.Tags, picked => filter with { Tags = picked });
-        FillChoices(TypeChoices, choices.Types.Select(t => (t.Id, t.Name)), filter.Types, picked => filter with { Types = picked });
+        FillChoices(TagChoices, choices.Tags.Select(t => (t.Id, t.Name, (FrameworkElement)new TagChip(t.Name, t.Color))), filter.Tags, picked => filter with { Tags = picked });
+        FillChoices(TypeChoices, choices.Types.Select(t => (t.Id, t.Name, (FrameworkElement)Ui.Text(t.Name))), filter.Types, picked => filter with { Types = picked });
         TagFilter.Visibility = Shown(choices.Tags.Length > 0);
         TypeFilter.Visibility = Shown(choices.Types.Length > 0);
     }
 
-    private void FillChoices(StackPanel panel, IEnumerable<(string Id, string Name)> all, string[] picked, Func<string[], ItemFilterSpec> change)
+    private void FillChoices(StackPanel panel, IEnumerable<(string Id, string Name, FrameworkElement Look)> all, string[] picked, Func<string[], ItemFilterSpec> change)
     {
         panel.Children.Clear();
-        foreach (var (id, name) in all)
+        foreach (var (id, name, look) in all)
         {
-            var box = new CheckBox { Content = new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap }, Tag = id, IsChecked = picked.Contains(id) };
+            var box = new CheckBox { Content = look, Tag = id, IsChecked = picked.Contains(id) };
             AutomationProperties.SetName(box, name);
             box.Click += async (_, _) => await SetFilter(change([.. panel.Children.OfType<CheckBox>().Where(b => b.IsChecked == true).Select(b => (string)b.Tag)]));
             panel.Children.Add(box);
@@ -331,10 +347,16 @@ internal sealed partial class VaultPage : UserControl, IPage
         string[] parts =
         [
             states.Length is 0 or 3 ? "Everything" : string.Join(", ", states),
-            string.Join(filter.AllTags ? " and " : " or ", choices.Tags.Where(t => filter.Tags.Contains(t.Id)).Select(t => t.Name)),
             string.Join(" or ", choices.Types.Where(t => filter.Types.Contains(t.Id)).Select(t => t.Name)),
         ];
-        FilterText.Text = $"Showing: {string.Join(" · ", parts.Where(p => p.Length > 0))}";
+        FilterTags.Tags = [.. choices.Tags.Where(t => filter.Tags.Contains(t.Id))];
+        var tagged = FilterTags.Tags.Length switch
+        {
+            0 => "",
+            1 => ", with the tag",
+            _ => filter.AllTags ? ", with all of these tags" : ", with any of these tags",
+        };
+        FilterText.Text = $"Showing: {string.Join(" · ", parts.Where(p => p.Length > 0))}{tagged}";
     }
 
     // ---- the item
@@ -350,16 +372,17 @@ internal sealed partial class VaultPage : UserControl, IPage
     private async Task Open(string id)
     {
         shown = id;
-        if (await Try(engine => Tuple.Create(engine.Item(id), engine.ItemMark(id))) is not { } result || shown != id) return;
+        if (await Try(engine => Tuple.Create(engine.Item(id), engine.ItemMark(id), engine.ItemTags(), engine.Tags())) is not { } result || shown != id) return;
         var same = item?.Id == id;
-        (item, mark) = result;
+        (item, mark, var tagged, var tags) = result;
         ItemTitle.Text = item.Title;
+        ItemTags.Tags = TagsOf(id, tagged, tags);
         ItemKind.Text = string.Join(" · ", new[]
         {
             item.TemplateName,
             item.Archived ? "in the archive" : "",
             item.TrashNote == null ? "" : $"in the trash, deleted for good {item.TrashNote}",
-        }.Concat(item.Tags).Where(s => s.Length > 0));
+        }.Where(s => s.Length > 0));
         Fields.Show(item.Fields.Select(f => new FieldRow(f.Key, f.Label, f.Kind, f.Sensitive ? null : f.Value ?? "", Fetch, CopyValue)));
         ShowActions();
         if (!same) Scroller.ChangeView(null, 0, null, true);
@@ -553,7 +576,11 @@ internal sealed partial class VaultPage : UserControl, IPage
         var editor = new ItemEditor(worker, dialogs, form, copy);
         editor.Leaving += async () =>
         {
-            if (await MayLeave()) FocusItem();
+            if (!await MayLeave()) return;
+            FocusItem();
+            // Tags can be changed from within the form.
+            await Find();
+            await Renew();
         };
         editor.Changed += () => sync.Start();
         editor.Saved += async id =>
@@ -670,6 +697,7 @@ internal sealed partial class VaultPage : UserControl, IPage
     {
         shown = null;
         item = null;
+        FilterTags.Tags = [];
         seconds.Stop();
         Fields.Show([]);
         ItemTitle.Text = ItemKind.Text = "";
@@ -684,6 +712,7 @@ internal sealed partial class VaultPage : UserControl, IPage
         {
             return await worker.Run(job);
         }
+        ItemTags.Tags = [];
         catch (OperationCanceledException)
         {
             return null;

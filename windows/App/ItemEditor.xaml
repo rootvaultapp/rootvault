@@ -1,7 +1,8 @@
 <UserControl
     x:Class="Rootvault.App.ItemEditor"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Rootvault.App">
     <UserControl.KeyboardAccelerators>
         <KeyboardAccelerator Key="S" Modifiers="Control" Invoked="OnSaveKey" />
         <KeyboardAccelerator Key="Enter" Modifiers="Control" Invoked="OnSaveKey" />
@@ -66,10 +67,11 @@
                         </Grid>
 
                         <TextBlock Text="Tags" Style="{StaticResource Section}" />
-                        <StackPanel x:Name="Tags" />
+                        <local:Flow x:Name="Tags" />
                         <Grid ColumnSpacing="8" Margin="0,4,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBox
@@ -79,7 +81,12 @@
                                 IsTextPredictionEnabled="False"
                                 KeyDown="OnTagNameKey"
                                 AutomationProperties.Name="Name of the new tag" />
-                            <Button x:Name="AddTag" Grid.Column="1" Content="Add" Click="OnAddTag" AutomationProperties.Name="Add the tag" />
+                            <Button x:Name="NewTagColor" Grid.Column="1" VerticalAlignment="Stretch" ToolTipService.ToolTip="Color of the new tag">
+                                <Button.Flyout>
+                                    <Flyout x:Name="NewTagColors" Placement="TopEdgeAlignedRight" />
+                                </Button.Flyout>
+                            </Button>
+                            <Button x:Name="AddTag" Grid.Column="2" Content="Add" Click="OnAddTag" AutomationProperties.Name="Add the tag" />
                         </Grid>
                     </StackPanel>
                 </Grid>

@@ -212,6 +212,44 @@ function Save-Shot([string]$Name) {
     $bitmap.Save((Join-Path $Shots "$Name.png"))
     $graphics.Dispose(); $bitmap.Dispose()
 }
+# The color the app draws at a spot, as rrggbb. The spot is relative to an element.
+function Get-Color($Element, [int]$Right, [double]$Down = 0.5) {
+    $r = New-Object Test.Win+Rect
+    [void][Test.Win]::GetWindowRect($window, [ref]$r)
+    $bitmap = New-Object System.Drawing.Bitmap(($r.Right - $r.Left), ($r.Bottom - $r.Top))
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $dc = $graphics.GetHdc()
+    [void][Test.Win]::PrintWindow($window, $dc, 2)
+    $graphics.ReleaseHdc($dc)
+    $box = $Element.Current.BoundingRectangle
+    $c = $bitmap.GetPixel([int]($box.Left - $r.Left + $Right), [int]($box.Top - $r.Top + $box.Height * $Down))
+    $graphics.Dispose(); $bitmap.Dispose()
+    '{0:x2}{1:x2}{2:x2}' -f $c.R, $c.G, $c.B
+}
+# The names of the tags in a part of the window, each with the color it is drawn on.
+function Get-Tags([string]$Part) {
+    $where = Find-Id $Part
+    if (-not $where) { return '' }
+    $chips = @($where.FindAll($scope, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like 'Tag: *' -and -not $_.Current.IsOffscreen })
+    ($chips | ForEach-Object { "$($_.Current.Name.Substring(5)) $(Get-Color $_ -4)" }) -join ', '
+}
+# The browsers find the connector through the registry of this user. A test must not leave its own
+# there, nor take away one that is registered.
+$hostKeys = 'Mozilla', 'Google\Chrome', 'Chromium', 'Microsoft\Edge' | ForEach-Object { "HKCU:\Software\$_\NativeMessagingHosts\io.github.rootvaultapp.rootvault" }
+$hostFiles = Join-Path $env:LOCALAPPDATA 'rootvault\native-messaging'
+function Assert-NoHost {
+    if (@($hostKeys | Where-Object { Test-Path $_ }).Count -or (Test-Path $hostFiles)) {
+        throw 'The browser extension is registered for this user. Switch it off in Rootvault while the test runs.'
+    }
+    $script:hostParents = @($hostKeys | ForEach-Object { Split-Path $_; Split-Path (Split-Path $_) } | Where-Object { -not (Test-Path $_) })
+}
+function Remove-Host {
+    $hostKeys | Where-Object { Test-Path $_ } | Remove-Item
+    # What the registration made on the way, unless something else is in it by now.
+    $script:hostParents | Where-Object { (Test-Path $_) -and -not (Get-ChildItem $_) -and -not (Get-Item $_).Property } | Remove-Item
+    if (Test-Path $hostFiles) { Remove-Item -Recurse $hostFiles }
+}
+
 function Send-ThemeChange { $x = [IntPtr]::Zero; [void][Test.Win]::SendMessageTimeoutW([IntPtr]0xffff, 0x1A, [IntPtr]::Zero, 'ImmersiveColorSet', 2, 1000, [ref]$x) }
 
 # Ready is the id of what is there when the first page is.

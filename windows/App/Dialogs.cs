@@ -15,6 +15,7 @@ internal sealed class Dialogs(Func<XamlRoot?> root, Action locked)
     private ContentDialog? open;
     private TaskCompletionSource? closing; // Answered, but still fading out.
     private int closed; // How often a lock took questions away.
+    private TaskCompletionSource? free; // For those who wait until no question is open.
 
     /// <summary>A question waits for its answer.</summary>
     public bool IsOpen => open != null && closing == null;
@@ -23,9 +24,10 @@ internal sealed class Dialogs(Func<XamlRoot?> root, Action locked)
     /// True for <paramref name="yes"/>, false for <paramref name="no"/>, null when the user did
     /// not decide: Cancel, Esc, a lock, or another question is open already.
     /// </summary>
-    public async Task<bool?> Ask(string title, string text, string yes, string? no = null, bool danger = false, UIElement? more = null)
+    public async Task<bool?> Ask(string title, string text, string yes, string? no = null, bool danger = false, UIElement? more = null, string close = "Cancel")
     {
         var dialog = Make(title, text, yes);
+        dialog.CloseButtonText = close;
         if (more != null) ((StackPanel)((ScrollViewer)dialog.Content).Content).Children.Add(more);
         dialog.SecondaryButtonText = no ?? "";
         // Enter must not delete anything.
@@ -146,6 +148,58 @@ internal sealed class Dialogs(Func<XamlRoot?> root, Action locked)
         return done;
     }
 
+    /// <summary>
+    /// Ask something that did not come from the user: it waits until no other question is open.
+    /// True only when the user agreed; a lock means no.
+    /// </summary>
+    public async Task<bool> AskInTurn(string title, string text, string yes, string no, UIElement more)
+    {
+        var before = closed;
+        while (open != null)
+        {
+            free ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await free.Task;
+        }
+        return before == closed && await Ask(title, text, yes, danger: true, more: more, close: no) == true;
+    }
+
+    /// <summary>
+    /// A form that stays open until <paramref name="run"/> took what it says or the user gives up.
+    /// It returns the message for the user when something is wrong.
+    /// </summary>
+    public async Task<bool> AskForm(string title, UIElement form, string yes, Func<Task<string?>> run)
+    {
+        var dialog = Make(title, "", yes);
+        var problem = Ui.Live(Ui.Text("", "Problem"));
+        problem.Name = "DialogProblem";
+        var body = (StackPanel)((ScrollViewer)dialog.Content).Content;
+        body.Children.Add(form);
+        body.Children.Add(problem);
+        dialog.DefaultButton = ContentDialogButton.Primary;
+        var (running, done) = (false, false);
+        var before = closed;
+        dialog.PrimaryButtonClick += async (_, args) =>
+        {
+            args.Cancel = true;
+            if (running) return;
+            running = true;
+            problem.Text = "";
+            var error = await run();
+            running = false;
+            if (before != closed) return;
+            if (error == null)
+            {
+                done = true;
+                dialog.Hide();
+                return;
+            }
+            problem.Text = error;
+            Ui.Announce(problem);
+        };
+        await Open(dialog);
+        return done;
+    }
+
     private static ContentDialog Make(string title, string text, string yes)
     {
         var body = new StackPanel { Spacing = 12, MinWidth = 320 };
@@ -197,6 +251,9 @@ internal sealed class Dialogs(Func<XamlRoot?> root, Action locked)
             var done = closing;
             closing = null;
             done?.SetResult();
+            var waiting = free;
+            free = null;
+            waiting?.SetResult();
         }
     }
 

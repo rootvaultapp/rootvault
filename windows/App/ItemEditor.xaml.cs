@@ -57,15 +57,18 @@ internal sealed partial class ItemEditor : UserControl
         {
             if (field.Sensitive) SecretText.Wipe(field.Value);
         }
-        foreach (var tag in form.Tags) AddTagBox(tag.Name, tag.Id, form.Opening?.SelectedTagIds.Contains(tag.Id) ?? false);
+        foreach (var tag in form.Tags) AddChoice(new TagChoice(tag.Name, tag.Color, tag.Id, form.Opening?.SelectedTagIds.Contains(tag.Id) ?? false));
+        PickColor(NextColor());
         if (fields.Any(f => f.IsUrl)) ItemName.PlaceholderText = "Empty: taken from the web address";
         NewKey.Visibility = form.TypeId == "ssh_key" ? Visibility.Visible : Visibility.Collapsed;
+        NewTagColors.Opening += OnTagColors;
+        NewTagColors.Closed += (_, _) => NewTagColors.Content = null;
         ItemName.TextChanged += (_, _) => RatePasswords();
         Loaded += (_, _) => ItemName.Focus(FocusState.Programmatic);
     }
 
     internal bool IsDirty => ItemName.Text != title || removed.Count > 0 || fields.Any(f => f.Changed)
-        || TagBoxes.Any(t => t.IsChecked == true != WasPicked(t)) || FieldName.Text.Length > 0 || TagName.Text.Length > 0;
+        || Choices.Any(t => t.Changed) || FieldName.Text.Length > 0 || TagName.Text.Length > 0;
 
     /// <summary>For the lock and for leaving the form: empty everything.</summary>
     internal void Forget()
@@ -246,19 +249,101 @@ internal sealed partial class ItemEditor : UserControl
 
     // ---- tags
 
-    private IEnumerable<CheckBox> TagBoxes => Tags.Children.OfType<CheckBox>();
-
-    /// <summary>The id of a tag of the vault; a tag that was typed here has none.</summary>
-    private static string? TagId(CheckBox box) => box.Tag as string;
-
-    private bool WasPicked(CheckBox box) => TagId(box) is { } id && (form.Opening?.SelectedTagIds.Contains(id) ?? false);
-
-    private void AddTagBox(string name, string? id, bool picked)
+    /// <summary>A tag to pick, and the button that changes it.</summary>
+    private sealed partial class TagChoice : StackPanel
     {
-        // A TextBlock of its own, because the text of a control does not wrap.
-        var box = new CheckBox { Content = new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap }, Tag = id, IsChecked = picked };
-        AutomationProperties.SetName(box, name);
-        Tags.Children.Add(box);
+        private readonly bool was;
+
+        public CheckBox Box { get; } = new() { MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
+        public Button Edit { get; } = new() { Name = "EditTag", Content = new FontIcon { Glyph = "\uE70F", FontSize = 12 }, Padding = new Thickness(6), VerticalAlignment = VerticalAlignment.Center };
+
+        /// <summary>Its id in the vault; a tag that was typed here has none.</summary>
+        public string? Id { get; }
+        public string TagName { get; private set; } = "";
+        public string Color { get; private set; } = "";
+        public bool Picked => Box.IsChecked == true;
+        public bool Changed => Picked != was;
+
+        public TagChoice(string name, string color, string? id, bool picked)
+        {
+            (Id, was) = (id, id != null && picked);
+            Box.IsChecked = picked;
+            Orientation = Orientation.Horizontal;
+            Spacing = 2;
+            Margin = new Thickness(0, 0, 10, 0);
+            Edit.Style = (Style)Application.Current.Resources["SubtleButtonStyle"];
+            Children.Add(Box);
+            Children.Add(Edit);
+            Look(name, color);
+        }
+
+        public void Look(string name, string color)
+        {
+            (TagName, Color) = (name, color);
+            Box.Content = new TagChip(name, color);
+            AutomationProperties.SetName(Box, name);
+            AutomationProperties.SetName(Edit, $"Edit the tag {name}");
+            ToolTipService.SetToolTip(Edit, "Rename or recolor");
+        }
+    }
+
+    private string newColor = "";
+
+    private IEnumerable<TagChoice> Choices => Tags.Children.OfType<TagChoice>();
+
+    private void AddChoice(TagChoice choice)
+    {
+        choice.Edit.Click += (_, _) => EditTag(choice);
+        Tags.Children.Add(choice);
+    }
+
+    /// <summary>The color of the palette the tags use least so far (gray last), as in the core.</summary>
+    private string NextColor() => TagColors.Palette.Skip(1).MinBy(c => Choices.Count(t => t.Color == c.Name)).Name;
+
+    private void PickColor(string color)
+    {
+        newColor = color;
+        NewTagColor.Content = TagColorChooser.Dot(TagColors.Of(color));
+        AutomationProperties.SetName(NewTagColor, $"Color of the new tag: {TagColorChooser.Label(color)}");
+    }
+
+    private void OnTagColors(object? sender, object e)
+    {
+        var chooser = new TagColorChooser(newColor);
+        chooser.Changed += () => PickColor(chooser.Value);
+        NewTagColors.Content = chooser;
+    }
+
+    private async void EditTag(TagChoice choice)
+    {
+        await TagDialog.Ask(dialogs, "Edit the tag", choice.TagName, choice.Color, "Save", async (name, color) =>
+        {
+            if (TagDialog.Problem(name, Choices.Where(t => t != choice).Select(t => t.TagName)) is { } wrong) return wrong;
+            if (choice.Id is { } id)
+            {
+                // A tag of the vault changes for all its items, so not only when this form is saved.
+                try
+                {
+                    await worker.Run(engine =>
+                    {
+                        engine.UpdateTag(id, name, color);
+                        return true;
+                    });
+                }
+                catch (OperationCanceledException)
+                {
+                    return null;
+                }
+                catch (RvException e)
+                {
+                    return Errors.Text(e);
+                }
+                Changed?.Invoke();
+            }
+            choice.Look(name, color);
+            return null;
+        });
+        choice.Edit.Focus(FocusState.Programmatic);
     }
 
     private void OnAddTag(object sender, RoutedEventArgs e)
@@ -267,8 +352,13 @@ internal sealed partial class ItemEditor : UserControl
         TagName.Text = "";
         TagName.Focus(FocusState.Programmatic);
         if (name.Length == 0) return;
-        if (TagBoxes.FirstOrDefault(t => Same(AutomationProperties.GetName(t), name)) is { } known) known.IsChecked = true;
-        else AddTagBox(name, null, true);
+        if (Choices.FirstOrDefault(t => Same(t.TagName, name)) is { } known)
+        {
+            known.Box.IsChecked = true;
+            return;
+        }
+        AddChoice(new TagChoice(name, newColor, null, true));
+        PickColor(NextColor());
     }
 
     private void OnTagNameKey(object sender, KeyRoutedEventArgs e)
@@ -319,7 +409,7 @@ internal sealed partial class ItemEditor : UserControl
                 Fail($"“{fields.Find(f => f.Key == broken.Name)?.Label}” contains half of a character, which cannot be saved. Enter it again.");
                 return false;
             }
-            var picked = TagBoxes.Where(t => t.IsChecked == true).ToList();
+            var picked = Choices.Where(t => t.Picked).ToList();
             var id = await worker.Run(Job(values, picked));
             Saved?.Invoke(id);
             return true;
@@ -340,21 +430,22 @@ internal sealed partial class ItemEditor : UserControl
         }
     }
 
-    private Func<Engine, string> Job(DraftField[] values, List<CheckBox> picked)
+    private Func<Engine, string> Job(DraftField[] values, List<TagChoice> picked)
     {
         // Tags go by name, except known tags of a known item.
-        string[] Names(IEnumerable<CheckBox> boxes) => [.. boxes.Select(AutomationProperties.GetName)];
-        string[] Ids(IEnumerable<CheckBox> boxes) => [.. boxes.Select(TagId).OfType<string>()];
+        string[] Names(IEnumerable<TagChoice> tags) => [.. tags.Select(t => t.TagName)];
+        string[] Ids(IEnumerable<TagChoice> tags) => [.. tags.Select(t => t.Id).OfType<string>()];
+        NewTag[] made = [.. picked.Where(t => t.Id == null).Select(t => new NewTag(t.TagName, t.Color))];
         if (form.Item == null)
         {
             var created = new Draft(null, form.TypeId, ItemName.Text, values, Names(picked));
-            return engine => engine.SaveItem(created);
+            return engine => engine.SaveForm(created, null, made);
         }
         // Only what the user changed, so that a change another device made meanwhile stays.
         var original = form.Opening!.Title;
-        var draft = new Draft(form.Item, form.TypeId, ItemName.Text == title ? original : ItemName.Text, values, Names(picked.Where(t => TagId(t) == null)));
-        var changes = new DraftChanges(original, [.. removed], Ids(picked.Where(t => !WasPicked(t))), Ids(TagBoxes.Where(t => t.IsChecked != true && WasPicked(t))));
-        return engine => engine.SaveItemChanges(draft, changes);
+        var draft = new Draft(form.Item, form.TypeId, ItemName.Text == title ? original : ItemName.Text, values, Names(picked.Where(t => t.Id == null)));
+        var changes = new DraftChanges(original, [.. removed], Ids(picked.Where(t => t.Changed)), Ids(Choices.Where(t => !t.Picked && t.Changed)));
+        return engine => engine.SaveForm(draft, changes, made);
     }
 
     private void SetBusy(bool on)

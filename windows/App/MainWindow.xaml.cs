@@ -55,6 +55,7 @@ internal sealed partial class MainWindow : Window
         handle = WindowNative.GetWindowHandle(this);
         RestoreSize();
         files = new Files(handle);
+        TagChip.Follow(AppWindow.Id);
         dialogs = new Dialogs(() => Content.XamlRoot, () => Lock());
         AddKey(VirtualKey.L, () => { if (!Locked) Lock(); });
         AddKey(VirtualKey.G, () => { if (vault != null && !dialogs.IsOpen) Leave(GeneratorItem); });
@@ -293,7 +294,7 @@ internal sealed partial class MainWindow : Window
         SetupItem.Visibility = Shown(setup != null);
         UnlockItem.Visibility = Shown(unlock != null);
         LockItem.Visibility = VaultsItem.Visibility = Shown(!Locked);
-        ItemsItem.Visibility = GeneratorItem.Visibility = DevicesItem.Visibility = SecurityItem.Visibility = VaultItem.Visibility = Shown(vault != null);
+        ItemsItem.Visibility = TagsItem.Visibility = GeneratorItem.Visibility = DevicesItem.Visibility = SecurityItem.Visibility = VaultItem.Visibility = Shown(vault != null);
         ShowBadges();
         AppTitleBar.Subtitle = vault?.VaultName ?? "";
     }
@@ -355,6 +356,7 @@ internal sealed partial class MainWindow : Window
             _ when item == VaultItem && sync != null => new VaultSettingsPage(worker, sync, dialogs, files, OnRemoved),
             _ when item == VaultsItem => given ?? NewPicker(null),
             _ when item == SettingsItem => new SettingsPage(settings, Save),
+            _ when item == TagsItem && sync != null => new TagsPage(worker, sync, dialogs, ShowTag),
             _ => new AboutPage(),
         });
     }
@@ -386,6 +388,12 @@ internal sealed partial class MainWindow : Window
         var key = new KeyboardAccelerator { Key = letter, Modifiers = VirtualKeyModifiers.Control };
         key.Invoked += (_, args) =>
         {
+    private void ShowTag(string id)
+    {
+        vault?.ShowTag(id);
+        Go(ItemsItem);
+    }
+
             args.Handled = true;
             run();
         };

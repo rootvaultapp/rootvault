@@ -48,6 +48,11 @@
                         <FontIcon Glyph="&#xE8D7;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="TagsItem" Content="Tags">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8EC;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem x:Name="GeneratorItem" Content="Generator" ToolTipService.ToolTip="Generator (Ctrl+G)">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE8B1;" />

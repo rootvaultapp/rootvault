@@ -43,6 +43,11 @@ internal static class Program
             Demo.Change(installation, master, title, field, value);
             return 0;
         }
+        if (args is ["tag", var tagged, var tagMaster, var tag, var tagName, var color])
+        {
+            Demo.ChangeTag(tagged, tagMaster, tag, tagName, color);
+            return 0;
+        }
         if (args is ["fork", var forked, var forkMaster])
         {
             Demo.Fork(forked, forkMaster);
@@ -86,6 +91,7 @@ internal static class Program
             // First: only a process without windows can change its window station.
             ClipboardCheck.Run(Check);
             IdleCheck.Run(Check);
+            TagCheck.Run(Check);
             Text(temp);
             Errors(temp);
             Lifetime(temp);

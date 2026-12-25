@@ -42,6 +42,17 @@ internal static class Demo
         if (other.Sync().SyncError is { } error) throw new InvalidOperationException(error);
     }
 
+    /// <summary>What another device does to a tag: another name and color, and a sync.</summary>
+    public static void ChangeTag(string folder, string password, string tag, string name, string color)
+    {
+        using var other = new Engine(Path.Combine(folder, "other"), false);
+        other.Unlock(password);
+        other.OpenVault(other.Vaults().Single().LocalId);
+        other.Sync();
+        other.UpdateTag(other.Tags().Single(t => t.Name == tag).Id, name, color);
+        if (other.Sync().SyncError is { } error) throw new InvalidOperationException(error);
+    }
+
     /// <summary>
     /// A fork in the vault "Personal": each device approves another new one without seeing what
     /// the other did. Only while the app does not run.

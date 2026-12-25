@@ -80,8 +80,16 @@ function Save-Pages([string]$Look) {
     Save-Shot "offline-$Look"
     Rename-Item "$store away" $store
     Press 'SyncButton'; Wait-Synced 'the sync after that'
+    Go-To 'TagsItem'; [void](Wait-For { Find-Name 'Edit the tag Work' } 'the tags')
+    Save-Shot "tags-$Look"
+    Press-Name 'Edit the tag Work'; [void](Wait-For { Find-Id 'TagNameBox' } 'the form of the tag')
+    Save-Shot "tag-$Look"
+    Answer 'Cancel'
     Go-To 'SettingsItem'; [void](Wait-For { Find-Id 'Idle' } 'the settings')
     Save-Shot "settings-$Look"
+    (Find-Id 'OtherBrowsers').GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    (Wait-For { Find-Id 'BrowserKey' } 'the box for the key' 5).SetFocus()
+    Save-Shot "browsers-$Look"
     Go-To 'AboutItem'; [void](Wait-For { Find-Name 'Licenses of the Rust libraries' } 'the about page')
     Save-Shot "about-$Look"
     Lock-App
@@ -109,6 +117,7 @@ if ($Shots) {
     [void][Test.Win]::SetThreadExecutionState([uint32]2147483650)
     Start-Sleep -Seconds 3
 }
+Assert-NoHost
 try {
     New-Item -ItemType Directory $temp | Out-Null
     & $bridgeCheck demo $temp $password | Out-Null
@@ -265,14 +274,78 @@ try {
     Set-Text (Wait-For { Find-Id 'TagName' } 'TagName' 5) 'Travel & more'
     Press 'AddTag'
     [void](Wait-For { $t = Find-Name 'Travel & more'; $t -and (Test-On $t) } 'the new tag' 5)
+    Set-Text (Find-Id 'TagName') 'Club'
+    Press 'NewTagColor'
+    Select-Element (Wait-For { Find-Name 'Pink' } 'the colors' 5)
+    [void](Wait-For { (Find-Id 'NewTagColor').Current.Name -eq 'Color of the new tag: Pink' } 'the color' 5)
+    Send-Keys '{ESC}'
+    [void](Wait-For { -not (Find-Id 'TagColors') } 'the end of the colors' 5)
+    Press 'AddTag'
+    [void](Wait-For { $t = Find-Name 'Club'; $t -and (Test-On $t) } 'the second tag' 5)
     (Wait-For { Find-Id 'ItemName' } 'ItemName' 5).SetFocus()
     Send-Keys '^s'
     [void](Wait-For { (Get-Name 'ItemTitle') -eq 'Fresh login' } 'the new item' 10)
-    Check ((Get-Name 'ItemKind') -like '*Travel & more*' -and [bool](Find-Name 'PIN, hidden')) 'Ctrl+S saves it: with a field and a tag of its own'
+    Check ([bool](Find-Name 'PIN, hidden')) 'Ctrl+S saves it, with a field of its own'
+    Check ((Get-Tags 'ItemTags') -match '^Club dc8add, Travel & more [0-9a-f]{6}$') "new tags are chips below the title, in the picked color or one that is free ($(Get-Tags 'ItemTags'))"
+    $row = @(Get-Rows 'Items' | Where-Object { $_.Current.Name -like 'Fresh login*' })[0]
+    Check ($row.Current.Name -like '*, tags: Club, Travel & more' -and (Get-Tags 'Items') -like '*Club dc8add*') 'the list shows them too, and screen readers say them'
     Press-Name 'Show Password'
     Check ([bool](Wait-For { Find-Name $made } 'the password' 5)) 'and with the generated password'
     Wait-Synced 'the sync'
     Check ($true) 'the change is synced by itself'
+
+    Write-Host 'tags'
+    Go-To 'TagsItem'
+    Press-Name 'Edit the tag Travel & more'
+    Set-Text (Wait-For { Find-Id 'TagNameBox' } 'the form of the tag' 5) 'club'
+    Press 'PrimaryButton'
+    Check ([bool](Wait-For { (Get-Name 'DialogProblem') -like '*already a tag*' } 'the message' 5)) 'two tags cannot have the same name, and the form says so'
+    Set-Text (Find-Id 'TagNameBox') 'Journeys'
+    Select-Element (Find-Name 'Custom color')
+    $hex = Wait-For { Find-Id 'HexTextBox' } 'the box for the color' 5
+    Set-Text $hex '#FFE4B5'
+    $hex.SetFocus()
+    Send-Keys '{TAB}'
+    [void](Wait-For { (Get-Tags 'Question') -eq 'Journeys ffe4b5' } 'the preview' 5)
+    Save-Shot 'tag-dialog-light'
+    Press 'PrimaryButton'
+    [void](Wait-For { -not (Find-Id 'Question') } 'the end of the form' 5)
+    Check ([bool](Wait-For { (Get-Texts) -contains 'Tag: Journeys' } 'the new name' 5)) 'a tag gets another name and a color of its own'
+    Check ([bool](Wait-For { $automation::FocusedElement.Current.Name -eq 'Edit the tag Journeys' } 'the focus' 5)) 'and the keyboard goes on from there'
+    Press 'NewTag'
+    Set-Text (Wait-For { Find-Id 'TagNameBox' } 'the form of the tag' 5) 'Unused'
+    Select-Element (Find-Name 'Gray')
+    Press 'PrimaryButton'
+    [void](Wait-For { Find-Name 'Delete the tag Unused' } 'the new tag' 5)
+    Save-Shot 'tags-light'
+    Press-Name 'Delete the tag Unused'
+    [void](Wait-For { Find-Id 'Question' } 'the question' 5)
+    Start-Sleep -Milliseconds 500
+    Send-Keys '~'
+    [void](Wait-For { -not (Find-Id 'Question') } 'the end of the question' 5)
+    Check ([bool](Find-Name 'Delete the tag Unused')) 'deleting a tag asks, and Enter alone does not delete'
+    Press-Name 'Delete the tag Unused'
+    Answer 'Delete'
+    Check ([bool](Wait-For { -not (Find-Name 'Delete the tag Unused') } 'the end of the tag' 5)) 'then it is gone'
+    Press-Name 'Show the items with the tag Journeys'
+    [void](Wait-For { @(Get-Rows 'Items').Count -eq 1 } 'the items of the tag' 5)
+    Check ((Get-Tags 'FilterTags') -eq 'Journeys ffe4b5' -and (Get-Name 'FilterText') -like '*, with the tag') 'a tag leads to its items; the filter shows it as a chip'
+    Check ((Get-Tags 'Items') -eq 'Club dc8add, Journeys ffe4b5') 'the list has the new name and color'
+    Press 'ClearFilter'
+    Open-Item 'Fresh login'
+    Check ([bool](Wait-For { (Get-Tags 'ItemTags') -eq 'Club dc8add, Journeys ffe4b5' } 'the tags' 5)) 'and so has the item'
+    & $bridgeCheck tag $temp $password 'Journeys' 'Trips' 'purple' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'the second device could not change the tag' }
+    Send-Keys '{F5}'
+    Check ([bool](Wait-For { (Get-Tags 'ItemTags') -eq 'Club dc8add, Trips 9141ac' } 'the tags' 15) -and (Get-Tags 'Items') -eq 'Club dc8add, Trips 9141ac') 'what another device does to a tag shows after the sync, in the item and in the list'
+    Press 'EditButton'
+    Press-Name 'Edit the tag Trips'
+    Set-Text (Wait-For { Find-Id 'TagNameBox' } 'the form of the tag' 5) 'Travel & more'
+    Press 'PrimaryButton'
+    [void](Wait-For { -not (Find-Id 'Question') } 'the end of the form' 5)
+    Press 'CancelButton'
+    Check ([bool](Wait-For { (Get-Tags 'ItemTags') -eq 'Club dc8add, Travel & more 9141ac' } 'the tags' 5)) 'a tag can be changed from the form of an item too'
+    Wait-Synced 'the sync'
 
     Write-Host 'second device'
     Set-Elsewhere 'Fresh login' 'username' 'from the laptop'
@@ -364,7 +437,7 @@ try {
     Send-Keys '^+f'
     Switch-Element (Wait-For { Find-Name 'Travel & more' } 'the tags' 5)
     Close-Filter
-    Check ([bool](Wait-For { @(Get-Rows 'Items').Count -eq 1 } 'one item' 5) -and (Get-Name 'FilterText') -eq 'Showing: Active · Travel & more'.Replace('·', [string][char]0xB7)) 'a tag filters the list'
+    Check ([bool](Wait-For { @(Get-Rows 'Items').Count -eq 1 } 'one item' 5) -and (Get-Name 'FilterText') -eq 'Showing: Active, with the tag' -and (Get-Tags 'FilterTags') -eq 'Travel & more 9141ac') 'a tag filters the list'
     $row = @(Get-Rows 'Items')[0]
     Select-Element $row
     [void](Wait-For { (Get-Name 'ItemTitle') -eq 'Fresh login' } 'the item' 5)
@@ -476,8 +549,13 @@ try {
     $toggle.Toggle()
     Check ([bool](Wait-For { -not (Get-Settings).lock_on_screen_lock } 'the file' 5)) 'the lock with Windows can be switched off'
     $saved = Get-Settings
-    Check ($saved.tray -and $saved.browser_extension -and $saved.width -eq 900) 'settings this app does not know yet stay in the file'
+    Check ($saved.tray -and $saved.width -eq 900) 'settings this app does not know yet stay in the file'
     Save-Shot 'settings-light'
+    Check ((Get-Name 'BrowserStatus') -like 'On.*' -and @($hostKeys | Where-Object { Test-Path $_ }).Count -eq 4) 'with the browser extension on, the browsers know the connector'
+    $hostFile = Get-Content (Join-Path $hostFiles 'chromium.json') -Raw | ConvertFrom-Json
+    Check ($hostFile.path -eq (Join-Path (Split-Path (Resolve-Path $App)) 'rootvault-native-host.exe')) 'the one next to the app'
+    Switch-Element (Find-Id 'BrowserExtension')
+    Check ([bool](Wait-For { -not (Get-Settings).browser_extension -and @($hostKeys | Where-Object { Test-Path $_ }).Count -eq 0 } 'the end of the registration' 5)) 'switched off, it is registered no more'
     # What Windows sends when the user locks the computer (WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK).
     [void][Test.Win]::PostMessageW($window, 0x2B1, [IntPtr]7, [IntPtr]::Zero)
     Start-Sleep -Seconds 1
@@ -676,6 +754,7 @@ try {
     if ($null -ne $contrast -and [Test.Win]::Contrast($null) -ne $contrast) { [void][Test.Win]::Contrast($contrast) }
     if ($null -ne $textScale) { Set-ItemProperty $access TextScaleFactor $textScale -Type DWord }
     if ($process -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+    Remove-Host
     Remove-Item -Recurse -Force $temp -ErrorAction SilentlyContinue
 }
 if ($failures) { Write-Host "$failures check(s) failed"; exit 1 }
