@@ -103,6 +103,40 @@ impl StoreKind {
     }
 }
 
+/// The `sftp://` address of form values. An empty `port` is 22; a `folder` without a leading
+/// `/` starts in the login directory.
+pub fn sftp_address(server: &str, port: &str, user: &str, folder: &str) -> Result<String> {
+    let (server, port, user) = (server.trim(), port.trim(), user.trim());
+    let server = server.strip_prefix("sftp://").unwrap_or(server).trim_end_matches('/');
+    if server.is_empty() {
+        return Err(Error::invalid("enter the SSH server"));
+    }
+    let host = if server.matches(':').count() > 1 && !server.starts_with('[') { format!("[{server}]") } else { server.to_string() };
+    let bad = |e: &dyn std::fmt::Display| Error::invalid(format!("invalid SSH server: {e}"));
+    let mut url = url::Url::parse(&format!("sftp://{host}/")).map_err(|e| bad(&e))?;
+    if !port.is_empty() {
+        let port: u16 = port.parse().ok().filter(|p| *p > 0).ok_or_else(|| Error::invalid("the port is a number from 1 to 65535"))?;
+        url.set_port(Some(port).filter(|p| *p != 22)).map_err(|()| bad(&"port"))?;
+    }
+    if !user.is_empty() {
+        url.set_username(user).map_err(|()| bad(&"user name"))?;
+    }
+    let folder = folder.trim();
+    let parts: Vec<&str> = folder.split('/').filter(|p| !p.is_empty()).collect();
+    if parts.is_empty() {
+        return Err(Error::invalid("choose a folder for the vault store"));
+    }
+    {
+        let mut path = url.path_segments_mut().map_err(|()| bad(&"folder"))?;
+        path.clear();
+        if !folder.starts_with('/') {
+            path.push("~");
+        }
+        path.extend(parts);
+    }
+    Ok(url.into())
+}
+
 fn is_loopback(host: &url::Host<&str>) -> bool {
     match host {
         url::Host::Domain(d) => d.eq_ignore_ascii_case("localhost"),
@@ -364,6 +398,22 @@ impl TryFrom<&Path> for StoreSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sftp_form() {
+        let address = |server, port, user, folder| sftp_address(server, port, user, folder).ok();
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(address(" nas.example.org ", "", "alice", "Sync/Root vault"), some("sftp://alice@nas.example.org/~/Sync/Root%20vault"));
+        assert_eq!(address("nas.example.org", "2222", "", "/srv/vault/"), some("sftp://nas.example.org:2222/srv/vault"));
+        assert_eq!(address("2001:db8::1", "22", "a@b", "v"), some("sftp://a%40b@[2001:db8::1]/~/v"));
+        for s in ["sftp://alice@nas.example.org/~/Sync/Root%20vault", "sftp://a%40b@[2001:db8::1]/~/v", "sftp://x/~/50%25"] {
+            assert_eq!(canon(s), s);
+        }
+        assert_eq!(address("x", "", "", "50%"), some("sftp://x/~/50%25"));
+        for (server, port, folder) in [("", "", "v"), ("x", "0", "v"), ("x", "70000", "v"), ("x", "ssh", "v"), ("x", "", ""), ("x", "", "/"), ("a b", "", "v")] {
+            assert_eq!(address(server, port, "", folder), None, "{server} {port} {folder}");
+        }
+    }
 
     fn canon(s: &str) -> String {
         Locator::parse(s).unwrap().to_locator_string()

@@ -23,6 +23,8 @@ use zeroize::Zeroizing;
 #[cfg(windows)]
 mod desktop;
 mod generator;
+#[cfg(windows)]
+mod setup;
 mod tls;
 
 uniffi::setup_scaffolding!();
@@ -70,6 +72,22 @@ impl From<uniffi::UnexpectedUniFFICallbackError> for RvError {
 }
 
 type R<T> = std::result::Result<T, RvError>;
+
+/// What the texts call the device they are shown on.
+#[cfg(not(windows))]
+const DEVICE: &str = "phone";
+#[cfg(windows)]
+const DEVICE: &str = "computer";
+
+fn holds_a_vault() -> RvError {
+    RvError::Invalid {
+        msg: format!("This place already holds a vault, so no new one can be created in it. To use that vault on this {DEVICE}, join it instead."),
+    }
+}
+
+fn holds_no_vault() -> RvError {
+    invalid("There is no vault here yet. Pick the place the vault's other devices use, or create a new vault.")
+}
 
 fn invalid(msg: &str) -> RvError {
     RvError::Invalid { msg: msg.into() }
@@ -828,6 +846,12 @@ pub struct ExportResult {
     pub formula_cells: u32,
 }
 
+/// `<vault>-<date>.<extension>`, with nothing in it that a file system refuses.
+fn export_file_name(vault: &str, kind: ExportKind, date: &str) -> String {
+    let safe: String = vault.chars().map(|ch| if ch.is_alphanumeric() || ch == '-' || ch == '_' || ch == ' ' { ch } else { '-' }).collect();
+    format!("{}-{date}.{}", safe.trim(), export::ExportFormat::from(kind).extension())
+}
+
 /// What to do before a trip in Travel Mode (design.md §6), one line each.
 #[uniffi::export]
 pub fn travel_checklist() -> Vec<String> {
@@ -1024,6 +1048,9 @@ struct Core {
     pending_copy: Option<(String, StoreSpec)>,
     /// A checked sign-in file, waiting for the user to compare its code.
     pending_signin: Option<core_vault::PendingSignin>,
+    /// The keystore was made in this run and not locked since, see `Engine::undo_setup`.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fresh: bool,
 }
 
 /// A store location in words a phone user recognises: a folder chosen with the system
@@ -1037,7 +1064,7 @@ pub fn friendly_location(locator: &str) -> String {
     let (volume, path) = id.split_once(':').unwrap_or(("", id.as_str()));
     let path = if path.is_empty() { "the main folder".to_string() } else { format!("the folder {path}") };
     match volume {
-        "primary" | "home" | "" => format!("{path} on this phone"),
+        "primary" | "home" | "" => format!("{path} on this {DEVICE}"),
         _ => format!("{path} on the USB stick or memory card"),
     }
 }
@@ -1073,6 +1100,7 @@ impl Core {
         self.app = None;
         self.unlock = None;
         self.sync_error = None;
+        self.fresh = false;
     }
 
     fn app(&mut self) -> R<&mut App> {
@@ -1184,9 +1212,9 @@ impl Core {
                 self.set_session(Some(s));
                 self.sync_error = None;
                 let notice = if v.name.is_empty() {
-                    "This phone already uses this vault. It was opened.".to_string()
+                    format!("This {DEVICE} already uses this vault. It was opened.")
                 } else {
-                    format!("This phone already uses “{}”. It was opened.", v.name)
+                    format!("This {DEVICE} already uses “{}”. It was opened.", v.name)
                 };
                 self.opened_with(notice).map(Some)
             }
@@ -1199,12 +1227,8 @@ impl Core {
                 self.pending_copy = Some((v.local_id.clone(), store.clone()));
                 Ok(Some(Opened::Copy { name: v.name, old_location: nice, message }))
             }
-            FoundStore::Joinable if !joining => Err(invalid(
-                "This place already holds a vault, so no new one can be created in it. To use that vault on this phone, join it instead.",
-            )),
-            FoundStore::Empty if joining => Err(invalid(
-                "There is no vault here yet. Pick the place the vault's other devices use, or create a new vault.",
-            )),
+            FoundStore::Joinable if !joining => Err(holds_a_vault()),
+            FoundStore::Empty if joining => Err(holds_no_vault()),
             _ => Ok(None),
         }
     }
@@ -1251,6 +1275,32 @@ impl Core {
         self.set_session(Some(s));
         self.sync_error = None;
         self.opened_local()
+    }
+
+    /// The content of an export file, after checking the master password.
+    fn export(&mut self, master: String, query: &str, tag: Option<&str>, kind: ExportKind, passphrase: Option<String>) -> R<(Zeroizing<Vec<u8>>, export::ExportReport)> {
+        let master = Zeroizing::new(master);
+        let passphrase = passphrase.map(Zeroizing::new);
+        let s = self.session()?;
+        s.verify_master_password(master.as_bytes())?;
+        if kind == ExportKind::Encrypted && passphrase.as_ref().is_none_or(|p| p.is_empty()) {
+            return Err(invalid("choose a passphrase for the file"));
+        }
+        Ok(s.export(query, tag, kind.into(), passphrase.as_ref().map(|p| p.as_bytes()))?)
+    }
+
+    fn import(&mut self, bytes: &[u8], passphrase: Option<String>) -> R<String> {
+        let passphrase = passphrase.map(Zeroizing::new);
+        let (file, source) = export::read(bytes, passphrase.as_ref().map(|p| p.as_bytes()))?;
+        let r = self.session()?.import(&file)?;
+        let mut msg = format!("Read {} item(s) from a {}. Added {}; skipped {} already in the vault.", file.items.len(), source.name(), r.added, r.duplicates);
+        if r.new_tags + r.new_types > 0 {
+            msg.push_str(&format!(" New: {} tag(s), {} item type(s).", r.new_tags, r.new_types));
+        }
+        if r.adjusted > 0 {
+            msg.push_str(&format!(" {} value(s) could not be stored as given and were kept as text.", r.adjusted));
+        }
+        Ok(msg)
     }
 
     /// Finish linking once the joined vault and the typed unlock secret are both available.
@@ -1538,7 +1588,7 @@ impl Engine {
         let home = Home::new(home_dir);
         let profile = if fast_kdf { KdfProfile::insecure_test() } else { KdfProfile::standard() };
         let (tx, rx) = mpsc::channel::<Job>();
-        let core = Core { home: home.clone(), profile, app: None, session: None, unlock: None, sync_error: None, sync_offline: false, pending_copy: None, pending_signin: None };
+        let core = Core { home: home.clone(), profile, app: None, session: None, unlock: None, sync_error: None, sync_offline: false, pending_copy: None, pending_signin: None, fresh: false };
         thread::Builder::new()
             .name("rootvault-core".into())
             // ML-DSA keeps large values on the stack.
@@ -1589,6 +1639,7 @@ impl Engine {
             let app = flows::setup(&c.home, c.profile, choice, secret.as_bytes(), tpm::has_platform_sealer())?;
             c.app = Some(app);
             c.unlock = Some(Zeroizing::new(secret));
+            c.fresh = true;
             Ok(())
         })?
     }
@@ -1881,7 +1932,7 @@ impl Engine {
     pub fn relocate_folder(&self, location: String) -> R<VaultView> {
         let location = location.trim().to_string();
         if !location.starts_with("content://") {
-            return Err(invalid("Choose a folder on this phone."));
+            return Err(invalid(&format!("Choose a folder on this {DEVICE}.")));
         }
         let spec = StoreSpec::parse(&location, None)?;
         self.call(move |c| {
@@ -2115,23 +2166,13 @@ impl Engine {
     /// because the file carries every password. `passphrase` seals an encrypted export.
     pub fn export(&self, master: String, query: String, tag: Option<String>, kind: ExportKind, passphrase: Option<String>, date: String) -> R<ExportResult> {
         self.call(move |c| {
-            let master = Zeroizing::new(master);
-            let passphrase = passphrase.map(Zeroizing::new);
-            let s = c.session()?;
-            let name = s.name().to_string();
-            s.verify_master_password(master.as_bytes())?;
-            if kind == ExportKind::Encrypted && passphrase.as_ref().is_none_or(|p| p.is_empty()) {
-                return Err(invalid("choose a passphrase for the file"));
-            }
-            let fmt: export::ExportFormat = kind.into();
-            let (bytes, r) = s.export(&query, tag.as_deref(), fmt, passphrase.as_ref().map(|p| p.as_bytes()))?;
+            let file_name = export_file_name(c.session()?.name(), kind, &date);
+            let (bytes, r) = c.export(master, &query, tag.as_deref(), kind, passphrase)?;
             let mime = match kind {
                 ExportKind::Encrypted => "application/octet-stream",
                 ExportKind::Json => "application/json",
                 ExportKind::Csv => "text/csv",
             };
-            let safe: String = name.chars().map(|ch| if ch.is_alphanumeric() || ch == '-' || ch == '_' || ch == ' ' { ch } else { '-' }).collect();
-            let file_name = format!("{}-{date}.{}", safe.trim(), fmt.extension());
             Ok(ExportResult {
                 bytes: bytes.to_vec(),
                 file_name,
@@ -2146,20 +2187,7 @@ impl Engine {
     /// Import a file (Rootvault JSON or container, Bitwarden, KeePass; recognized from the
     /// content) as one edit. Returns a summary for the user.
     pub fn import_file(&self, bytes: Vec<u8>, passphrase: Option<String>) -> R<String> {
-        self.call(move |c| {
-            let bytes = Zeroizing::new(bytes);
-            let passphrase = passphrase.map(Zeroizing::new);
-            let (file, source) = export::read(&bytes, passphrase.as_ref().map(|p| p.as_bytes()))?;
-            let r = c.session()?.import(&file)?;
-            let mut msg = format!("Read {} item(s) from a {}. Added {}; skipped {} already in the vault.", file.items.len(), source.name(), r.added, r.duplicates);
-            if r.new_tags + r.new_types > 0 {
-                msg.push_str(&format!(" New: {} tag(s), {} item type(s).", r.new_tags, r.new_types));
-            }
-            if r.adjusted > 0 {
-                msg.push_str(&format!(" {} value(s) could not be stored as given and were kept as text.", r.adjusted));
-            }
-            Ok(msg)
-        })?
+        self.call(move |c| c.import(&Zeroizing::new(bytes), passphrase))?
     }
 
     /// Travel Mode for the open vault (design.md §6): checks the master password, keeps a

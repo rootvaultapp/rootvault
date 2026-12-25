@@ -523,7 +523,7 @@ fn a_moved_folder_is_chosen_again() {
 #[test]
 fn friendly_locations() {
     let t = "content://com.android.externalstorage.documents/tree/";
-    assert_eq!(friendly_location(&format!("{t}primary%3ASync%2FRootvault")), "the folder Sync/Rootvault on this phone");
+    assert_eq!(friendly_location(&format!("{t}primary%3ASync%2FRootvault")), format!("the folder Sync/Rootvault on this {DEVICE}"));
     assert_eq!(friendly_location(&format!("{t}8AAF-12FB%3ARootvault")), "the folder Rootvault on the USB stick or memory card");
     assert_eq!(friendly_location(&format!("{t}8AAF-12FB%3A")), "the main folder on the USB stick or memory card");
     assert_eq!(friendly_location("https://dav.example.com/rv"), "https://dav.example.com/rv");

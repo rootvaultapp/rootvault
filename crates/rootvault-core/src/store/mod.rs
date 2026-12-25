@@ -16,7 +16,7 @@ mod sftp;
 mod ssh;
 mod webdav;
 
-pub use locator::{Locator, StoreAuth, StoreKind, StoreSpec};
+pub use locator::{Locator, StoreAuth, StoreKind, StoreSpec, sftp_address};
 pub use ssh::{HostKey, fingerprint as ssh_fingerprint};
 
 /// Connect to the server of an `sftp://` store address without logging in and return
@@ -45,7 +45,7 @@ pub(crate) fn platform_folder(uri: &str) -> Result<Box<dyn Backend>> {
         None => Err(Error::invalid("this app cannot open content:// folders")),
     }
 }
-pub use webdav::{NextcloudAccount, NextcloudLogin, nextcloud_login_poll, nextcloud_login_start};
+pub use webdav::{NextcloudAccount, NextcloudLogin, nextcloud_login_poll, nextcloud_login_start, nextcloud_store};
 
 /// Entry points for the fuzz targets in `fuzz/` (built only with `--cfg fuzzing`).
 #[cfg(fuzzing)]

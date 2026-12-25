@@ -293,6 +293,23 @@ impl NextcloudAccount {
     }
 }
 
+/// The store in `folder` of a Nextcloud account whose app password the user typed. `user` is
+/// the login name and has to be the user id too, which the WebDAV address needs.
+pub fn nextcloud_store(server: &str, user: &str, app_password: &str, folder: &str) -> Result<StoreSpec> {
+    let user = user.trim();
+    if server.trim().is_empty() {
+        return Err(Error::invalid("enter the address of the Nextcloud server"));
+    }
+    if user.is_empty() {
+        return Err(Error::invalid("enter the user name for this store"));
+    }
+    if app_password.is_empty() {
+        return Err(Error::invalid("enter the app password for this store"));
+    }
+    let server = server_url(server)?.to_string();
+    NextcloudAccount { server, login_name: user.into(), user_id: user.into(), app_password: app_password.into() }.spec(folder)
+}
+
 fn server_url(server: &str) -> Result<url::Url> {
     let s = server.trim().trim_end_matches('/');
     let s = if s.contains("://") { s.to_string() } else { format!("https://{s}") };
@@ -382,6 +399,15 @@ mod tests {
         assert_eq!(last_segment(&e[1].path), "0-ab c.blk");
         assert!(!e[1].collection);
         assert_eq!(e[2].path, "/x/a&b");
+    }
+
+    #[test]
+    fn nextcloud_with_an_app_password() {
+        let s = nextcloud_store(" cloud.example.com/ ", "me", "x", "Rootvault").unwrap();
+        assert_eq!(s.locator, "https://cloud.example.com/remote.php/dav/files/me/Rootvault");
+        for (server, user, password, folder) in [("", "me", "x", "V"), ("c.example", "", "x", "V"), ("c.example", "me", "", "V"), ("c.example", "me", "x", "/"), ("http://c.example", "me", "x", "V")] {
+            assert!(nextcloud_store(server, user, password, folder).is_err());
+        }
     }
 
     #[test]

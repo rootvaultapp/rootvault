@@ -39,6 +39,29 @@ pub fn setup(home: &Home, profile: KdfProfile, choice: UnlockChoice, secret: &[u
     Ok(app)
 }
 
+/// Take back a [`setup`] that led to nothing, so that the next start is the first one again.
+/// Refused when the installation holds a vault. Do not call it for an installation that was
+/// used before: its keystore may hold the hidden sign-in of Travel Mode (design.md §6), which
+/// nothing here can see.
+#[allow(clippy::result_large_err)] // The caller goes on with the app it gave.
+pub fn undo_setup(app: App) -> std::result::Result<(), (App, Error)> {
+    let remove = |app: &App| -> Result<()> {
+        if !app.vaults()?.is_empty() {
+            return Err(Error::invalid("a vault is on this device already"));
+        }
+        let home = app.home();
+        match std::fs::remove_file(home.settings_path()) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+        Ok(std::fs::remove_file(home.keystore_path())?)
+    };
+    match remove(&app) {
+        Ok(()) => Ok(()),
+        Err(e) => Err((app, e)),
+    }
+}
+
 /// Whether adding a vault needs the vault's master password: always when creating one,
 /// and for a join when the unlock secret is to become that master password.
 pub fn join_needs_master(app: &App) -> bool {

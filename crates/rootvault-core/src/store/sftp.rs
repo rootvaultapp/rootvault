@@ -335,6 +335,9 @@ impl Sftp {
         }
         cmd.args(["-s", "--", &self.host, "sftp"]);
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        // A program without a console would otherwise open one for `ssh`.
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut cmd, windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
         let mut child = cmd.spawn().map_err(|e| Error::Unreachable(format!("cannot start ssh: {e}")))?;
         let stdin = child.stdin.take().expect("piped");
         let stdout = child.stdout.take().expect("piped");
