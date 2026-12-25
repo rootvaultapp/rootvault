@@ -62,7 +62,7 @@ internal sealed partial class VaultPage : UserControl, IPage
         ShowRequests.Click += (_, _) => devices();
         seconds = DispatcherQueue.CreateTimer();
         seconds.Interval = TimeSpan.FromSeconds(1);
-        seconds.Tick += (_, _) => OnSecond();
+        seconds.Tick += OnTick;
         AddKey(VirtualKey.F, VirtualKeyModifiers.Control, () => Search.Focus(FocusState.Keyboard));
         AddKey(VirtualKey.F, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => FilterFlyout.ShowAt(FilterButton));
         AddKey(VirtualKey.N, VirtualKeyModifiers.Control, () => OpenNew("login"));
@@ -471,6 +471,8 @@ internal sealed partial class VaultPage : UserControl, IPage
         else Show(InfoBarSeverity.Error, "Another program is using the clipboard. Try again.");
     }
 
+    private void OnTick(DispatcherQueueTimer sender, object args) => OnSecond();
+
     private void HideSecrets() => Fields.HideSecrets();
 
     // ---- changes
@@ -691,6 +693,7 @@ internal sealed partial class VaultPage : UserControl, IPage
     {
         search++; // Discards a search that is still running.
         sync.Changed -= OnSyncChanged;
+        seconds.Tick -= OnTick; // The garbage collector cannot see that only the page itself needs the timer.
         FilterFlyout.Hide();
         NewMenu.Hide();
         CloseLayer();

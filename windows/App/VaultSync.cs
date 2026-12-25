@@ -42,7 +42,7 @@ internal sealed class VaultSync
         View = view;
         timer = queue.CreateTimer();
         timer.Interval = TimeSpan.FromSeconds(30);
-        timer.Tick += (_, _) => StartAfter(TimeSpan.FromSeconds(25));
+        timer.Tick += OnTick;
         timer.Start();
     }
 
@@ -51,8 +51,11 @@ internal sealed class VaultSync
     {
         stopped = true;
         timer.Stop();
+        timer.Tick -= OnTick; // The garbage collector cannot see that nothing else needs the two.
         Changed = null;
     }
+
+    private void OnTick(DispatcherQueueTimer sender, object args) => StartAfter(TimeSpan.FromSeconds(25));
 
     /// <summary>Start unless the last sync started more recently.</summary>
     public void StartAfter(TimeSpan pause)
