@@ -48,6 +48,11 @@ ReadablePage {
         return -1
     }
 
+    function fieldValue(name) {
+        const i = fieldIndex(name)
+        return i >= 0 ? fields.get(i).value : ""
+    }
+
     function urlValue() {
         for (let i = 0; i < fields.count; i++) {
             const f = fields.get(i)
@@ -122,7 +127,7 @@ ReadablePage {
             return i >= 0 && fields.get(i).value.trim() !== ""
         })
         const go = function() {
-            const k = JSON.parse(Controller.generateSsh(titleField.text))
+            const k = JSON.parse(Controller.generateSsh(titleField.text, fieldValue("passphrase")))
             if (k.error) {
                 fail(k.error)
                 return
@@ -179,18 +184,36 @@ ReadablePage {
             values: values, removed: removed, tags: chosen, newTags: newTags,
             initialTitle: form.title, initialTags: form.initialTags,
         }
-        win().call("saveDraft", draft, function(id) {
-            busy = false
-            dirty = false
-            clearValues()
-            const vault = win().pageStack.get(0)
-            win().pageStack.layers.pop()
-            if (vault && vault.select) vault.select(id)
-            win().toast("Saved.")
-        }, function(e) {
+        const failed = function(e) {
             busy = false
             fail(e)
-        })
+        }
+        const save = function() {
+            win().call("saveDraft", draft, function(id) {
+                busy = false
+                dirty = false
+                clearValues()
+                const vault = win().pageStack.get(0)
+                win().pageStack.layers.pop()
+                if (vault && vault.select) vault.select(id)
+                win().toast("Saved.")
+            }, failed)
+        }
+        if (!form.ssh) {
+            save()
+            return
+        }
+        // A key and a passphrase that do not fit together: ask first.
+        win().call("keyWarning", draft, function(warning) {
+            if (!warning) {
+                save()
+                return
+            }
+            win().confirm(warning.title, warning.message, "Save anyway", false, function(yes) {
+                if (yes) save()
+                else busy = false
+            })
+        }, failed)
     }
 
     // Typed values don't stay in a closed form.

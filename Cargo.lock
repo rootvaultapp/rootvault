@@ -4528,9 +4528,11 @@ dependencies = [
 name = "rootvault-core"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "argon2",
  "base64 0.23.1",
  "blake3",
+ "cbc",
  "chacha20poly1305",
  "dirs",
  "ed25519-dalek",
@@ -4541,7 +4543,9 @@ dependencies = [
  "libc",
  "libcrux-kem",
  "libcrux-ml-dsa",
+ "md5",
  "percent-encoding",
+ "pkcs8",
  "qrcode",
  "quick-xml",
  "regex",

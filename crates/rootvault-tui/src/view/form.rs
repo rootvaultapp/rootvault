@@ -89,6 +89,9 @@ pub(super) struct Form {
     pub error: Option<String>,
     /// Ctrl+G on an SSH key item that has a key: the next Ctrl+G replaces it.
     pub confirm_replace: bool,
+    /// Saving found a private key and a passphrase that do not fit together: saving again
+    /// keeps them.
+    pub confirm_save: bool,
     pub sub: Option<Sub>,
 }
 
@@ -200,6 +203,7 @@ impl Tui {
             show: false,
             error: None,
             confirm_replace: false,
+            confirm_save: false,
             sub: None,
         }
     }
@@ -210,6 +214,7 @@ impl Tui {
         }
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let replace = std::mem::take(&mut f.confirm_replace);
+        let anyway = std::mem::take(&mut f.confirm_save);
         f.error = None;
         let n = f.rows.len();
         let sel = f.sel;
@@ -223,7 +228,7 @@ impl Tui {
             KeyCode::Down | KeyCode::Tab => f.sel = (sel + 1) % n,
             KeyCode::Up | KeyCode::BackTab => f.sel = (sel + n - 1) % n,
             KeyCode::Char('r') if ctrl => f.show = !f.show,
-            KeyCode::Char('s') if ctrl => return self.save_form(f),
+            KeyCode::Char('s') if ctrl => return self.save_form(f, anyway),
             KeyCode::Char('g') if ctrl => self.form_generate(&mut f, replace),
             KeyCode::Char('t') if ctrl => cycle_kind(&mut f),
             KeyCode::Char('d') if ctrl => remove_field(&mut f),
@@ -234,7 +239,7 @@ impl Tui {
                 f.tags.pop();
             }
             KeyCode::Enter if multi => edit::newline(&mut f.rows[sel].value, &f.cur),
-            KeyCode::Enter => return self.save_form(f),
+            KeyCode::Enter => return self.save_form(f, anyway),
             KeyCode::Char(c) if role == Role::Field && kind == FieldKind::Bool && !ctrl => {
                 let v = &mut f.rows[sel].value;
                 let on = match c {
@@ -339,7 +344,7 @@ impl Tui {
             f.error = Some("this item already holds a key: press Ctrl+G again to replace it".into());
             return;
         }
-        match ssh::generate_ed25519(f.title()) {
+        match ssh::generate_ed25519(f.title(), f.value("passphrase")) {
             Ok(k) => {
                 for (key, v) in [("private_key", k.private_key.as_str()), ("public_key", k.public_key.as_str()), ("fingerprint", k.fingerprint.as_str())] {
                     if let Some(r) = f.row(key) {
@@ -347,7 +352,8 @@ impl Tui {
                     }
                 }
                 self.remember("ssh", &k.public_key);
-                self.status = format!("new Ed25519 key {}", k.fingerprint);
+                let locked = if f.value("passphrase").is_empty() { "" } else { ", encrypted with the passphrase" };
+                self.status = format!("new Ed25519 key {}{locked}", k.fingerprint);
             }
             Err(e) => f.error = Some(e.to_string()),
         }
@@ -360,7 +366,8 @@ impl Tui {
         }
     }
 
-    fn save_form(&mut self, mut f: Box<Form>) -> Mode {
+    /// `anyway`: a second save after the question about an SSH key and its passphrase.
+    fn save_form(&mut self, mut f: Box<Form>, anyway: bool) -> Mode {
         let url_row = f.url_row();
         let kind_changes: Vec<_> = f.rows.iter()
             .filter(|row| row.role == Role::Field && row.value == row.initial && row.kind != row.initial_kind)
@@ -383,6 +390,13 @@ impl Tui {
             tags: f.tags.clone(),
             new_tags: f.new_tags.clone(),
         };
+        if !anyway
+            && let Some(p) = self.s.state().and_then(|st| draft.changed_ssh_secrets(st)).and_then(|k| k.problem())
+        {
+            f.confirm_save = true;
+            f.error = Some(format!("{} Save again to keep it like this.", p.message()));
+            return Mode::Form(f);
+        }
         let res = self.s.edit(|st, c| st.save_draft_changes(c, &draft, &f.rows[0].initial, &f.initial_tags, &kind_changes));
         match res {
             Ok(id) => {

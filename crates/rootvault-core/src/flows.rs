@@ -13,6 +13,7 @@ use crate::model::{FieldKind, VaultState};
 use crate::ops::title_from_url;
 use crate::pairing::Code;
 use crate::paper::{PaperInput, PaperSecret};
+use crate::ssh::{self, KeyProblem};
 use crate::store::{Store, StoreSpec};
 use crate::vault::{PaperAccess, Status, UnlockLink, VaultSummary};
 use crate::{App, Home, Session};
@@ -554,9 +555,56 @@ impl ItemDraft {
         let by_key = self.values.iter().find(|v| v.url && v.name == "url");
         by_key.or_else(|| self.values.iter().find(|v| v.url)).and_then(|v| title_from_url(&v.value))
     }
+
+    /// The private key and passphrase of an SSH key item, if this form changes one of
+    /// them. The apps check them with [`SshSecrets::problem`] and ask before they save.
+    pub fn changed_ssh_secrets(&self, st: &VaultState) -> Option<SshSecrets> {
+        if self.template != SSH_KEY {
+            return None;
+        }
+        let saved = |key: &str| {
+            let field = self.item.as_ref().and_then(|id| st.items.get(id)).and_then(|i| i.field(key));
+            field.map(|f| f.value.as_str()).unwrap_or("")
+        };
+        let mut changed = false;
+        let mut value = |key: &str| {
+            let old = saved(key);
+            let new = if self.removed.iter().any(|k| k == key) {
+                ""
+            } else {
+                self.values.iter().rev().find(|v| v.name == key).map(|v| v.value.as_str()).unwrap_or(old)
+            };
+            changed |= new != old;
+            Zeroizing::new(new.to_string())
+        };
+        let secrets = SshSecrets { private_key: value("private_key"), passphrase: value("passphrase") };
+        changed.then_some(secrets)
+    }
+}
+
+const SSH_KEY: &str = "ssh_key";
+
+/// What an SSH key item holds secret.
+pub struct SshSecrets {
+    private_key: Zeroizing<String>,
+    passphrase: Zeroizing<String>,
+}
+
+impl SshSecrets {
+    /// Why key and passphrase do not fit together. Slow, see [`ssh::passphrase_problem`].
+    pub fn problem(&self) -> Option<KeyProblem> {
+        ssh::passphrase_problem(&self.private_key, &self.passphrase)
+    }
 }
 
 impl VaultState {
+    /// The private key and passphrase of an SSH key item; `None` for other items.
+    pub fn ssh_secrets(&self, id: &str) -> Option<SshSecrets> {
+        let item = self.items.get(id).filter(|i| i.template == SSH_KEY)?;
+        let value = |key: &str| Zeroizing::new(item.field(key).map(|f| f.value.clone()).unwrap_or_default());
+        Some(SshSecrets { private_key: value("private_key"), passphrase: value("passphrase") })
+    }
+
     /// Apply a batch to both state and clock only after all of its operations succeed.
     pub(crate) fn edit_batch<T>(&mut self, clock: &mut Clock, edit: impl FnOnce(&mut Self, &mut Clock) -> Result<T>) -> Result<T> {
         let mut state = self.clone();
@@ -688,6 +736,47 @@ mod tests {
         let s = store_from_form("https://h/x/", " u ", "pw").unwrap();
         assert_eq!((s.locator.as_str(), store_login_user(&s).as_str()), ("https://h/x", "u"));
         assert!(store_from_form("/tmp/x", "ignored", "").unwrap().auth.is_none());
+    }
+
+    #[test]
+    fn ssh_drafts_are_checked_when_key_or_passphrase_change() {
+        let mut st = VaultState::empty("a", Hlc::ZERO);
+        let mut c = Clock::new([1; 8], Hlc::ZERO);
+        let draft = |item: Option<&String>, values| ItemDraft {
+            item: item.cloned(),
+            template: "ssh_key".into(),
+            title: "Server".into(),
+            values,
+            removed: vec![],
+            tags: vec![],
+            new_tags: vec![],
+        };
+        let problem = |st: &VaultState, d: &ItemDraft| d.changed_ssh_secrets(st).and_then(|s| s.problem());
+        let key = ssh::generate_ed25519("a", "secret").unwrap().private_key;
+
+        let d = draft(None, vec![value("private_key", &key)]);
+        assert_eq!(problem(&st, &d), Some(KeyProblem::PassphraseMissing));
+        let d = draft(None, vec![value("private_key", &key), value("passphrase", "secret")]);
+        assert_eq!(problem(&st, &d), None);
+        let id = st.save_draft(&mut c, &d).unwrap();
+        assert_eq!(st.ssh_secrets(&id).unwrap().problem(), None);
+
+        // The form holds the changed fields only; the rest comes from the item.
+        let d = draft(Some(&id), vec![value("passphrase", "other")]);
+        assert_eq!(problem(&st, &d), Some(KeyProblem::WrongPassphrase));
+        let d = draft(Some(&id), vec![value("passphrase", "")]);
+        assert_eq!(problem(&st, &d), Some(KeyProblem::PassphraseMissing));
+        let plain = ssh::generate_ed25519("a", "").unwrap().private_key;
+        let d = draft(Some(&id), vec![value("private_key", &plain)]);
+        assert_eq!(problem(&st, &d), Some(KeyProblem::NotEncrypted));
+
+        // Saved anyway: no question again when something else changes.
+        st.save_draft(&mut c, &d).unwrap();
+        assert_eq!(st.ssh_secrets(&id).unwrap().problem(), Some(KeyProblem::NotEncrypted));
+        assert!(draft(Some(&id), vec![value("notes", "x")]).changed_ssh_secrets(&st).is_none());
+        let mut d = draft(None, vec![value("private_key", &key)]);
+        d.template = "login".into();
+        assert!(d.changed_ssh_secrets(&st).is_none());
     }
 
     #[test]

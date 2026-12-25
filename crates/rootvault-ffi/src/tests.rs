@@ -819,14 +819,29 @@ fn generator_presets_prefs_history() {
     assert!(e.generator_history().unwrap().is_empty());
 
     // An SSH key pair for the item form; the public key goes into the history.
-    let k = e.generate_ssh_key(" deploy@server ".into()).unwrap();
+    let k = e.generate_ssh_key(" deploy@server ".into(), String::new()).unwrap();
     assert!(k.private_key.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----"));
     assert!(k.public_key.starts_with("ssh-ed25519 ") && k.public_key.ends_with(" deploy@server"));
     assert!(k.fingerprint.starts_with("SHA256:"));
     let h = e.generator_history().unwrap();
     assert_eq!(h[0].kind, "ssh");
     assert_eq!(e.history_value(h[0].id.clone()).unwrap(), k.public_key);
-    assert!(e.generate_ssh_key("".into()).unwrap().public_key.ends_with(" rootvault"));
+    assert!(e.generate_ssh_key("".into(), String::new()).unwrap().public_key.ends_with(" rootvault"));
+    // A key made with the form's passphrase; the two are checked before saving.
+    let k = e.generate_ssh_key("".into(), "secret".into()).unwrap();
+    let draft = |pass: &str| Draft {
+        item: None,
+        template: "ssh_key".into(),
+        title: "Server".into(),
+        fields: vec![
+            DraftField { name: "private_key".into(), value: k.private_key.clone(), kind: None },
+            DraftField { name: "passphrase".into(), value: pass.into(), kind: None },
+        ],
+        tags: vec![],
+    };
+    assert!(e.key_warning(draft("secret")).unwrap().is_none());
+    assert!(e.key_warning(draft("Secret")).unwrap().unwrap().title.contains("does not fit"));
+    assert!(e.key_warning(draft("")).unwrap().unwrap().title.contains("missing"));
 }
 
 #[test]

@@ -919,6 +919,30 @@ pub struct Draft {
     pub tags: Vec<String>,
 }
 
+fn item_draft(draft: Draft) -> ItemDraft {
+    ItemDraft {
+        item: draft.item,
+        template: draft.template,
+        title: draft.title,
+        values: draft
+            .fields
+            .into_iter()
+            .map(|f| DraftValue { url: f.name == "url" || f.kind == Some(FieldType::Url), name: f.name, value: Zeroizing::new(f.value), kind: f.kind.map(Into::into) })
+            .collect(),
+        removed: Vec::new(),
+        tags: draft.tags,
+        new_tags: Vec::new(),
+    }
+}
+
+/// Why the private key and the passphrase of an SSH key item do not fit together, as a
+/// question before saving: the user can save anyway.
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct KeyWarning {
+    pub title: String,
+    pub message: String,
+}
+
 /// An edit form's starting state, read together on the worker.
 #[derive(uniffi::Record)]
 pub struct ItemEditView {
@@ -1553,19 +1577,7 @@ impl Engine {
 
     fn apply_item_draft(&self, draft: Draft, changes: Option<DraftChanges>) -> R<String> {
         self.call(move |c| {
-            let mut d = ItemDraft {
-                item: draft.item,
-                template: draft.template,
-                title: draft.title,
-                values: draft
-                    .fields
-                    .into_iter()
-                    .map(|f| DraftValue { url: f.name == "url" || f.kind == Some(FieldType::Url), name: f.name, value: Zeroizing::new(f.value), kind: f.kind.map(Into::into) })
-                    .collect(),
-                removed: Vec::new(),
-                tags: draft.tags,
-                new_tags: Vec::new(),
-            };
+            let mut d = item_draft(draft);
             let s = c.session()?;
             let id = s.edit(|st, clk| {
                 let Some(changes) = changes else {
@@ -2150,6 +2162,14 @@ impl Engine {
             let file = rootvault_core::templates::parse_shared(&bytes)?;
             Ok(c.session()?.edit(|st, clk| st.import_types(clk, &file))?.summary())
         })?
+    }
+
+    /// Whether a form that changes the private key or the passphrase of an SSH key item
+    /// leaves the two not fitting together. Ask before saving; `None` for every other form.
+    /// An encrypted key takes a moment, on the caller's thread.
+    pub fn key_warning(&self, draft: Draft) -> R<Option<KeyWarning>> {
+        let secrets = self.call(move |c| c.state().map(|st| item_draft(draft).changed_ssh_secrets(st)))??;
+        Ok(secrets.and_then(|s| s.problem()).map(|p| KeyWarning { title: p.title().into(), message: p.message().into() }))
     }
 
     /// Create or update an item. Returns its id.

@@ -33,6 +33,11 @@ zeroize = "1.9.1"
 # Reading QR codes in pictures (feature `qr`).
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"], optional = true }
 rxing = { version = "0.9.4", default-features = false, features = ["qrcode", "decoders", "encoding_rs"], optional = true }
+# Opening passphrase-protected private keys of SSH key items (`ssh`); russh uses them too.
+aes = "0.9"
+cbc = "0.2"
+md5 = "0.8"
+pkcs8 = { version = "0.11", default-features = false, features = ["encryption"] }
 russh = { version = "0.65.4", default-features = false, features = ["ring"] }
 tokio = { version = "1.54.1", default-features = false, features = ["rt", "net", "time", "io-util"] }
 

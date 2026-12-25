@@ -778,9 +778,13 @@ impl Editor {
                 return;
             }
             let title = ed.title.text().trim().to_string();
-            let key = match ssh::generate_ed25519(if title.is_empty() { "rootvault" } else { &title }) {
-                Ok(k) => k,
-                Err(e) => return ed.fail(&e.to_string()),
+            let passphrase = ed.row("passphrase").map(|r| r.get()).unwrap_or_default();
+            // Encrypting with the passphrase takes a moment.
+            let made = gtk::gio::spawn_blocking(move || ssh::generate_ed25519(if title.is_empty() { "rootvault" } else { &title }, &passphrase)).await;
+            let key = match made {
+                Ok(Ok(k)) => k,
+                Ok(Err(e)) => return ed.fail(&e.to_string()),
+                Err(_) => return ed.fail("Cannot make a key."),
             };
             for (name, v) in [("private_key", key.private_key.as_str()), ("public_key", key.public_key.as_str()), ("fingerprint", key.fingerprint.as_str())] {
                 if let Some(r) = ed.row(name) {
@@ -882,6 +886,16 @@ impl Editor {
         let initial_title = ed.initial_title.clone();
         let initial_tags = ed.initial_tags.clone();
         Ui::spawn(async move {
+            // A key and a passphrase that do not fit together: ask first.
+            let secrets = ui.view().and_then(|v| draft.changed_ssh_secrets(v.state.as_ref()?));
+            if let Some(secrets) = secrets
+                && let Ok(Some(p)) = gtk::gio::spawn_blocking(move || secrets.problem()).await
+                && !widgets::confirm(&ui, p.title(), p.message(), "Save anyway", false).await
+            {
+                ed.busy.set(false);
+                ed.save.set_sensitive(true);
+                return;
+            }
             let r = vault::try_edit(&ui, move |st, clk| st.save_draft_changes(clk, &draft, &initial_title, &initial_tags, &[])).await;
             ed.busy.set(false);
             ed.save.set_sensitive(true);

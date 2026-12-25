@@ -2048,6 +2048,27 @@ mod tests {
         ctrl(&mut t, 'g');
         assert_ne!(form(&t).value("public_key"), public, "replaced after confirmation");
 
+        // A passphrase for a key without one: saving asks once.
+        for _ in 0..3 {
+            press(&mut t, KeyCode::Tab);
+        }
+        typ(&mut t, "secret");
+        assert_eq!(form(&t).value("passphrase"), "secret");
+        ctrl(&mut t, 's');
+        assert!(form(&t).error.as_deref().unwrap().contains("not encrypted"));
+        // A key made now is encrypted with it.
+        press(&mut t, KeyCode::BackTab);
+        ctrl(&mut t, 'g');
+        ctrl(&mut t, 'g');
+        assert_eq!(rootvault_core::ssh::passphrase_problem(form(&t).value("private_key"), "secret"), None);
+        press(&mut t, KeyCode::Tab);
+        press(&mut t, KeyCode::Backspace);
+        ctrl(&mut t, 's');
+        assert!(form(&t).error.as_deref().unwrap().contains("cannot be opened"));
+        assert!(form(&t).confirm_save);
+        typ(&mut t, "t");
+        assert!(!form(&t).confirm_save, "asked again after a change");
+
         // Custom fields: hidden, yes/no, and one removed again.
         add_field(&mut t, "API token", 1);
         typ(&mut t, "tok-123");
@@ -2069,7 +2090,7 @@ mod tests {
         assert_eq!((token.kind, token.value.as_str()), (FieldKind::Secret, "tok-123"));
         assert!(item.live_fields().iter().any(|(_, f)| f.label == "Active" && f.kind == FieldKind::Bool && f.value == "yes"));
         assert!(!item.live_fields().iter().any(|(_, f)| f.label == "Temp"));
-        assert_eq!(t.s.generator_history().iter().filter(|e| e.kind == "ssh").count(), 2);
+        assert_eq!(t.s.generator_history().iter().filter(|e| e.kind == "ssh").count(), 3);
         let detail = screen(&mut t, &mut term);
         assert!(detail.contains("SSH Key") && detail.contains("API token") && !detail.contains("tok-123"), "{detail}");
 

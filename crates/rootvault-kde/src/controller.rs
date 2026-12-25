@@ -99,8 +99,9 @@ pub mod qobject {
         fn catch_all_address(self: &Controller, domain: &QString) -> QString;
 
         /// A new Ed25519 key pair (JSON: privateKey, publicKey, fingerprint, or error).
+        /// The private key is encrypted unless `passphrase` is empty.
         #[qinvokable]
-        fn generate_ssh(self: &Controller, comment: &QString) -> QString;
+        fn generate_ssh(self: &Controller, comment: &QString, passphrase: &QString) -> QString;
 
         /// Sync the open vault in the background; overlapping requests are merged.
         #[qinvokable]
@@ -646,9 +647,10 @@ impl qobject::Controller {
         rootvault_core::generator::catch_all(&domain.to_string()).map(|g| qs(&g.value)).unwrap_or_default()
     }
 
-    pub fn generate_ssh(&self, comment: &QString) -> QString {
+    pub fn generate_ssh(&self, comment: &QString, passphrase: &QString) -> QString {
         let c = comment.to_string();
-        let j = match rootvault_core::ssh::generate_ed25519(if c.trim().is_empty() { "rootvault" } else { c.trim() }) {
+        let passphrase = Zeroizing::new(passphrase.to_string());
+        let j = match rootvault_core::ssh::generate_ed25519(if c.trim().is_empty() { "rootvault" } else { c.trim() }, &passphrase) {
             Ok(k) => serde_json::json!({ "privateKey": k.private_key.as_str(), "publicKey": k.public_key, "fingerprint": k.fingerprint }),
             Err(e) => serde_json::json!({ "error": e.to_string() }),
         };

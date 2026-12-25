@@ -1,5 +1,6 @@
 //! Operations on the open vault: item edits and sync.
 
+use rootvault_core::flows::{DraftValue, ItemDraft};
 use rootvault_core::hlc::Clock;
 use rootvault_core::model::VaultState;
 use rootvault_desktop::Core;
@@ -85,18 +86,15 @@ pub fn sync(c: &mut Core) -> SyncOutcome {
     out
 }
 
-/// Save the item form: `{item, template, title, values: [{name, value, kind, url}],
-/// removed: [], tags: [], newTags: [[name, color]], initialTitle, initialTags: [[name, id]]}`.
-/// Answers the item id.
-pub fn save_draft(c: &mut Core, a: &Value) -> OpResult {
-    use rootvault_core::flows::{DraftValue, ItemDraft};
+fn pairs(a: &Value, k: &str) -> Vec<(String, String)> {
+    a.get(k)
+        .and_then(Value::as_array)
+        .map(|v| v.iter().filter_map(|p| Some((p.get(0)?.as_str()?.to_string(), p.get(1)?.as_str()?.to_string()))).collect())
+        .unwrap_or_default()
+}
+
+fn draft(a: &Value) -> ItemDraft {
     let strs = |k: &str| -> Vec<String> { a.get(k).and_then(Value::as_array).map(|v| v.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect()).unwrap_or_default() };
-    let pairs = |k: &str| -> Vec<(String, String)> {
-        a.get(k)
-            .and_then(Value::as_array)
-            .map(|v| v.iter().filter_map(|p| Some((p.get(0)?.as_str()?.to_string(), p.get(1)?.as_str()?.to_string()))).collect())
-            .unwrap_or_default()
-    };
     let values = a
         .get("values")
         .and_then(Value::as_array)
@@ -112,17 +110,32 @@ pub fn save_draft(c: &mut Core, a: &Value) -> OpResult {
         })
         .unwrap_or_default();
     let item = s(a, "item");
-    let draft = ItemDraft {
+    ItemDraft {
         item: (!item.is_empty()).then(|| item.to_string()),
         template: s(a, "template").to_string(),
         title: s(a, "title").to_string(),
         values,
         removed: strs("removed"),
         tags: strs("tags"),
-        new_tags: pairs("newTags"),
-    };
+        new_tags: pairs(a, "newTags"),
+    }
+}
+
+/// Whether the item form leaves an SSH key and its passphrase not fitting together:
+/// `{title, message}` to ask before saving, or null. Takes the form of [`save_draft`].
+pub fn key_warning(c: &mut Core, a: &Value) -> OpResult {
+    let state = c.session.as_ref().and_then(|s| s.state()).ok_or("no vault is open")?;
+    let problem = draft(a).changed_ssh_secrets(state).and_then(|k| k.problem());
+    Ok(Reply::data(problem.map_or(Value::Null, |p| json!({ "title": p.title(), "message": p.message() }))))
+}
+
+/// Save the item form: `{item, template, title, values: [{name, value, kind, url}],
+/// removed: [], tags: [], newTags: [[name, color]], initialTitle, initialTags: [[name, id]]}`.
+/// Answers the item id.
+pub fn save_draft(c: &mut Core, a: &Value) -> OpResult {
+    let draft = draft(a);
     let initial_title = s(a, "initialTitle").to_string();
-    let initial_tags = pairs("initialTags");
+    let initial_tags = pairs(a, "initialTags");
     edit(c, move |st, clk| st.save_draft_changes(clk, &draft, &initial_title, &initial_tags, &[]))
 }
 

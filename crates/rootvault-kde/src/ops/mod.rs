@@ -73,6 +73,7 @@ pub fn run(c: &mut Core, op: &str, a: &Value) -> OpResult {
         "ackConflict" => vault::ack_conflict(c, a),
         "putBack" => vault::put_back(c, a),
         "saveDraft" => vault::save_draft(c, a),
+        "keyWarning" => vault::key_warning(c, a),
         "updateTag" => vault::update_tag(c, a),
         "recordGenerated" => vault::record_generated(c, a),
         "clearGenHistory" => vault::session(c, |s| s.clear_generator_history()),

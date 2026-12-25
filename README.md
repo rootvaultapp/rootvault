@@ -71,7 +71,7 @@ rootvault add login GitHub --set username=alice --secret password --tags work
 rootvault add login --set url=https://gitlab.com --secret password   # title from the URL: gitlab.com
 rootvault list --type note github                  # or: rootvault list "type:note github"
 rootvault generate password --length 24 --save-preset Bank   # also passphrase, username, email, strength, history
-rootvault ssh-keygen "Deploy key" --comment deploy@server
+rootvault ssh-keygen "Deploy key" --comment deploy@server   # --passphrase: encrypt the key with one and store both
 rootvault template add Wifi --field SSID --field Password:secret
 rootvault template check Wifi off                 # leave this type's passwords out of Watchtower (on: check them again)
 rootvault template export Wifi -o wifi.json        # share item types as plain JSON; import with: rootvault template import wifi.json

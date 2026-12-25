@@ -168,6 +168,34 @@ fn exit_codes() {
     assert!(text(&o).contains("no chain fork"), "{}", text(&o));
 }
 
+/// A private key and a passphrase that do not fit together are saved with a warning.
+#[test]
+fn ssh_key_passphrases() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    assert_eq!(code(&run(home, &["setup"])), 0);
+    let store = home.join("store");
+    assert_eq!(code(&run(home, &["vault", "create", store.to_str().unwrap(), "--name", "Test", "--device", "Laptop"])), 0);
+
+    let o = run_env(home, &["ssh-keygen", "Server", "--passphrase"], &[("ROOTVAULT_TEST_PASSPHRASE", "key secret")]);
+    assert_eq!(code(&o), 0, "{}", text(&o));
+    assert_eq!(String::from_utf8_lossy(&run(home, &["get", "Server", "passphrase"]).stdout).trim(), "key secret");
+    let key = String::from_utf8(run(home, &["get", "Server", "private_key"]).stdout).unwrap();
+    assert_eq!(rootvault_core::ssh::passphrase_problem(&key, "key secret"), None);
+
+    let warned = |args: &[&str]| {
+        let o = run(home, args);
+        assert_eq!(code(&o), 0, "{}", text(&o));
+        String::from_utf8_lossy(&o.stderr).lines().find(|l| l.starts_with("Warning: ")).map(str::to_owned)
+    };
+    assert!(warned(&["edit", "Server", "--set", "passphrase=other"]).unwrap().contains("cannot be opened"));
+    assert_eq!(warned(&["edit", "Server", "--set", "notes=x"]), None);
+    assert!(warned(&["edit", "Server", "--remove", "passphrase"]).unwrap().contains("is encrypted"));
+    assert_eq!(warned(&["edit", "Server", "--set", "passphrase=key secret"]), None);
+    assert_eq!(warned(&["ssh-keygen", "Open"]), None);
+    assert!(warned(&["edit", "Open", "--set", "passphrase=x"]).unwrap().contains("not encrypted"));
+}
+
 #[test]
 fn wrong_unlock_secret_fails() {
     let dir = tempfile::tempdir().unwrap();

@@ -439,12 +439,14 @@ impl Engine {
     }
 
     /// A new Ed25519 key pair for an SSH key item, in OpenSSH format, as the desktop
-    /// apps make it. The comment usually names the key (the item title). The public key
-    /// goes into the generator history.
-    pub fn generate_ssh_key(&self, comment: String) -> R<SshKey> {
+    /// apps make it. The comment usually names the key (the item title). The private key
+    /// is encrypted with `passphrase` (the form's, empty for none). The public key goes
+    /// into the generator history.
+    pub fn generate_ssh_key(&self, comment: String, passphrase: String) -> R<SshKey> {
+        let passphrase = zeroize::Zeroizing::new(passphrase);
+        let comment = comment.trim();
+        let k = rootvault_core::ssh::generate_ed25519(if comment.is_empty() { "rootvault" } else { comment }, &passphrase)?;
         self.call(move |c| {
-            let comment = comment.trim();
-            let k = rootvault_core::ssh::generate_ed25519(if comment.is_empty() { "rootvault" } else { comment })?;
             c.session()?.record_generated("ssh", &k.public_key)?;
             Ok(SshKey { private_key: k.private_key.to_string(), public_key: k.public_key, fingerprint: k.fingerprint })
         })?

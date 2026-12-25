@@ -247,6 +247,9 @@ enum Cmd {
     /// Generate an Ed25519 SSH key pair and store it as an SSH Key item.
     SshKeygen {
         title: String,
+        /// Ask for a passphrase, encrypt the private key with it and store both.
+        #[arg(long)]
+        passphrase: bool,
         /// Key comment (default: the title).
         #[arg(long)]
         comment: Option<String>,
@@ -1438,6 +1441,13 @@ fn export_cmd(s: &Session, query: Option<String>, tag: Option<String>, format: O
     Ok(())
 }
 
+/// Say when the private key and the passphrase of an SSH key item do not fit together.
+fn warn_ssh(st: &VaultState, id: &str) {
+    if let Some(p) = st.ssh_secrets(id).and_then(|k| k.problem()) {
+        eprintln!("Warning: {}", p.message());
+    }
+}
+
 fn session_cmd(app: &mut App, s: &mut Session, cmd: Cmd) -> Result<()> {
     match cmd {
         Cmd::Sync => {
@@ -1530,6 +1540,7 @@ fn session_cmd(app: &mut App, s: &mut Session, cmd: Cmd) -> Result<()> {
                 Ok(id)
             })?;
             println!("Added {} ({}).", title, short(&id));
+            warn_ssh(state(s)?, &id);
         }
         Cmd::Edit { item, title, fields, remove, archive, unarchive } => {
             let id = state(s)?.resolve_item(&item, true)?;
@@ -1557,6 +1568,10 @@ fn session_cmd(app: &mut App, s: &mut Session, cmd: Cmd) -> Result<()> {
                 Ok(())
             })?;
             println!("Saved.");
+            let secret = |k: &str| ["private_key", "private key", "passphrase"].iter().any(|n| eq_fold(k, n));
+            if values.iter().any(|(k, ..)| secret(k)) || remove.iter().any(|k| secret(k)) {
+                warn_ssh(state(s)?, &id);
+            }
         }
         Cmd::Rm { item } => {
             let id = state(s)?.resolve_item(&item, false)?;
@@ -1759,14 +1774,18 @@ fn session_cmd(app: &mut App, s: &mut Session, cmd: Cmd) -> Result<()> {
             s.edit(|st, c| st.remove_template(c, &id))?;
             println!("Removed. Existing items of this type keep their fields.");
         }
-        Cmd::SshKeygen { title, comment, tags } => {
-            let key = ssh::generate_ed25519(comment.as_deref().unwrap_or(&title))?;
+        Cmd::SshKeygen { title, passphrase, comment, tags } => {
+            let passphrase = if passphrase { term::new_secret(Ask::Passphrase, "Passphrase for the private key: ")? } else { Zeroizing::default() };
+            let key = ssh::generate_ed25519(comment.as_deref().unwrap_or(&title), &passphrase)?;
             let tags: Option<Vec<String>> = tags.map(|t| t.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect());
             let id = s.edit(|st, c| {
                 let id = st.add_item(c, "ssh_key", &title)?;
                 st.set_value(c, &id, "private_key", &key.private_key, None)?;
                 st.set_value(c, &id, "public_key", &key.public_key, None)?;
                 st.set_value(c, &id, "fingerprint", &key.fingerprint, None)?;
+                if !passphrase.is_empty() {
+                    st.set_value(c, &id, "passphrase", &passphrase, None)?;
+                }
                 if let Some(t) = &tags {
                     st.set_item_tags(c, &id, t)?;
                 }
