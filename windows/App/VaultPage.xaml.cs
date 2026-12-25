@@ -3,7 +3,6 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using Rootvault.Core;
 using Windows.System;
 using Windows.UI.ViewManagement;
@@ -139,7 +138,8 @@ internal sealed partial class VaultPage : UserControl
             _ => view.Unsynced ? "Changes wait for the upload." : "Not synced yet.",
         };
         var failed = sync.Problem != null && !sync.ShowsRunning;
-        SyncText.Foreground = (Brush)Application.Current.Resources[failed && !sync.Offline ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush"];
+        // A style, not a brush: it follows a change of the theme while the app runs.
+        SyncText.Style = (Style)Application.Current.Resources[failed && !sync.Offline ? "Problem" : "Note"];
         ToolTipService.SetToolTip(SyncText, failed ? sync.Problem : null);
         SyncIcon.Glyph = failed ? "\uE7BA" : "\uE895";
         SyncIcon.Visibility = Shown(!sync.ShowsRunning);
