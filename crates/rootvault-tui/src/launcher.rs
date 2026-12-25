@@ -22,7 +22,11 @@ use rootvault_core::{App as Installation, Error, Home, Session};
 use zeroize::Zeroizing;
 
 use crate::browser::{Bridge, Msg};
+use paper::PaperRestore;
+
 use crate::ui::{Dialog, DialogEvent, Row, code_lines, expand, popup};
+
+mod paper;
 
 /// What the launcher hands to the main loop (once per screen change, so size does not matter).
 #[allow(clippy::large_enum_variant)]
@@ -35,10 +39,12 @@ pub enum Step {
     Quit,
 }
 
-const ACTIONS: &[&str] = &["New vault", "Join via folder", "Join via file", "Return from Travel Mode"];
+const ACTIONS: &[&str] = &["New vault", "Join via folder", "Join via file", "Paper backup", "Return from Travel Mode"];
+/// The wizard's action that gets into a vault with a paper backup.
+const PAPER: usize = 3;
 /// The wizard's action that reconnects a vault taken off for Travel Mode (not at setup:
 /// there is no keystore, so no slot, yet).
-const RETURN: usize = 3;
+const RETURN: usize = 4;
 
 /// Setup or "add a vault" form. `setup` adds the keystore rows.
 struct Wizard {
@@ -66,6 +72,7 @@ enum Screen {
     /// The picked folder is another copy of a vault this device holds: use it from now
     /// on (`true` once chosen, then it runs as a pending job) or keep the old location.
     ConfirmCopy(Box<Wizard>, VaultSummary, StoreSpec, bool),
+    Paper(Box<PaperRestore>),
 }
 
 pub struct Launcher {
@@ -83,6 +90,8 @@ pub struct Launcher {
     step: Option<Step>,
     /// The vault that was open when the user pressed V: Esc in the picker returns to it.
     back_to: Option<String>,
+    /// The vault handed over was just created: offer a paper backup.
+    created: bool,
     /// The browser extension's socket: answers "locked" or "no vault" here.
     bridge: Bridge,
 }
@@ -112,6 +121,7 @@ impl Launcher {
             pending: false,
             step: None,
             back_to: None,
+            created: false,
             bridge: Bridge::off(),
         };
         l.screen = if l.home.is_set_up() {
@@ -142,6 +152,11 @@ impl Launcher {
     /// Hand the browser extension's socket to the vault view.
     pub fn take_bridge(&mut self) -> Bridge {
         std::mem::replace(&mut self.bridge, Bridge::off())
+    }
+
+    /// Whether the vault of the last [`Step::Open`] was just created.
+    pub fn take_created(&mut self) -> bool {
+        std::mem::take(&mut self.created)
     }
 
     pub fn home(&self) -> &Home {
@@ -201,7 +216,7 @@ impl Launcher {
             }
         }
         let mut intro = vec![if setup {
-            Line::from("Welcome to Rootvault. Create a vault or join one you already use on another device.".bold())
+            Line::from("Welcome to Rootvault. Create a vault, join one you already use on another device, or restore one from a paper backup.".bold())
         } else {
             Line::from("Create another vault or join one on this device.".bold())
         }];
@@ -293,6 +308,18 @@ impl Launcher {
             Screen::FinishFile(d, j) => self.submit_finish_file(d, j),
             Screen::ConfirmSignin(j, p) => self.confirm_signin(j, *p),
             Screen::ConfirmCopy(w, v, spec, true) => self.use_copy(*w, &v, &spec),
+            Screen::Paper(mut p) => {
+                let unlock = self.unlock.clone().unwrap_or_default();
+                match self.app.as_mut().and_then(|app| p.submit(app, unlock.as_bytes())) {
+                    Some((session, msg)) => {
+                        if let Some(app) = self.app.take() {
+                            self.step = Some(Step::Open(app, Box::new(session), msg));
+                        }
+                        Screen::Vaults(0)
+                    }
+                    None => Screen::Paper(p),
+                }
+            }
             other => other,
         };
         self.busy = None;
@@ -387,6 +414,18 @@ impl Launcher {
                     Screen::FinishFile(d, j)
                 }
                 _ => Screen::FinishFile(d, j),
+            },
+            Screen::Paper(mut p) => match p.d.handle(k) {
+                DialogEvent::Cancel => Screen::Wizard(self.wizard(false)),
+                DialogEvent::Submit => {
+                    self.queue(p.note());
+                    Screen::Paper(p)
+                }
+                DialogEvent::Changed => {
+                    p.update();
+                    Screen::Paper(p)
+                }
+                DialogEvent::None => Screen::Paper(p),
             },
             Screen::ConfirmSignin(j, p) => match k.code {
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
@@ -607,6 +646,9 @@ impl Launcher {
         }
         let Some(app) = self.app.as_mut() else { return Screen::Wizard(w) };
         let device = w.d.text("device");
+        if action == PAPER {
+            return Screen::Paper(Box::new(PaperRestore::new(device, master)));
+        }
         let joining = |session: Session, code: Code, request_file: Option<PathBuf>| {
             Screen::Joining(Joining { session, code: Some(code), request_file, last_poll: Instant::now(), msg: String::new() })
         };
@@ -684,6 +726,7 @@ impl Launcher {
             Ok(Err(session)) => {
                 let app = self.app.take().unwrap();
                 self.step = Some(Step::Open(app, session, "Vault created. Add items with n; pair more devices under D.".into()));
+                self.created = true;
                 Screen::Vaults(0)
             }
             Err(e) => {
@@ -765,6 +808,7 @@ impl Launcher {
         match &self.screen {
             Screen::Wizard(w) => w.d.draw(frame),
             Screen::Unlock(d) => d.draw(frame),
+            Screen::Paper(p) => p.d.draw(frame),
             Screen::Offer(o) => {
                 let mut lines: Vec<Line> = o.explanation().lines().map(|l| Line::from(l.to_string())).collect();
                 lines.push(Line::from(""));
@@ -824,7 +868,7 @@ impl Launcher {
             }
         };
         if vaults.is_empty() {
-            lines.push(Line::from("No vault yet: press n to create or join one."));
+            lines.push(Line::from("No vault yet: press n to create, join or restore one."));
         }
         for (i, v) in vaults.iter().enumerate() {
             let mark = if i == sel { "> " } else { "  " };
@@ -844,7 +888,7 @@ impl Launcher {
         }
         lines.push(Line::from(""));
         let back = if self.back_to.is_some() { " · Esc back" } else { "" };
-        lines.push(Line::from(format!("↑/↓ select · Enter open · n create or join a vault · d remove from this device{back} · q quit").dim()));
+        lines.push(Line::from(format!("↑/↓ select · Enter open · n create, join or restore a vault · d remove from this device{back} · q quit").dim()));
         popup(frame, "Vaults", Text::from(lines), 80, 60);
     }
 }
@@ -888,8 +932,8 @@ impl Wizard {
         let use_master = self.setup && d.choice("unlock") == 0;
         let tpm = d.check("tpm");
         d.set_label("store", if action == 0 { "New vault folder or address (empty)" } else { "Vault folder or address" });
-        d.set_hidden("store", action == 2);
-        let login = if action == 2 { None } else { flows::store_login_labels(&d.text("store")) };
+        d.set_hidden("store", action == 2 || action == PAPER);
+        let login = if action == 2 || action == PAPER { None } else { flows::store_login_labels(&d.text("store")) };
         d.set_hidden("store_user", login.is_none());
         d.set_hidden("store_secret", login.is_none());
         if let Some((user, secret)) = login {
@@ -901,7 +945,7 @@ impl Wizard {
         d.set_hidden("device", action == RETURN);
         let join_needs_master = use_master || link_pending || action == RETURN;
         d.set_hidden("master", action != 0 && !join_needs_master);
-        d.set_label("master", if action == 0 { "Master password (new)" } else { "Master password of the vault" });
+        d.set_label("master", if action == 0 { "Master password (new)" } else { "Current master password of the vault" });
         d.set_hidden("master2", action != 0);
         for id in ["unlock", "tpm"] {
             d.set_hidden(id, !self.setup);
@@ -918,7 +962,7 @@ impl Wizard {
         let action = d.choice("action");
         let err = if action != RETURN && d.text("device").is_empty() {
             Some("Enter a name for this device.")
-        } else if action != 2 && d.text("store").is_empty() {
+        } else if action != 2 && action != PAPER && d.text("store").is_empty() {
             Some("Enter the vault folder or address.")
         } else if action == 0 && d.text("name").is_empty() {
             Some("Enter a vault name.")
@@ -970,6 +1014,7 @@ mod tests {
         let d = match &mut l.screen {
             Screen::Wizard(w) => &mut w.d,
             Screen::Unlock(d) | Screen::FinishFile(d, _) => d,
+            Screen::Paper(p) => &mut p.d,
             _ => panic!("no dialog"),
         };
         let row = d.rows.iter_mut().find(|r| r.id == id).unwrap();
@@ -980,8 +1025,10 @@ mod tests {
             _ => panic!("unsupported"),
         }
         let pending = l.app.as_ref().and_then(|a| a.unlock_link().ok()) == Some(UnlockLink::Pending);
-        if let Screen::Wizard(w) = &mut l.screen {
-            w.update(pending);
+        match &mut l.screen {
+            Screen::Wizard(w) => w.update(pending),
+            Screen::Paper(p) => p.update(),
+            _ => {}
         }
     }
 
@@ -1213,6 +1260,86 @@ mod tests {
         let (app, s, _) = opened(&mut l);
         assert_eq!(s.device_name(), "Tablet");
         assert_eq!(app.unlock_link().unwrap(), UnlockLink::Separate);
+    }
+
+    #[test]
+    fn restore_from_paper() {
+        use rootvault_core::paper::{KeyPlace, PageSize, PaperOptions, Split};
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("store");
+        let mut a = Installation::setup(&Home::new(dir.path().join("a")), b"u", P).unwrap().create_vault(&store, "Main", "Laptop", b"pw").unwrap();
+        a.edit(|st, c| st.add_item(c, "note", "Saved").map(|_| ())).unwrap();
+        let sheet = a.create_paper(&PaperOptions::default(), b"pw").unwrap();
+        let options = PaperOptions { name: "Split".into(), key: KeyPlace::None, protect: false, split: Some(Split { need: 2, of: 2 }) };
+        let split = a.create_paper(&options, b"pw").unwrap();
+        a.change_master_password(b"pw", b"new").unwrap();
+        let pdf = dir.path().join("sheet.pdf");
+        std::fs::write(&pdf, sheet.pdf(PageSize::A4).unwrap()).unwrap();
+        let error = |l: &Launcher| match &l.screen {
+            Screen::Paper(p) => p.d.error.clone(),
+            _ => panic!("paper screen, status {:?}", l.status),
+        };
+
+        // First start on a new device, with the PDF.
+        let mut l = Launcher::new(Home::new(dir.path().join("b")), P, None, false);
+        set(&mut l, "action", ACTIONS[PAPER]);
+        set(&mut l, "device", "Phone");
+        set(&mut l, "master", "pw");
+        ctrl(&mut l, 's');
+        ctrl(&mut l, 's');
+        assert!(error(&l).unwrap().contains("type the code"));
+        set(&mut l, "file", pdf.to_str().unwrap());
+        ctrl(&mut l, 's');
+        set(&mut l, "key", "nonsense");
+        ctrl(&mut l, 's');
+        assert!(error(&l).unwrap().contains("20 characters"));
+        set(&mut l, "key", sheet.key().unwrap());
+        ctrl(&mut l, 's');
+        assert!(error(&l).is_none());
+        // The vault is a local folder, so the sheet cannot say where it is here.
+        set(&mut l, "store", store.to_str().unwrap());
+        ctrl(&mut l, 's');
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        term.draw(|f| l.draw(f)).unwrap();
+        let shown: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+        assert!(shown.contains("with 1 entry") && shown.contains("Last change"), "{shown}");
+        // The old password was filled in; the vault has a new one.
+        ctrl(&mut l, 's');
+        assert!(error(&l).unwrap().contains("current master password"));
+        set(&mut l, "current", "new");
+        ctrl(&mut l, 's');
+        let (_, s, msg) = opened(&mut l);
+        assert_eq!((s.name(), s.device_name().as_str()), ("Main", "Phone"));
+        assert!(msg.contains("Joined"), "{msg}");
+
+        // Two typed sheets, then a copy into a new vault.
+        let mut l = Launcher::new(Home::new(dir.path().join("c")), P, None, false);
+        set(&mut l, "action", ACTIONS[PAPER]);
+        set(&mut l, "master", "third");
+        ctrl(&mut l, 's');
+        let codes = split.typed_codes();
+        for (i, line) in codes[0].lines().chain(codes[1].lines().skip(6)).enumerate() {
+            if i == 1 {
+                set(&mut l, "line", &line.replacen(&line[..1], if line.starts_with('A') { "B" } else { "A" }, 1));
+                ctrl(&mut l, 's');
+                assert!(error(&l).unwrap().contains("line 2"), "{:?}", error(&l));
+            }
+            set(&mut l, "line", line);
+            ctrl(&mut l, 's');
+            assert_eq!(error(&l), None);
+        }
+        set(&mut l, "store", store.to_str().unwrap());
+        ctrl(&mut l, 's');
+        set(&mut l, "what", "copy into a new vault");
+        set(&mut l, "store", dir.path().join("copy").to_str().unwrap());
+        set(&mut l, "master", "third");
+        set(&mut l, "master2", "third");
+        ctrl(&mut l, 's');
+        let (app, s, msg) = opened(&mut l);
+        assert!(msg.contains("Copied 1 entry") && msg.contains("unlocks with"), "{msg}");
+        assert_eq!(s.members().unwrap().len(), 1);
+        assert!(matches!(app.unlock_link().unwrap(), UnlockLink::Vault { .. }));
     }
 
     #[test]

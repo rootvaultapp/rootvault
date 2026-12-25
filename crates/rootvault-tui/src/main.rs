@@ -77,6 +77,9 @@ fn run(terminal: &mut ratatui::DefaultTerminal, launcher: &mut Launcher, clear_a
                 if !msg.is_empty() {
                     tui.set_status(msg);
                 }
+                if launcher.take_created() {
+                    tui.offer_paper();
+                }
                 let res = tui.run(terminal);
                 tui.clear_clipboard(true);
                 res?;

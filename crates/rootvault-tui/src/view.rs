@@ -28,6 +28,7 @@ mod form;
 mod generate;
 mod audit;
 mod links;
+mod paper;
 mod security;
 mod tags;
 mod transfer;
@@ -78,6 +79,8 @@ enum Mode {
     Info(String, Vec<Line<'static>>),
     /// A request file was read: compare its code before approving.
     FileCode(Box<FileRequest>),
+    /// A new paper backup: print it, write down its key.
+    Paper(Box<paper::Finished>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -100,6 +103,8 @@ enum DialogKind {
     Autofill,
     /// Browser extension `a`: a NativeMessagingHosts folder for a Chromium-based browser.
     BrowserDir,
+    /// Devices `p`: a new paper backup.
+    Paper,
 }
 
 struct FileRequest {
@@ -142,6 +147,8 @@ enum Action {
     Import(PathBuf),
     /// Watchtower: the online breach check.
     Breaches,
+    /// Offered after a vault was created: open the paper backup dialog.
+    OfferPaper,
     /// Remove a paired browser: its id and name.
     ForgetBrowser(String, String),
 }
@@ -189,6 +196,8 @@ enum Pending {
     Run(Action, Vec<Zeroizing<String>>),
     /// Check the current secret (the first input) before asking for the new one.
     Check(Prompt),
+    /// Make the paper backup this dialog describes.
+    Paper(Box<Dialog>),
 }
 
 /// What the first input of a prompt for `action` is.
@@ -338,6 +347,7 @@ impl Tui {
     pub fn run_pending(&mut self) {
         match self.pending.take() {
             Some(Pending::Run(action, inputs)) => self.perform(action, inputs),
+            Some(Pending::Paper(d)) => self.mode = self.make_paper(d),
             Some(Pending::Check(p)) => {
                 self.mode = match self.check_current(&p.action, p.got[0].as_bytes()) {
                     Ok(()) => Mode::Prompt(p),
@@ -546,6 +556,7 @@ impl Tui {
                     self.pending = Some(Pending::Run(action, Vec::new()));
                     Mode::Normal
                 }
+                KeyCode::Char('y') | KeyCode::Char('Y') if matches!(action, Action::OfferPaper) => Mode::Dialog(Box::new(self.paper_dialog()), DialogKind::Paper),
                 KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') if matches!(action, Action::Breaches) => Mode::Audit(0),
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
                     let devices = matches!(action, Action::RejectRequest(_));
@@ -672,13 +683,18 @@ impl Tui {
             Mode::Types(p) => self.key_types(k, p),
             Mode::Dialog(mut d, kind) => match d.handle(k) {
                 DialogEvent::Cancel => match kind {
-                    DialogKind::ApproveFile => Mode::Devices(0),
+                    DialogKind::ApproveFile | DialogKind::Paper => Mode::Devices(0),
                     DialogKind::Store | DialogKind::Export | DialogKind::Import | DialogKind::Autofill => Mode::Normal,
                     DialogKind::AddLink | DialogKind::OpenLink => Mode::Links(0),
                     DialogKind::Travel => Mode::Security(security::TRAVEL),
                     DialogKind::BrowserDir => Mode::Browser(0),
                 },
+                DialogEvent::Submit if kind == DialogKind::Paper => self.submit_paper_dialog(d),
                 DialogEvent::Submit => self.submit_dialog(d, kind),
+                DialogEvent::Changed if kind == DialogKind::Paper => {
+                    self.paper_dialog_update(&mut d);
+                    Mode::Dialog(d, kind)
+                }
                 DialogEvent::Changed if kind == DialogKind::Store => {
                     store_dialog_update(&mut d);
                     Mode::Dialog(d, kind)
@@ -694,6 +710,7 @@ impl Tui {
                 _ => Mode::Dialog(d, kind),
             },
             Mode::Info(..) => Mode::Normal,
+            Mode::Paper(f) => self.key_paper(k, f),
             Mode::CopyField(id, sel) => {
                 let fields: Vec<(String, Zeroizing<String>)> = self
                     .st()
@@ -741,6 +758,7 @@ impl Tui {
             DialogKind::Export | DialogKind::Import => self.submit_transfer_dialog(&mut d, kind),
             DialogKind::Autofill => self.submit_autofill(&d),
             DialogKind::BrowserDir => self.submit_browser_dir(&d),
+            DialogKind::Paper => return self.submit_paper_dialog(d),
         };
         match res {
             Ok(m) => m,
@@ -967,8 +985,17 @@ impl Tui {
                 .width(80);
                 Mode::Dialog(Box::new(d), DialogKind::ApproveFile)
             }
+            KeyCode::Char('p') => Mode::Dialog(Box::new(self.paper_dialog()), DialogKind::Paper),
             _ => Mode::Devices(i),
         }
+    }
+
+    /// After a vault was created: one question, answered with a single key.
+    pub fn offer_paper(&mut self) {
+        self.mode = Mode::Confirm(
+            "If you lose all devices of this vault, only a paper backup gets you back in. Print one now? You can also do it later: D, then p.".into(),
+            Action::OfferPaper,
+        );
     }
 
     fn perform(&mut self, action: Action, inputs: Vec<Zeroizing<String>>) {
@@ -1018,6 +1045,7 @@ impl Tui {
                 }
                 res
             }
+            Action::OfferPaper => Ok(String::new()),
             Action::Breaches => {
                 let res = self.perform_breaches();
                 if res.is_err() {
@@ -1070,7 +1098,7 @@ impl Tui {
             Mode::Help => draw_help(frame),
             Mode::History(id, top) => self.draw_history(frame, id, *top),
             Mode::Types(p) => self.draw_types(frame, p),
-            Mode::Confirm(text, _) => popup(frame, "Confirm", Text::from(vec![Line::from(text.as_str()), Line::from(""), Line::from("y = yes, n/Esc = no".dim())]), 60, 7),
+            Mode::Confirm(text, _) => popup_fit(frame, "Confirm", Text::from(vec![Line::from(text.as_str()), Line::from(""), Line::from("y = yes, n/Esc = no".dim())]), 60),
             Mode::Prompt(p) => {
                 let mut input = vec![Span::raw("> ")];
                 input.extend(edit::line(&p.input, p.cur, true, true, crate::ui::inner_width(frame, 70).saturating_sub(2)));
@@ -1102,6 +1130,7 @@ impl Tui {
                 lines.push(Line::from("y = the codes match · n/Esc = cancel".dim()));
                 popup_fit(frame, "Compare the codes", Text::from(lines), 80);
             }
+            Mode::Paper(f) => self.draw_paper(frame, f),
             Mode::Normal | Mode::Search => {}
         }
         if let Some(b) = &self.busy {
@@ -1315,12 +1344,17 @@ impl Tui {
     fn draw_devices(&self, frame: &mut Frame, sel: usize) {
         let members = self.s.members().unwrap_or_default();
         let me = self.s.device_id();
+        let papers = self.s.papers().unwrap_or_default();
         let mut lines = vec![Line::from("Members".bold())];
         let mut idx = 0;
         for m in &members {
             let mark = if idx == sel { "> " } else { "  " };
             let this = if m.id == me { "  (this device)" } else { "" };
             lines.push(Line::from(format!("{mark}{:<20} {}  added {}{this}", m.name, m.id.short(), fmt_time(m.added))));
+            if let Some(p) = papers.iter().find(|p| p.device == m.id) {
+                lines.push(Line::from(format!("      paper backup, {}", p.info.summary())).dim());
+                lines.extend(p.hints.iter().map(|h| Line::from(format!("      {h}")).yellow()));
+            }
             idx += 1;
         }
         lines.push(Line::from(""));
@@ -1341,7 +1375,7 @@ impl Tui {
         }
         lines.push(Line::from(""));
         lines.push(Line::from("a: approve the selected request (compare the code first) · x: reject it · f: approve a request file".dim()));
-        lines.push(Line::from("R: revoke the selected device · s: refresh · Esc: close".dim()));
+        lines.push(Line::from("p: print a paper backup · R: revoke the selected device or paper backup · s: refresh · Esc: close".dim()));
         popup(frame, "Devices", Text::from(lines), 80, 70);
     }
 
@@ -1437,7 +1471,7 @@ fn draw_help(frame: &mut Frame) {
         ("p", "generator: passwords, passphrases, usernames, email aliases, presets, history"),
         ("T", "tags: create, rename, recolor, delete, show the items of a tag"),
         ("Esc", "clear the search and the tag filter"),
-        ("D", "devices and pairing requests (f: approve a request file)"),
+        ("D", "devices and pairing requests (f: approve a request file, p: print a paper backup)"),
         ("S", "security: TPM binding, unlock secret, master password, Travel Mode"),
         ("L", "vault store: where the vault lives; move it or log in again"),
         ("K", "sub-vault links: link another vault, add this device to a linked one"),
@@ -1459,7 +1493,7 @@ fn clear_at(after: Duration) -> Option<Instant> {
 }
 
 /// Show the login rows only for stores that need them.
-fn store_dialog_update(d: &mut Dialog) {
+pub(crate) fn store_dialog_update(d: &mut Dialog) {
     let login = flows::store_login_labels(&d.text("store"));
     d.set_hidden("store_user", login.is_none());
     d.set_hidden("store_secret", login.is_none());
@@ -2611,6 +2645,56 @@ mod tests {
         assert_eq!(rule(&t), rootvault_core::autofill::RuleChoice::Never);
         assert!(t.st().unwrap().items[&id].page_rule().is_none());
         assert!(screen(&mut t, &mut term).contains("Never offered"));
+    }
+
+    #[test]
+    fn paper_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut inst = Installation::setup(&Home::new(dir.path().join("a")), b"u", KdfProfile::insecure_test()).unwrap();
+        let s = inst.create_vault(&dir.path().join("store"), "Personal", "Laptop", b"pw").unwrap();
+        let mut t = Tui::new(inst, s, Duration::from_secs(30));
+        t.clipboard = None;
+        t.offer_paper();
+        let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        assert!(screen(&mut t, &mut term).contains("Print one now?"));
+        press(&mut t, KeyCode::Char('n'));
+        assert!(matches!(t.mode, Mode::Normal));
+        t.offer_paper();
+        press(&mut t, KeyCode::Char('y'));
+        let shown = screen(&mut t, &mut term);
+        assert!(shown.contains("also needs your current master password") && shown.contains("in a folder on this device"), "{shown}");
+        press(&mut t, KeyCode::Tab);
+        press(&mut t, KeyCode::Char(' '));
+        assert!(screen(&mut t, &mut term).contains("can read every entry"));
+        press(&mut t, KeyCode::Char(' '));
+
+        let submit = |t: &mut Tui| {
+            t.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+            t.run_pending();
+        };
+        let file = dir.path().join("sheet.pdf");
+        if let Mode::Dialog(d, _) = &mut t.mode {
+            let row = d.rows.iter_mut().find(|r| r.id == "target").unwrap();
+            row.input = crate::ui::Input::Choice { opts: vec!["print".into(), "save a PDF".into()], sel: 1 };
+        }
+        set_text(&mut t, "file", file.to_str().unwrap());
+        submit(&mut t);
+        let Mode::Dialog(d, _) = &mut t.mode else { panic!("dialog expected") };
+        assert_eq!(d.error.as_deref(), Some("Wrong master password."));
+        d.rows.iter_mut().find(|r| r.id == "master").unwrap().input = crate::ui::Input::Secret(Zeroizing::new("pw".into()));
+        submit(&mut t);
+        assert!(matches!(t.mode, Mode::Paper(_)), "{}", t.status);
+        let shown = screen(&mut t, &mut term);
+        assert!(shown.contains("shown only now") && shown.contains("Remember the master password"), "{shown}");
+        assert!(std::fs::read(&file).unwrap().starts_with(b"%PDF"));
+        typ(&mut t, "ABC");
+        press(&mut t, KeyCode::Enter);
+        assert!(screen(&mut t, &mut term).contains("20 characters"));
+        press(&mut t, KeyCode::Esc);
+        assert!(screen(&mut t, &mut term).contains("never shown again"));
+        press(&mut t, KeyCode::Esc);
+        assert!(matches!(t.mode, Mode::Devices(_)));
+        assert!(screen(&mut t, &mut term).contains("paper backup, needs the sheet"));
     }
 
     #[test]
