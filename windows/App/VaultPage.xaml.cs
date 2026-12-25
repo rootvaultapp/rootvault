@@ -287,7 +287,7 @@ internal sealed partial class VaultPage : UserControl, IPage
     internal void ShowTag(string id)
     {
         Search.Text = "";
-        filter = new(true, true, false, [id], [], false);
+        filter = Active with { Archived = true, Tags = [id] };
     }
 
     private Task SetFilter(ItemFilterSpec changed)
