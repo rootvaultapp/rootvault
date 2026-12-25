@@ -620,6 +620,20 @@ try {
     Check ($hostFile.path -eq (Join-Path (Split-Path (Resolve-Path $App)) 'rootvault-native-host.exe')) 'the one next to the app'
     Switch-Element (Find-Id 'BrowserExtension')
     Check ([bool](Wait-For { -not (Get-Settings).browser_extension -and @($hostKeys | Where-Object { Test-Path $_ }).Count -eq 0 } 'the end of the registration' 5)) 'switched off, it is registered no more'
+    $start = New-Object Diagnostics.ProcessStartInfo($bridgeCheck, "browsers ""$testHome""")
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $start.RedirectStandardInput = $start.RedirectStandardOutput = $true
+    $other = [Diagnostics.Process]::Start($start)
+    try {
+        if ($other.StandardOutput.ReadLine() -ne 'listens') { throw 'the other app could not serve the browsers' }
+        Switch-Element (Find-Id 'BrowserExtension')
+        Check ([bool](Wait-For { (Get-Name 'BrowserStatus') -like 'Another Rootvault app*' } 'the status' 5)) 'while another Rootvault app serves the browsers, the page says so'
+        $other.StandardInput.Close()
+        [void]$other.WaitForExit(5000)
+        Check ([bool](Wait-For { (Get-Name 'BrowserStatus') -like 'On.*' } 'the status' 10)) 'and this one takes over when that one ends'
+    } finally { if (-not $other.HasExited) { $other.Kill() } }
+    Switch-Element (Find-Id 'BrowserExtension')
+    [void](Wait-For { @($hostKeys | Where-Object { Test-Path $_ }).Count -eq 0 } 'the end of the registration' 5)
     # What Windows sends when the user locks the computer (WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK).
     [void][Test.Win]::PostMessageW($window, 0x2B1, [IntPtr]7, [IntPtr]::Zero)
     Start-Sleep -Seconds 1

@@ -19,6 +19,8 @@
 //                                     a device answers that file with a sign-in file; prints both codes
 //   bridge-check serve <folder>       be a Nextcloud server on this computer until the input ends;
 //                                     prints its address (user alice, app password apppw)
+//   bridge-check browsers <home>     serve the browser extension there until the input ends, as another
+//                                     Rootvault app would; prints "listens" or "taken"
 //   bridge-check scan <pid> <text>    how often a running program has the text in its memory
 //   bridge-check memory               print how much memory an unlock and 20 locks leave in use
 //                                     (takes six minutes)
@@ -82,6 +84,11 @@ internal static class Program
             using var server = new CloudServer(files);
             Console.WriteLine(server.Address);
             while (Console.ReadLine() != null) { }
+            return 0;
+        }
+        if (args is ["browsers", var browserHome])
+        {
+            BrowserHolder.Run(browserHome);
             return 0;
         }
         if (args is ["scan", var process, var text])
