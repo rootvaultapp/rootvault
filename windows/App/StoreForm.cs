@@ -42,6 +42,9 @@ internal sealed partial class StoreForm : UserControl
 
     private NextcloudLogin? nextcloud; // Approved in the browser.
     private string? trusted; // The SSH server whose key the user compared.
+    /// <summary>The user picked another kind of storage.</summary>
+    internal event Action? KindChanged;
+
     private int attempt; // Of a browser login; another number ends the wait.
 
     /// <param name="folderNote">What to say about a folder on this computer.</param>
@@ -273,6 +276,7 @@ internal sealed partial class StoreForm : UserControl
     private void ShowKind()
     {
         for (var i = 0; i < parts.Length; i++) parts[i].Visibility = Ui.Shown(i == kind.SelectedIndex);
+        KindChanged?.Invoke();
     }
 
     internal void Forget()

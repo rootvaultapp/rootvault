@@ -100,6 +100,7 @@ internal sealed partial class VaultSettingsPage : Sheet
     {
         storage.Children.Clear();
         move = new StoreForm(Worker, Dialogs, files, "Another folder on this computer. An empty one is set up for the vault.");
+        move.KindChanged += QuietError;
         move.Suggest(location);
         var go = Ui.Button("MoveNow", "Check and use it", Move, accent: true);
         var cancel = Ui.Button("CancelMove", "Cancel", () => ShowStorage(login, location));

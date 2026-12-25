@@ -72,7 +72,12 @@ internal sealed partial class AddVaultView : Sheet
 
         master1.PasswordChanged += (_, _) => masterRating.Text = Current == Way.Create ? Passwords.Describe(master1) : "";
         secret1.PasswordChanged += (_, _) => secretRating.Text = Passwords.Describe(secret1);
-        way.SelectionChanged += (_, _) => ShowParts();
+        way.SelectionChanged += (_, _) =>
+        {
+            QuietError();
+            ShowParts();
+        };
+        store.KindChanged += QuietError;
         unlock.SelectionChanged += (_, _) => ShowParts();
         way.SelectedIndex = unlock.SelectedIndex = 0;
         ShowParts();

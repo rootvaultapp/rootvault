@@ -68,6 +68,12 @@ internal abstract partial class Sheet : UserControl, IPage
 
     protected void Quiet() => message.IsOpen = false;
 
+    /// <summary>The user goes on with something else: an error of before says nothing about it.</summary>
+    protected void QuietError()
+    {
+        if (message.Severity == InfoBarSeverity.Error) Quiet();
+    }
+
     /// <summary>The result, or null after an error (which is shown) or a lock.</summary>
     protected async Task<T?> Try<T>(Func<Engine, T> job) where T : class
     {

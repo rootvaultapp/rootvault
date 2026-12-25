@@ -166,6 +166,7 @@ internal sealed partial class JoinView : Sheet
         signin = bytes;
         store?.Forget();
         store = new StoreForm(Worker, Dialogs, files, "The same folder as on the other device, for example the one a sync tool keeps up to date here.");
+        store.KindChanged += QuietError;
         store.Suggest(location);
         answer.Children.Clear();
         answer.Children.Add(Ui.Text("3. Where does this computer find the vault?"));

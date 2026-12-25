@@ -156,6 +156,7 @@ try {
     foreach ($kind in 'Nextcloud', 'SFTP (SSH)') {
         Select-Choice 'StoreKind' $kind
         Start-Sleep -Milliseconds 300
+        Check (-not ((Get-Texts) -match 'There is no vault here yet')) 'another kind of storage takes the old message away'
         Save-Look "storage-$($kind.Split(' ')[0].ToLowerInvariant())"
     }
     Select-Choice 'StoreKind' 'A folder on this computer'
