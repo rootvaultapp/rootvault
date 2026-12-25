@@ -237,7 +237,7 @@ internal sealed partial class VaultPage : UserControl, IPage
         // A list that is the same stays, with its place and the focus: a sync comes every 30 seconds.
         if (Items.ItemsSource is not List<ItemRow> old || old.Count != rows.Count || !old.Zip(rows).All(p => p.First.LooksLike(p.Second)))
         {
-            var focused = Items.FocusState != FocusState.Unfocused || FocusManager.GetFocusedElement(XamlRoot) is ListViewItem;
+            var focused = Items.FocusState != FocusState.Unfocused || (XamlRoot is { } root && FocusManager.GetFocusedElement(root) is ListViewItem);
             Items.ItemsSource = rows;
             if (focused) Items.Focus(FocusState.Programmatic);
         }
