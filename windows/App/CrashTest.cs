@@ -6,7 +6,14 @@ namespace Rootvault.App;
 /// <summary>Only in the build of `build.ps1 -CrashTest`: end the app the way ROOTVAULT_CRASH says.</summary>
 internal static partial class CrashTest
 {
-    public static unsafe void Run()
+    public static async void Run()
+    {
+        // At once, or when the start is long over.
+        if (int.TryParse(Environment.GetEnvironmentVariable("ROOTVAULT_CRASH_AFTER"), out var ms)) await Task.Delay(ms);
+        End();
+    }
+
+    private static unsafe void End()
     {
         switch (Environment.GetEnvironmentVariable("ROOTVAULT_CRASH"))
         {

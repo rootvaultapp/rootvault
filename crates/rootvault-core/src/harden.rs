@@ -43,6 +43,32 @@ pub fn no_crash_reports() -> bool {
     }
 }
 
+/// End this process at an unhandled exception without Windows Error Reporting, whatever its
+/// error mode is at that moment. [`no_crash_reports`] alone is not enough in a program with a
+/// window: `GetFileVersionInfo` and `PathFileExists` replace the error mode of the whole process
+/// for the time of the call, and Direct3D and the graphics drivers call them on their own threads.
+/// A fail-fast (`RaiseFailFastException`, `__fastfail`) is no exception in this sense; there only
+/// the error mode counts. Processes started from this one stay outside of the job this makes.
+/// Lasts until the process ends.
+#[cfg(windows)]
+pub fn die_on_unhandled_exceptions() -> bool {
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+    // SAFETY: `limits` is what this information class takes, with its size. The handle of the job
+    // stays open until the process ends.
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        !job.is_null()
+            && SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const limits).cast(), size_of_val(&limits) as u32) != 0
+            && AssignProcessToJobObject(job, GetCurrentProcess()) != 0
+    }
+}
+
 /// Ask Windows Error Reporting to leave out programs with this one's file name, for this
 /// user, or undo that. Windows also reports windows that hang, and [`no_crash_reports`] does
 /// not cover those. **This stays** after the process ended, as a value in the registry key
@@ -74,6 +100,7 @@ mod tests {
     #[cfg(windows)]
     fn crashes_are_not_reported() {
         use windows_sys::Win32::System::Diagnostics::Debug::{GetErrorMode, SEM_NOGPFAULTERRORBOX};
+        assert!(super::die_on_unhandled_exceptions());
         assert!(super::disable_core_dumps());
         assert_ne!(unsafe { GetErrorMode() } & SEM_NOGPFAULTERRORBOX, 0);
     }

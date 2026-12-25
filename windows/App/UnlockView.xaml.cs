@@ -66,6 +66,7 @@ internal sealed partial class UnlockView : UserControl
     {
         if (busy || !HasPassword()) return;
         Message.IsOpen = false;
+        Bridge.RenewHardening();
         SetBusy(true);
         try
         {

@@ -69,7 +69,16 @@ pub fn save_gui_settings(home: String, settings: GuiSettings) -> R<()> {
 #[uniffi::export]
 pub fn harden_process() {
     harden::disable_core_dumps();
+    harden::die_on_unhandled_exceptions();
     harden::exclude_from_reports(true);
+}
+
+/// Set the error mode again that [`harden_process`] set. Windows and graphics drivers change it
+/// for moments, and when two of them do that at the same time, it can stay changed. Call it
+/// before secrets come into the process, and now and then while they are there.
+#[uniffi::export]
+pub fn renew_hardening() {
+    harden::no_crash_reports();
 }
 
 /// For uninstalling: remove what [`harden_process`] left in the user's registry.

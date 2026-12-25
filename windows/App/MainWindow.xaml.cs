@@ -66,7 +66,11 @@ internal sealed partial class MainWindow : Window
         ((FrameworkElement)Content).Loaded += (_, _) => input.Watch(Content.XamlRoot.ContentIsland);
         idleCheck = DispatcherQueue.CreateTimer();
         idleCheck.Interval = TimeSpan.FromSeconds(10);
-        idleCheck.Tick += (_, _) => LockIfIdle();
+        idleCheck.Tick += (_, _) =>
+        {
+            Bridge.RenewHardening();
+            LockIfIdle();
+        };
         idleCheck.Start();
         // Back in front after a while: look for changes right away.
         Activated += (_, args) =>
