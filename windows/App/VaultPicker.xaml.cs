@@ -43,9 +43,13 @@ internal sealed partial class VaultPicker : UserControl, IPage
         if (notice != null) Show(InfoBarSeverity.Success, notice);
         Loaded += async (_, _) =>
         {
-            List.Focus(FocusState.Programmatic);
             // Read anew each time: joining, linking and removing change the list.
-            if (await Fill() is [{ Status: VaultStatus.Active, Error: null } vault] && only) await Open(vault.LocalId);
+            var vaults = await Fill();
+            if (gone) return;
+            // An empty list takes no focus, and a filled one only once its rows are there.
+            List.UpdateLayout();
+            (vaults.Length > 0 ? (Control)List : AddButton).Focus(FocusState.Programmatic);
+            if (vaults is [{ Status: VaultStatus.Active, Error: null } vault] && only) await Open(vault.LocalId);
         };
     }
 
