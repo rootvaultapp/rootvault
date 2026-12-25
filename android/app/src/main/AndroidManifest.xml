@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
-    <!-- Only while scanning a QR code (one-time codes, Wi-Fi networks, joining a vault). -->
+    <!-- Only while scanning a QR code (one-time codes, Wi-Fi networks, joining a vault, paper backups). -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 

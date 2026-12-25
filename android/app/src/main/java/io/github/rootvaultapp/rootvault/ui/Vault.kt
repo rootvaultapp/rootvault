@@ -124,6 +124,7 @@ fun VaultScreen(c: Controller) {
                 DropdownMenuItem(text = { Text("Vaults") }, onClick = { menu = false; c.showVaults() })
                 DropdownMenuItem(text = { Text("Join another vault") }, onClick = { menu = false; c.navigate(Screen.AddVault(join = true, firstRun = false)) })
                 DropdownMenuItem(text = { Text("Create a vault") }, onClick = { menu = false; c.navigate(Screen.AddVault(join = false, firstRun = false)) })
+                DropdownMenuItem(text = { Text("Restore from a paper backup") }, onClick = { menu = false; c.navigate(Screen.PaperRestore(firstRun = false)) })
                 DropdownMenuItem(text = { Text("Settings") }, onClick = { menu = false; c.showSettings() })
             }
         },

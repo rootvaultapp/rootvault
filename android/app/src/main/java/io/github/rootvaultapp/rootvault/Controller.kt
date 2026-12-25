@@ -1,6 +1,7 @@
 package io.github.rootvaultapp.rootvault
 
 import android.content.SharedPreferences
+import android.print.PrintJob
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -34,6 +35,10 @@ import io.github.rootvaultapp.rootvault.core.LinkView
 import io.github.rootvaultapp.rootvault.core.ExportKind
 import io.github.rootvaultapp.rootvault.core.ExportResult
 import io.github.rootvaultapp.rootvault.core.TemplateView
+import io.github.rootvaultapp.rootvault.core.PaperDefaults
+import io.github.rootvaultapp.rootvault.core.PaperForm
+import io.github.rootvaultapp.rootvault.core.PaperMade
+import io.github.rootvaultapp.rootvault.core.PaperNext
 import io.github.rootvaultapp.rootvault.core.VaultStatus
 import io.github.rootvaultapp.rootvault.core.VaultInfo
 import io.github.rootvaultapp.rootvault.core.WifiLogin
@@ -75,6 +80,10 @@ sealed interface Screen {
     data class Edit(val item: ItemDetail?, val template: TemplateView, val scan: Boolean = false) : Screen
     data object Vaults : Screen
     data object Devices : Screen
+    /** Make a paper backup, or show the one just made ([Controller.paper]). */
+    data object Paper : Screen
+    /** [firstRun]: this phone holds no vault yet, and before the first step no keystore. */
+    data class PaperRestore(val firstRun: Boolean) : Screen
     data object Settings : Screen
     data object Alerts : Screen
     data object Watchtower : Screen
@@ -196,6 +205,7 @@ class Controller(
     /** Back navigation; false when there is nothing to go back to. */
     fun goBack(): Boolean {
         val prev = back.removeLastOrNull() ?: return false
+        if (screen is Screen.PaperRestore) dropRestore()
         screen = prev
         error = null
         if (prev == Screen.Vault) refreshView()
@@ -235,8 +245,13 @@ class Controller(
 
     fun lock() {
         if (screen == Screen.Welcome || screen is Screen.AddVault && (screen as Screen.AddVault).firstRun) return
+        // Nothing of the vault is open yet, and locking would throw away the sheets read so far.
+        if ((screen as? Screen.PaperRestore)?.firstRun == true && restore !is PaperNext.Found) return
         if (screen == Screen.Loading || unlockGate.locking) return
         lockGeneration++
+        paper?.let { if (!it.keyChecked) paperReminder = it.made.reminder }
+        paper = null
+        restore = null
         clipboard.clearNow()
         poller?.cancel()
         view = null
@@ -491,6 +506,7 @@ class Controller(
                 }
             }
             handleOpened(opened)
+            if (!join && opened is Opened.Vault && opened.notice.isEmpty()) paperOffer = opened.view.localId
             vaults = io { engine.vaults() }
             forgetNextcloudLogin()
         }
@@ -1239,6 +1255,167 @@ class Controller(
         loadDevices()
         toast = "${m.name} was removed."
     }
+
+    // ---------------------------------------------------------------- paper backups
+
+    /** A finished paper backup, on the screen until the user is done with it. */
+    class PaperSheet(val made: PaperMade) {
+        /** Printed or saved. */
+        var out by mutableStateOf(false)
+        /** The user typed the key back from the paper. */
+        var keyChecked by mutableStateOf(false)
+    }
+
+    var paper by mutableStateOf<PaperSheet?>(null)
+        private set
+    /** The vault just created on this phone: offer to print a paper backup of it. */
+    var paperOffer by mutableStateOf<String?>(null)
+    /**
+     * Rootvault locked while a finished backup was on the screen: its key, shown once more
+     * after the next unlock. Only this text outlives the lock.
+     */
+    var paperReminder by mutableStateOf<String?>(null)
+
+    suspend fun paperDefaults(): PaperDefaults = io { engine.paperDefaults() }
+
+    fun createPaper(form: PaperForm, master: String, failed: () -> Unit) = run("Signing with the master password, this can take a minute…") {
+        val generation = lockGeneration
+        try {
+            val made = io { engine.createPaper(form, master) }
+            if (generation == lockGeneration) paper = PaperSheet(made) else paperReminder = made.reminder
+        } catch (e: RvException) {
+            failed()
+            throw e
+        }
+    }
+
+    suspend fun paperPdf(letter: Boolean): ByteArray = io { engine.paperPdf(letter) }
+
+    /** Follow a job of the print dialog until the user printed or cancelled it. */
+    fun followPrint(sheet: PaperSheet, job: PrintJob) {
+        scope.launch {
+            while (isActive && paper === sheet) {
+                if (job.isCancelled || job.isFailed) return@launch
+                if (job.isQueued || job.isStarted || job.isBlocked || job.isCompleted) {
+                    sheet.out = true
+                    return@launch
+                }
+                delay(500)
+            }
+        }
+    }
+
+    /** Null when [typed] is the key of the backup on the screen, else what is wrong. */
+    suspend fun checkPaperKey(typed: String): String? = try {
+        io { engine.checkPaperKey(typed) }
+        paper?.keyChecked = true
+        null
+    } catch (e: RvException) {
+        e.userMessage()
+    }
+
+    /** Leave the finished backup; [discard]: take it out of the vault again. */
+    fun leavePaper(discard: Boolean) = run(if (discard) "Removing the backup…" else "Loading…") {
+        if (discard) {
+            try {
+                io { engine.discardPaper() }
+            } catch (e: RvException) {
+                throw RvException.Invalid("${e.userMessage()} The backup is still in the device list; remove it there later.")
+            }
+            toast = "The paper backup was removed again."
+        } else {
+            io { engine.forgetPaper() }
+        }
+        paper = null
+        members = io { engine.members() }
+        deviceHistory = io { engine.deviceHistory() }
+        goBack()
+    }
+
+    /** What restoring from paper asks for; null before it was started. */
+    var restore by mutableStateOf<PaperNext?>(null)
+        private set
+
+    private fun dropRestore() {
+        restore = null
+        forgetNextcloudLogin()
+        scope.launch { runCatching { io { engine.paperStart() } } }
+    }
+
+    /** Start restoring. A phone that is not set up first gets its keystore, opened by [master]. */
+    fun startRestore(master: String) = run("Preparing…") {
+        if (!engine.isSetUp()) {
+            if (master.isEmpty()) throw RvException.Invalid("Enter the master password.")
+            io { engine.setup(true, master) }
+            quick.notePasswordUnlock()
+            offerQuickUnlock = quick.available() && !quick.isEnrolled()
+            // Going back leads to a set-up phone without a vault now.
+            back.clear()
+            back.addLast(Screen.NoVault)
+        }
+        restore = io { engine.paperStart() }
+    }
+
+    /** One step of the restore. */
+    fun restoreStep(label: String, step: () -> PaperNext) = run(label) {
+        val generation = lockGeneration
+        val next = io(step)
+        if (generation != lockGeneration || screen !is Screen.PaperRestore) return@run
+        restore = next
+        if (next is PaperNext.Found) forgetNextcloudLogin()
+        if (next is PaperNext.Store) error = next.error?.replaceFirstChar { it.uppercase() }
+    }
+
+    /** The restore step that reads a sheet from a file. */
+    suspend fun restoreFile(read: suspend () -> PaperNext) {
+        val generation = lockGeneration
+        busy = "Reading…"
+        error = null
+        try {
+            val next = withContext(Dispatchers.IO) { read() }
+            if (generation == lockGeneration && screen is Screen.PaperRestore) restore = next
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (generation == lockGeneration) error = e.userMessage()
+        } finally {
+            if (generation == lockGeneration) busy = null
+        }
+    }
+
+    fun restoreReach(location: String, user: String, secret: String, ncFolder: String?) = run("Opening the vault…") {
+        val nc = nextcloudFor(ncFolder)
+        val next = if (nc != null) io { engine.paperReachNextcloud(nc, ncFolder!!) } else io { engine.paperReach(location, user, secret) }
+        if (screen !is Screen.PaperRestore) return@run
+        restore = next
+        forgetNextcloudLogin()
+    }
+
+    fun restoreJoin(device: String, master: String) = run("Signing with the master password, this can take a minute…") {
+        restored(io { engine.paperJoin(device, master) })
+    }
+
+    fun restoreCopy(location: String, user: String, secret: String, ncFolder: String?, name: String, device: String, master: String) =
+        run("Creating the vault and copying the entries…") {
+            if (master.isEmpty()) throw RvException.Invalid("Enter the master password.")
+            val nc = nextcloudFor(ncFolder)
+            restored(
+                if (nc != null) io { engine.paperCopyNextcloud(nc, ncFolder!!, name, device, master) }
+                else io { engine.paperCopy(location, user, secret, name, device, master) },
+            )
+            forgetNextcloudLogin()
+        }
+
+    private suspend fun restored(j: Joined) {
+        restore = null
+        prefs.edit().putString("last_vault", j.view.localId).apply()
+        vaults = io { engine.vaults() }
+        showVault(j.view)
+        notice = j.message
+    }
+
+    private fun nextcloudFor(ncFolder: String?): NextcloudLogin? =
+        if (ncFolder == null) null else ncLogin?.takeIf { ncAccount != null } ?: throw RvException.Invalid("Log in to Nextcloud first.")
 
     // ---------------------------------------------------------------- settings
 

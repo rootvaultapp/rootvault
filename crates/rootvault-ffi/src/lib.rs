@@ -21,6 +21,7 @@ use rootvault_core::{App, Error, Home, Session};
 use zeroize::Zeroizing;
 
 mod generator;
+mod paper;
 mod wifi;
 mod tls;
 
@@ -578,6 +579,17 @@ pub struct Member {
     pub added: u64,
     pub added_by: String,
     pub this_device: bool,
+    /// Set for a printed paper backup.
+    pub paper: Option<PaperMember>,
+}
+
+/// A paper backup in the device list.
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct PaperMember {
+    /// "needs the sheet + the key written on it + the master password from that day".
+    pub summary: String,
+    /// Why to print a new one; empty when it is up to date as far as this phone knows.
+    pub hints: Vec<String>,
 }
 
 /// One change of the devices or the master password (a chain block), for the device
@@ -1022,6 +1034,10 @@ struct Core {
     pending_copy: Option<(String, StoreSpec)>,
     /// A checked sign-in file, waiting for the user to compare its code.
     pending_signin: Option<core_vault::PendingSignin>,
+    /// A new paper backup on the screen.
+    making: Option<paper::Making>,
+    /// A paper backup being restored.
+    paper: flows::PaperRestore,
 }
 
 /// A store location in words a phone user recognises: a folder chosen with the system
@@ -1068,6 +1084,8 @@ impl Core {
     fn lock(&mut self) {
         self.set_session(None);
         self.pending_copy = None;
+        self.making = None;
+        self.paper = Default::default();
         self.app = None;
         self.unlock = None;
         self.sync_error = None;
@@ -1530,7 +1548,7 @@ impl Engine {
         let home = Home::new(home_dir);
         let profile = if fast_kdf { KdfProfile::insecure_test() } else { KdfProfile::standard() };
         let (tx, rx) = mpsc::channel::<Job>();
-        let core = Core { home: home.clone(), profile, app: None, session: None, unlock: None, sync_error: None, pending_copy: None, pending_signin: None };
+        let core = Core { home: home.clone(), profile, app: None, session: None, unlock: None, sync_error: None, pending_copy: None, pending_signin: None, making: None, paper: Default::default() };
         thread::Builder::new()
             .name("rootvault-core".into())
             // ML-DSA keeps large values on the stack.
@@ -2552,11 +2570,13 @@ impl Engine {
             let me = s.device_id();
             let meta = s.latest_meta()?;
             let Some(meta) = meta else { return Ok(Vec::new()) };
+            let papers = s.papers()?;
+            let paper = |id| papers.iter().find(|p| p.device == id).map(|p| PaperMember { summary: p.info.summary(), hints: p.hints.clone() });
             let name_of = |id: &rootvault_core::crypto::Hash| meta.members.iter().find(|m| &m.id == id).map(|m| m.name.clone()).unwrap_or_default();
             Ok(meta
                 .members
                 .iter()
-                .map(|m| Member { id: m.id.to_string(), name: m.name.clone(), added: m.added, added_by: name_of(&m.by), this_device: m.id == me })
+                .map(|m| Member { id: m.id.to_string(), name: m.name.clone(), added: m.added, added_by: name_of(&m.by), this_device: m.id == me, paper: paper(m.id) })
                 .collect())
         })?
     }
