@@ -139,6 +139,7 @@ internal sealed partial class FieldEditor : UserControl
         (origin, bits) = entropy > 0 ? (new string(value.AsSpan()), entropy) : (null, 0);
         if (secret != null) secret.Password = value;
         else if (text != null) text.Text = value;
+        DescribeCover(); // A box that is not on screen does not say that its text is different.
     }
 
     public void Focus() => ((Control?)cover ?? text ?? secret ?? (Control)toggle!).Focus(FocusState.Programmatic);
