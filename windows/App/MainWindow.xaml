@@ -33,6 +33,11 @@
             SelectionChanged="OnNavigate"
             ItemInvoked="OnInvoke">
             <NavigationView.MenuItems>
+                <NavigationViewItem x:Name="SetupItem" Content="Set up">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE710;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem x:Name="UnlockItem" Content="Unlock">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE785;" />
@@ -46,6 +51,21 @@
                 <NavigationViewItem x:Name="GeneratorItem" Content="Generator" ToolTipService.ToolTip="Generator (Ctrl+G)">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE8B1;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="DevicesItem" Content="Devices">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE975;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="SecurityItem" Content="Security">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xEA18;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="VaultItem" Content="This vault">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8B7;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="VaultsItem" Content="Vaults">

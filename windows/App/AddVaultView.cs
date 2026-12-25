@@ -1,0 +1,238 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Rootvault.Core;
+
+namespace Rootvault.App;
+
+/// <summary>
+/// Create a vault or join one. On the first start it also chooses what unlocks Rootvault on this
+/// computer. Nothing is written before everything is checked, and a try that fails takes back
+/// what it made.
+/// </summary>
+internal sealed partial class AddVaultView : Sheet
+{
+    private enum Way { Create, Join, JoinWithFile }
+
+    private readonly bool first;
+    private readonly Action<Opened> opened;
+    private readonly RadioButtons way = new() { Name = "Way" };
+    private readonly StoreForm store;
+    private readonly StackPanel place, vault, master, secrets;
+    private readonly TextBox name = new() { Name = "VaultName", Header = "Name of the vault", Text = "Personal" };
+    private readonly TextBox device = new() { Name = "DeviceName", Header = "Name of this computer in the vault", Text = Environment.MachineName };
+    private readonly PasswordBox master1 = new() { Name = "Master" };
+    private readonly PasswordBox master2 = new() { Name = "MasterRepeat", Header = "Repeat the master password" };
+    private readonly TextBlock masterNote = Ui.Note(""), masterRating = Ui.Note(""), secretRating = Ui.Note("");
+    private readonly RadioButtons unlock = new() { Name = "UnlockWith", Header = "Unlock Rootvault on this computer with" };
+    private readonly PasswordBox secret1 = new() { Name = "UnlockSecret", Header = "Unlock secret" };
+    private readonly PasswordBox secret2 = new() { Name = "UnlockSecretRepeat", Header = "Repeat the unlock secret" };
+    private readonly Button go, cancel;
+    private readonly StackPanel form;
+    private int attempt; // Another number means the user stopped waiting for a check.
+    private bool checking, writing;
+
+    /// <param name="first">There is no keystore on this computer yet.</param>
+    /// <param name="notice">Shown above the form.</param>
+    /// <param name="back">Called for Cancel; there is no way back on the first start.</param>
+    internal AddVaultView(VaultWorker worker, Dialogs dialogs, Files files, bool first, string? notice, Action<Opened> opened, Action back)
+        : base(worker, dialogs, first ? "Set up Rootvault" : "Add a vault")
+    {
+        (this.first, this.opened) = (first, opened);
+        way.Items.Add("Create a new vault");
+        way.Items.Add("Join a vault that another device has, through its storage");
+        way.Items.Add("Join a vault with files, for example on a USB stick");
+        store = new StoreForm(worker, dialogs, files, "An empty folder for a new vault. A sync tool, such as Syncthing, can keep it in step with your other devices.");
+        place = Ui.Column(4, Ui.Section("Where the vault is stored"), store);
+        vault = Ui.Column(12, name, device);
+        unlock.Items.Add("The master password");
+        unlock.Items.Add("A separate unlock secret");
+        secrets = Ui.Column(12, secret1, secretRating, secret2);
+        master = Ui.Column(12, Ui.Section("Master password"), masterNote, master1, masterRating, master2);
+        go = Ui.Button("Go", "", Submit, accent: true);
+        cancel = Ui.Button("CancelButton", "Cancel", () =>
+        {
+            if (checking) Stop();
+            else back();
+        });
+        form = Ui.Column(12,
+            Ui.Note(first ? "Rootvault keeps your passwords encrypted in storage you choose. Only your devices can open them." : "A computer can hold several vaults, for example one of your own and one for the family."),
+            way, place, Ui.Section("Names"), vault, master);
+        if (first)
+        {
+            form.Children.Add(Ui.Section("Unlocking this computer"));
+            form.Children.Add(Ui.Note("With the master password there is one secret to remember. A separate one keeps the master password off this computer's daily use: someone who learns it here can read the vault, but cannot approve new devices."));
+            form.Children.Add(unlock);
+            form.Children.Add(secrets);
+        }
+        Body.Children.Add(form);
+        var buttons = Ui.Row(go, cancel);
+        buttons.Margin = new Thickness(0, 20, 0, 0);
+        Body.Children.Add(buttons);
+
+        master1.PasswordChanged += (_, _) => masterRating.Text = Current == Way.Create ? Passwords.Describe(master1) : "";
+        secret1.PasswordChanged += (_, _) => secretRating.Text = Passwords.Describe(secret1);
+        way.SelectionChanged += (_, _) => ShowParts();
+        unlock.SelectionChanged += (_, _) => ShowParts();
+        way.SelectedIndex = unlock.SelectedIndex = 0;
+        ShowParts();
+        if (notice != null) Tell(notice, InfoBarSeverity.Warning);
+        Loaded += (_, _) => way.Focus(FocusState.Programmatic);
+    }
+
+    private Way Current => (Way)Math.Max(0, way.SelectedIndex);
+    private bool UsesMaster => unlock.SelectedIndex != 1;
+
+    public override bool IsDirty => writing || (store.IsDirty || new[] { master1, master2, secret1, secret2 }.Any(StoreForm.IsFilled));
+
+    public override async Task<bool> MayLeave()
+    {
+        if (writing) return false;
+        // On the first start the form stays while another page is on screen.
+        return first || !IsDirty || await Dialogs.Ask("Discard what you entered?", "No vault was added yet.", "Discard", danger: true) == true;
+    }
+
+    public override void Forget()
+    {
+        Stop();
+        store.Forget();
+        foreach (var box in new[] { master1, master2, secret1, secret2 }) box.Password = "";
+        name.Text = device.Text = "";
+        base.Forget();
+    }
+
+    private void ShowParts()
+    {
+        var create = Current == Way.Create;
+        name.Visibility = master2.Visibility = masterRating.Visibility = Ui.Shown(create);
+        place.Visibility = Ui.Shown(Current != Way.JoinWithFile);
+        // To join, the master password is only needed when this computer unlocks with it.
+        master.Visibility = Ui.Shown(create || (first && UsesMaster));
+        master1.Header = create ? "Master password" : "Master password of the vault";
+        masterNote.Text = create
+            ? "Protects your vault, and approves new devices. Choose a long one you can remember: it cannot be recovered."
+            : "The master password of the vault you join. This computer unlocks with it.";
+        secrets.Visibility = Ui.Shown(first && !UsesMaster);
+        go.Content = Current switch
+        {
+            Way.Create => "Create the vault",
+            Way.Join => "Ask to join",
+            _ => "Continue",
+        };
+        ShowButtons();
+    }
+
+    private void ShowButtons()
+    {
+        go.IsEnabled = form.IsHitTestVisible = !checking && !writing;
+        cancel.IsEnabled = !writing;
+        cancel.Visibility = Ui.Shown(!first || checking);
+        cancel.Content = checking ? "Stop" : "Cancel";
+        Busy(checking || writing);
+    }
+
+    private void Stop()
+    {
+        attempt++;
+        checking = false;
+        ShowButtons();
+    }
+
+    private void Refuse(string text, Control box)
+    {
+        Fail(text);
+        box.Focus(FocusState.Programmatic);
+    }
+
+    private async void Submit()
+    {
+        if (checking || writing) return;
+        Quiet();
+        var current = ++attempt;
+        var (chosen, vaultName, deviceName) = (Current, name.Text, device.Text);
+        var usesMaster = first && UsesMaster;
+        var (one, two) = (master1.Password, master2.Password);
+        var (own, repeated) = (secret1.Password, secret2.Password);
+        StorePlace? where = null;
+        try
+        {
+            if (chosen == Way.Create && vaultName.Trim().Length == 0) Refuse("Enter a name for the vault.", name);
+            else if (deviceName.Trim().Length == 0) Refuse("Enter a name for this computer.", device);
+            else if (master.Visibility == Visibility.Visible && one.Length == 0) Refuse("Enter the master password.", master1);
+            else if (!SecretText.IsText(one)) Refuse(Passwords.NotText, master1);
+            else if (chosen == Way.Create && one != two) Refuse("The two master passwords differ.", master2);
+            else if (first && !usesMaster && own.Length == 0) Refuse("Enter the unlock secret.", secret1);
+            else if (first && !usesMaster && !SecretText.IsText(own)) Refuse(Passwords.NotText, secret1);
+            else if (first && !usesMaster && own != repeated) Refuse("The two unlock secrets differ.", secret2);
+            else if (chosen == Way.Create && !await Accept("master password", one, Passwords.VaultCopy)) master1.Focus(FocusState.Programmatic);
+            else if (first && !usesMaster && !await Accept("unlock secret", own, Passwords.HomeCopy)) secret1.Focus(FocusState.Programmatic);
+            else
+            {
+                if (Gone || current != attempt) return;
+                checking = true;
+                ShowButtons();
+                if (chosen != Way.JoinWithFile)
+                {
+                    if ((where = await store.Place()) is not { } target || current != attempt) return;
+                    // Before anything is written, and stopped by just not waiting for it.
+                    await Worker.Aside(engine =>
+                    {
+                        engine.CheckPlace(target, chosen == Way.Join);
+                        return true;
+                    });
+                    if (current != attempt) return;
+                }
+                checking = false;
+                writing = true;
+                ShowButtons();
+                Bridge.RenewHardening();
+                var result = await Worker.Run(engine => Write(engine, chosen, where, vaultName, deviceName, one, usesMaster, usesMaster ? one : own));
+                writing = false;
+                if (!Gone) opened(result);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (RvException e)
+        {
+            if (current == attempt) Fail(Errors.Text(e));
+        }
+        finally
+        {
+            foreach (var value in new[] { one, two, own, repeated }) SecretText.Wipe(value);
+            StoreForm.Wipe(where);
+            if (current == attempt)
+            {
+                checking = writing = false;
+                ShowButtons();
+            }
+        }
+    }
+
+    /// <summary>One step for the worker, so that a lock comes before or after all of it.</summary>
+    private Opened Write(Engine engine, Way chosen, StorePlace? where, string vaultName, string deviceName, string password, bool usesMaster, string unlockSecret)
+    {
+        if (first) engine.Setup(usesMaster, unlockSecret);
+        try
+        {
+            switch (chosen)
+            {
+                case Way.Create:
+                    return engine.CreateVaultAt(where!, vaultName, deviceName, password);
+                case Way.Join:
+                    return engine.JoinVaultAt(where!, deviceName);
+                default:
+                    return new Opened.Joining(engine.JoinWithoutStore(deviceName).Code, true);
+            }
+        }
+        catch
+        {
+            if (first) engine.UndoSetup();
+            throw;
+        }
+    }
+
+    private async Task<bool> Accept(string what, string password, string target) =>
+        Passwords.Weakness(password, target) is not { } weak || await Dialogs.Ask($"Use this weak {what}?", weak, "Use it anyway", danger: true) == true;
+}

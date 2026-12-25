@@ -1,0 +1,200 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Rootvault.Core;
+
+namespace Rootvault.App;
+
+/// <summary>The devices of the open vault: who asks to join, who is in, and how that changed.</summary>
+internal sealed partial class DevicesPage : Sheet
+{
+    private const string Compare = "Approve a device only if it shows exactly the same code. A different code means someone else made the request.";
+
+    private readonly VaultSync sync;
+    private readonly Files files;
+    private readonly StackPanel requests = Ui.Column(8), members = Ui.Column(4);
+    private readonly TextBlock none = Ui.Live(Ui.Note(""));
+    private readonly Button byFile;
+    private readonly ListView history = new() { Name = "History", SelectionMode = ListViewSelectionMode.None };
+    private string shown = ""; // What is on the page, to leave it alone when nothing changed.
+    private int load;
+    private bool saving; // A sign-in file is not written yet; without it the new device cannot get in.
+
+    internal DevicesPage(VaultWorker worker, VaultSync sync, Dialogs dialogs, Files files) : base(worker, dialogs, "Devices")
+    {
+        (this.sync, this.files) = (sync, files);
+        none.Name = "NoRequests";
+        byFile = Ui.Button("ApproveFile", "Approve a request file…", ApproveFile);
+        AutomationProperties.SetName(history, "History of the devices");
+        Body.Children.Add(Ui.Section("Waiting for approval"));
+        Body.Children.Add(none);
+        Body.Children.Add(requests);
+        Body.Children.Add(Ui.Card("A device that cannot reach the vault's storage yet", "On it choose “Join a vault with files”, bring its request file here and take the sign-in file back.", byFile));
+        Body.Children.Add(Ui.Section("Devices of this vault"));
+        Body.Children.Add(members);
+        Body.Children.Add(Ui.Section("History"));
+        Body.Children.Add(Ui.Note("Every change of the devices and the master password, newest first."));
+        Body.Children.Add(history);
+        sync.Changed += OnSync;
+        Loaded += async (_, _) => await Load();
+    }
+
+    public override void Forget()
+    {
+        sync.Changed -= OnSync;
+        history.ItemsSource = null;
+        base.Forget();
+    }
+
+    public override async Task<bool> MayLeave() => !saving
+        || await Dialogs.Ask("Give up the sign-in file?", "The device was added to the vault, but it cannot finish without this file. If you give up, remove the device and start again.", "Give up", danger: true) == true;
+
+    public override bool IsDirty => saving;
+
+    private async void OnSync(bool ended)
+    {
+        if (ended) await Load();
+    }
+
+    private async Task Load()
+    {
+        var current = ++load;
+        if (shown.Length == 0) none.Text = "Looking…";
+        if (await Try(engine => Tuple.Create(engine.Members(), engine.DeviceHistory())) is not { } known || current != load) return;
+        // From the store, which may be slow or away; the rest is on this computer.
+        DeviceRequest[]? waiting = null;
+        var problem = "";
+        try
+        {
+            waiting = await Worker.Run(engine => engine.PendingRequests());
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (RvException e)
+        {
+            problem = $"The requests cannot be read: {Errors.Text(e)}";
+        }
+        if (Gone || current != load) return;
+        var writable = !sync.View.ReadOnly;
+        var now = string.Join('\n', [writable, problem, .. (waiting ?? []).Select(r => r.Id), "", .. known.Item1.Select(m => m.Id + m.Name), known.Item2.FirstOrDefault()?.Hash ?? ""]);
+        if (now == shown) return;
+        shown = now;
+        Fill(waiting ?? [], problem, known.Item1, known.Item2, writable);
+    }
+
+    private void Fill(DeviceRequest[] waiting, string problem, Member[] devices, DeviceChange[] changes, bool writable)
+    {
+        var before = none.Text;
+        none.Text = problem.Length > 0 ? problem
+            : waiting.Length == 0 ? "No device is waiting. A new device asks through the same storage this vault uses."
+            : Compare;
+        if (before.Length > 0 && none.Text != before) Ui.Announce(none);
+        byFile.IsEnabled = writable;
+        requests.Children.Clear();
+        foreach (var r in waiting)
+        {
+            var approve = Ui.Button("Approve", "Approve…", () => Approve(r), accent: true, spoken: $"Approve {r.Name}");
+            var reject = Ui.Button("Reject", "Reject…", () => Reject(r), spoken: $"Reject {r.Name}");
+            approve.IsEnabled = reject.IsEnabled = writable;
+            requests.Children.Add(Ui.Card(Ui.Column(4, Ui.Text(r.Name, "BodyStrongTextBlockStyle"), new CodeView(r.Code), Ui.Row(approve, reject))));
+        }
+        members.Children.Clear();
+        foreach (var m in devices)
+        {
+            Button? remove = null;
+            if (!m.ThisDevice)
+            {
+                remove = Ui.Button("RemoveDevice", "Remove…", () => Remove(m), spoken: $"Remove {m.Name}");
+                remove.IsEnabled = writable;
+            }
+            members.Children.Add(Ui.Card(m.ThisDevice ? $"{m.Name} (this computer)" : m.Name, $"Added {Times.Text(m.Added)} by {m.AddedBy}", remove));
+        }
+        history.ItemsSource = changes.Select(c => $"{(c.Time is { } time ? $"{Times.Text(time)} · " : "")}{c.Text} (block {c.Height} · {c.Hash})").ToList();
+    }
+
+    private async void Approve(DeviceRequest request)
+    {
+        var done = await Dialogs.AskSecrets(
+            $"Approve “{request.Name}”",
+            $"It will be able to read and change everything in this vault. {Compare}",
+            ["Master password"], "Approve",
+            values => Attempt(engine => engine.ApproveRequest(request.Id, values[0])),
+            more: new CodeView(request.Code));
+        if (!done || Gone) return;
+        Tell($"“{request.Name}” is a device of this vault now.");
+        await Changed();
+    }
+
+    private async void Reject(DeviceRequest request)
+    {
+        if (await Dialogs.Ask($"Reject “{request.Name}”?", "The request is deleted. The device can ask again.", "Reject", danger: true) != true || Gone) return;
+        if (!await Do(engine => engine.RejectRequest(request.Id))) return;
+        Tell("The request is deleted.");
+        await Changed();
+    }
+
+    private async void Remove(Member member)
+    {
+        var done = await Dialogs.AskSecrets(
+            $"Remove “{member.Name}”",
+            "The device loses access to everything saved from now on. It may still hold a copy of what it has seen: change the passwords it knew if it was lost or stolen.",
+            ["Master password"], "Remove",
+            values => Attempt(engine => engine.Revoke(member.Id, values[0])));
+        if (!done || Gone) return;
+        Tell($"“{member.Name}” was removed from the vault.");
+        await Changed();
+    }
+
+    private async Task Changed()
+    {
+        await Load();
+        sync.Start();
+    }
+
+    private async void ApproveFile()
+    {
+        if (await files.Open(".txt", "*") is not { } path) return;
+        Quiet();
+        var (bytes, problem) = await JoinView.SmallFile.Read(path);
+        if (Gone) return;
+        if (bytes == null)
+        {
+            Fail(problem!);
+            return;
+        }
+        if (await Try(_ => Bridge.InspectRequest(bytes)) is not { } info) return;
+        SigninFile? answer = null;
+        var done = await Dialogs.AskSecrets(
+            $"Approve “{info.Name}”",
+            "It will be able to read and change everything in this vault. Does the new device show exactly this code? If not, the file did not come from it.",
+            ["Master password"], "Approve",
+            values => Attempt(engine => answer = engine.ApproveRequestFile(bytes, values[0])),
+            more: new CodeView(info.Code));
+        if (!done || Gone || answer == null) return;
+        saving = true;
+        // Until it is saved or given up.
+        while (true)
+        {
+            if (await files.Save("rootvault-signin.txt", "Sign-in file", ".txt") is { } to)
+            {
+                if (await JoinView.SmallFile.Write(to, answer.Bytes) is not { } failed) break;
+                Fail(failed);
+            }
+            if (Gone) return;
+            if (await MayLeave())
+            {
+                saving = false;
+                if (!Gone) await Changed();
+                return;
+            }
+            if (Gone) return;
+        }
+        saving = false;
+        if (Gone) return;
+        Tell($"“{info.Name}” is a device of this vault now. It still needs the sign-in file.");
+        await Dialogs.Ask("Take the sign-in file to the new device", "After opening the file, the new device shows a second code. It must be exactly this one:", "Done", more: new CodeView(answer.Code));
+        if (!Gone) await Changed();
+    }
+}

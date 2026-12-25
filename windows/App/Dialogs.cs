@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Rootvault.Core;
 using Windows.System;
 using Windows.UI.Core;
 
@@ -22,29 +23,159 @@ internal sealed class Dialogs(Func<XamlRoot?> root, Action locked)
     /// True for <paramref name="yes"/>, false for <paramref name="no"/>, null when the user did
     /// not decide: Cancel, Esc, a lock, or another question is open already.
     /// </summary>
-    public async Task<bool?> Ask(string title, string text, string yes, string? no = null, bool danger = false)
+    public async Task<bool?> Ask(string title, string text, string yes, string? no = null, bool danger = false, UIElement? more = null)
+    {
+        var dialog = Make(title, text, yes);
+        if (more != null) ((StackPanel)((ScrollViewer)dialog.Content).Content).Children.Add(more);
+        dialog.SecondaryButtonText = no ?? "";
+        // Enter must not delete anything.
+        dialog.DefaultButton = danger ? ContentDialogButton.Close : ContentDialogButton.Primary;
+        dialog.PrimaryButtonClick += (_, _) => Answered();
+        dialog.SecondaryButtonClick += (_, _) => Answered();
+        return await Open(dialog) switch
+        {
+            ContentDialogResult.Primary => true,
+            ContentDialogResult.Secondary => false,
+            _ => null,
+        };
+    }
+
+    /// <summary>
+    /// Ask for passwords and stay open until <paramref name="run"/> worked with them or the user
+    /// gives up. It returns the message for the user when it did not work, and must not keep the
+    /// passwords: they are overwritten when it is done. While it runs, only a lock closes the
+    /// dialog. The password at <paramref name="rated"/> is a new one and comes twice; for a weak one the
+    /// user has to confirm once.
+    /// </summary>
+    public async Task<bool> AskSecrets(string title, string text, string[] labels, string yes, Func<string[], Task<string?>> run, int rated = -1, string target = Passwords.VaultCopy, UIElement? more = null)
+    {
+        var dialog = Make(title, text, yes);
+        var body = (StackPanel)((ScrollViewer)dialog.Content).Content;
+        if (more != null) body.Children.Add(more);
+        var boxes = labels.Select((label, i) => new PasswordBox { Header = label, Name = $"Secret{i + 1}" }).ToArray();
+        var note = Ui.Note("");
+        for (var i = 0; i < boxes.Length; i++)
+        {
+            body.Children.Add(boxes[i]);
+            if (i == rated) body.Children.Add(note);
+        }
+        var problem = Ui.Live(Ui.Text("", "Problem"));
+        problem.Name = "DialogProblem";
+        var progress = new ProgressBar { IsIndeterminate = true, Visibility = Visibility.Collapsed };
+        AutomationProperties.SetName(progress, "Working");
+        body.Children.Add(problem);
+        body.Children.Add(progress);
+        dialog.DefaultButton = ContentDialogButton.Primary;
+
+        var (running, done, accepted) = (false, false, false);
+        var before = closed;
+        if (rated >= 0)
+        {
+            boxes[rated].PasswordChanged += (_, _) =>
+            {
+                accepted = false;
+                dialog.PrimaryButtonText = yes;
+                note.Text = Passwords.Describe(boxes[rated]);
+            };
+        }
+        void Say(string what)
+        {
+            problem.Text = what;
+            if (what.Length > 0) Ui.Announce(problem);
+        }
+        dialog.Closing += (_, args) => args.Cancel = running && before == closed;
+        dialog.PrimaryButtonClick += async (_, args) =>
+        {
+            args.Cancel = true;
+            if (running) return;
+            var values = boxes.Select(b => b.Password).ToArray();
+            try
+            {
+                Say("");
+                if (Array.FindIndex(values, v => v.Length == 0) is >= 0 and var empty)
+                {
+                    Say("Fill in every box.");
+                    boxes[empty].Focus(FocusState.Programmatic);
+                    return;
+                }
+                if (Array.FindIndex(values, v => !SecretText.IsText(v)) is >= 0 and var broken)
+                {
+                    Say(Passwords.NotText);
+                    boxes[broken].Focus(FocusState.Programmatic);
+                    return;
+                }
+                // The repetition comes right after it. A difference is worth saying first.
+                if (rated >= 0 && values[rated] != values[rated + 1])
+                {
+                    Say("The two new entries differ.");
+                    return;
+                }
+                if (rated >= 0 && !accepted && Passwords.Weakness(values[rated], target) is { } weak)
+                {
+                    accepted = true;
+                    Say(weak);
+                    dialog.PrimaryButtonText = "Use it anyway";
+                    return;
+                }
+                running = true;
+                dialog.IsPrimaryButtonEnabled = false;
+                foreach (var box in boxes) box.IsEnabled = false;
+                progress.Visibility = Visibility.Visible;
+                var error = await run(values);
+                if (before != closed) return;
+                running = false;
+                if (error == null)
+                {
+                    done = true;
+                    dialog.Hide();
+                    return;
+                }
+                Say(error);
+                dialog.IsPrimaryButtonEnabled = true;
+                foreach (var box in boxes) box.IsEnabled = true;
+                progress.Visibility = Visibility.Collapsed;
+                boxes[0].Focus(FocusState.Programmatic);
+            }
+            finally
+            {
+                foreach (var value in values) SecretText.Wipe(value);
+            }
+        };
+        await Open(dialog);
+        foreach (var box in boxes) box.Password = "";
+        return done;
+    }
+
+    private static ContentDialog Make(string title, string text, string yes)
+    {
+        var body = new StackPanel { Spacing = 12, MinWidth = 320 };
+        if (text.Length > 0) body.Children.Add(Ui.Text(text));
+        var dialog = new ContentDialog
+        {
+            Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
+            Title = title,
+            Content = new ScrollViewer { Content = body },
+            PrimaryButtonText = yes,
+            CloseButtonText = "Cancel",
+        };
+        AutomationProperties.SetAutomationId(dialog, "Question");
+        return dialog;
+    }
+
+    // From the answer on, not only from Closing: that comes later when the dialog is still opening.
+    private void Answered() => closing ??= new TaskCompletionSource();
+
+    private async Task<ContentDialogResult> Open(ContentDialog dialog)
     {
         if (closing != null)
         {
             // Windows shows only one at a time.
             var before = closed;
             await closing.Task;
-            if (before != closed) return null;
+            if (before != closed) return ContentDialogResult.None;
         }
-        if (open != null || root() is not { } where) return null;
-        var dialog = new ContentDialog
-        {
-            XamlRoot = where,
-            Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
-            Title = title,
-            Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
-            PrimaryButtonText = yes,
-            SecondaryButtonText = no ?? "",
-            CloseButtonText = "Cancel",
-            // Enter must not delete anything.
-            DefaultButton = danger ? ContentDialogButton.Close : ContentDialogButton.Primary,
-        };
-        AutomationProperties.SetAutomationId(dialog, "Question");
+        if (open != null || root() is not { } where) return ContentDialogResult.None;
+        dialog.XamlRoot = where;
         // Keyboard accelerators, also those of the window, do not work while a dialog is open.
         dialog.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, e) =>
         {
@@ -52,22 +183,11 @@ internal sealed class Dialogs(Func<XamlRoot?> root, Action locked)
             e.Handled = true;
             locked();
         }), handledEventsToo: true);
-        // From the answer on, not only from Closing: that comes later when the dialog is still opening.
-        void Answered() => closing ??= new TaskCompletionSource();
-        dialog.PrimaryButtonClick += (_, _) => Answered();
-        dialog.SecondaryButtonClick += (_, _) => Answered();
-        dialog.CloseButtonClick += (_, _) => Answered();
-        dialog.Closing += (_, _) => Answered();
+        dialog.Closing += (_, args) => { if (!args.Cancel) Answered(); };
         open = dialog;
         try
         {
-            var answer = await dialog.ShowAsync();
-            return answer switch
-            {
-                ContentDialogResult.Primary => true,
-                ContentDialogResult.Secondary => false,
-                _ => null,
-            };
+            return await dialog.ShowAsync();
         }
         finally
         {
@@ -85,4 +205,40 @@ internal sealed class Dialogs(Func<XamlRoot?> root, Action locked)
         closed++;
         open?.Hide();
     }
+}
+
+/// <summary>What the app says about a new master password or unlock secret.</summary>
+internal static class Passwords
+{
+    public const string NotText = "This password holds half of a character. Type it again.";
+
+    /// <summary>A line about the password in the box while it is typed; empty when the box is.</summary>
+    public static string Describe(PasswordBox box)
+    {
+        var password = box.Password;
+        try
+        {
+            if (password.Length == 0) return "";
+            var check = Bridge.MasterPasswordCheck(password);
+            var label = string.Concat(check.Label[..1].ToUpperInvariant(), check.Label.AsSpan(1));
+            return $"{label} · {(check.Weak ? $"a large GPU cluster guesses it {Time(check)}" : $"{check.Bits:0} bits")}{(check.Warning is { } warning ? $" · {warning}" : "")}";
+        }
+        finally
+        {
+            SecretText.Wipe(password);
+        }
+    }
+
+    /// <summary>The warning the user has to accept once, null when the password is strong enough.</summary>
+    public static string? Weakness(string password, string target)
+    {
+        var check = Bridge.MasterPasswordCheck(password);
+        return !check.Weak ? null
+            : $"Anyone who gets {target} can try one password after another on it, without limit. A large GPU cluster would guess this one {Time(check)}.{(check.Warning is { } warning ? $" {warning}" : "")} Four or more random words are far harder to guess and still easy to remember.";
+    }
+
+    /// <summary>What somebody needs to guess a password: for the master password and for the unlock secret.</summary>
+    public const string VaultCopy = "a copy of your vault (for example from your storage)", HomeCopy = "a copy of this computer's data";
+
+    private static string Time(MasterCheck check) => check.Crack == "instant" ? "at once" : $"in about {check.Crack}";
 }

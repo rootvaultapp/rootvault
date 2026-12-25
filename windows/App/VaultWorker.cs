@@ -15,6 +15,15 @@ internal sealed class VaultWorker(string home)
     private Task last = Task.CompletedTask;
     private int epoch;
 
+    /// <summary>There is a keystore on this computer. Looks at the disk only and does not wait.</summary>
+    public bool IsSetUp => engine.IsSetUp();
+
+    /// <summary>
+    /// For a call that needs nothing of an unlocked app, such as looking at a server: it does not
+    /// wait for the others, and the user can go on without waiting for its end.
+    /// </summary>
+    public Task<T> Aside<T>(Func<Engine, T> job) => UnlessLocked(epoch, Task.Run(() => job(engine)));
+
     /// <summary>
     /// Run <paramref name="job"/> and return its result on the calling (window) thread. Throws
     /// <see cref="OperationCanceledException"/> when the vault was locked in the meantime.
@@ -93,7 +102,7 @@ internal sealed class VaultWorker(string home)
 internal static class Errors
 {
     /// <summary>The text for the user. Never the whole exception: only what the core says.</summary>
-    public static string Text(Exception e) => e switch
+    public static string Text(Exception e) => Sentence(e switch
     {
         RvException.WrongPassword => "Wrong password.",
         RvException.Offline x => x.msg,
@@ -102,5 +111,9 @@ internal static class Errors
         RvException.ReadOnly => "The vault is read-only until the security alert is handled.",
         RvException.Other x => x.msg,
         _ => $"Something went wrong ({e.GetType().Name}).",
-    };
+    });
+
+    /// <summary>Some messages of the core are parts of a sentence, for the command line.</summary>
+    private static string Sentence(string text) => text.Length == 0 ? text
+        : char.ToUpperInvariant(text[0]) + text[1..] + (char.IsPunctuation(text[^1]) ? "" : ".");
 }

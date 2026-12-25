@@ -6,13 +6,13 @@ using Windows.System;
 
 namespace Rootvault.App;
 
-internal sealed partial class UnlockView : UserControl
+internal sealed partial class UnlockView : UserControl, IPage
 {
     private readonly VaultWorker worker;
-    private readonly Action<VaultInfo[]> unlocked;
+    private readonly Action unlocked;
     private bool busy;
 
-    internal UnlockView(VaultWorker worker, Action<VaultInfo[]> unlocked, string? notice)
+    internal UnlockView(VaultWorker worker, Action unlocked, string? notice)
     {
         this.worker = worker;
         this.unlocked = unlocked;
@@ -24,18 +24,15 @@ internal sealed partial class UnlockView : UserControl
             Password.Focus(FocusState.Programmatic);
             try
             {
-                var (ready, master) = await worker.Run(e => (e.IsSetUp(), e.UnlockIsMaster()));
-                if (master) Password.Header = "Master password";
-                if (ready) return;
-                Form.Visibility = Visibility.Collapsed;
-                Heading.Text = "No vault on this computer yet";
-                Show(InfoBarSeverity.Informational, "This preview of the Windows app cannot create or join a vault. Do that with rootvault-tui, then start this app again.");
+                if (await worker.Run(e => e.UnlockIsMaster())) Password.Header = "Master password";
             }
             catch (OperationCanceledException)
             {
             }
         };
     }
+
+    public void Forget() => Password.Password = "";
 
     /// <summary>The app was locked while an unlock ran.</summary>
     internal void Reset()
@@ -73,7 +70,8 @@ internal sealed partial class UnlockView : UserControl
             var job = Start(Password.Password);
             // The box must not keep the password while the key derivation runs.
             Password.Password = "";
-            unlocked(await job);
+            await job;
+            unlocked();
         }
         catch (OperationCanceledException)
         {
@@ -87,14 +85,14 @@ internal sealed partial class UnlockView : UserControl
         }
     }
 
-    private async Task<VaultInfo[]> Start(string password)
+    private async Task Start(string password)
     {
         try
         {
-            return await worker.Run(engine =>
+            await worker.Run(engine =>
             {
                 engine.Unlock(password);
-                return engine.Vaults();
+                return true;
             });
         }
         finally

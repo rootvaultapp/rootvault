@@ -14,7 +14,7 @@ internal enum GeneratorKind { Password, Passphrase, Username, Email }
 /// The generator, as a page or over the item form. Everything it makes comes from the core, and
 /// so do the limits of the numbers.
 /// </summary>
-internal sealed partial class GeneratorView : UserControl
+internal sealed partial class GeneratorView : UserControl, IPage
 {
     private readonly VaultWorker worker;
     private readonly Dialogs dialogs;
@@ -73,7 +73,7 @@ internal sealed partial class GeneratorView : UserControl
     }
 
     /// <summary>For the lock and for leaving: no value may stay.</summary>
-    internal void Forget()
+    public void Forget()
     {
         version++;
         loading = true;

@@ -26,7 +26,7 @@ public sealed partial class ItemRow(ItemSummary item)
 /// The open vault: search and items on the left, the selected item on the right. The item form
 /// and an item's history take the place of both.
 /// </summary>
-internal sealed partial class VaultPage : UserControl
+internal sealed partial class VaultPage : UserControl, IPage
 {
     private static readonly ItemFilterSpec Active = new(true, false, false, [], [], false);
 
@@ -48,10 +48,14 @@ internal sealed partial class VaultPage : UserControl
 
     internal string VaultName => sync.View.Name;
 
-    internal VaultPage(VaultWorker worker, VaultSync sync, Dialogs dialogs, Func<string, string, string?> copy)
+    /// <param name="security">Goes to where alerts are settled.</param>
+    /// <param name="devices">Goes to where devices are approved.</param>
+    internal VaultPage(VaultWorker worker, VaultSync sync, Dialogs dialogs, Func<string, string, string?> copy, Action security, Action devices)
     {
         (this.worker, this.sync, this.dialogs, this.copy) = (worker, sync, dialogs, copy);
         InitializeComponent();
+        ShowAlerts.Click += (_, _) => security();
+        ShowRequests.Click += (_, _) => devices();
         seconds = DispatcherQueue.CreateTimer();
         seconds.Interval = TimeSpan.FromSeconds(1);
         seconds.Tick += (_, _) => OnSecond();
@@ -124,7 +128,20 @@ internal sealed partial class VaultPage : UserControl
             Warning.IsOpen = false;
             Warning.Title = warning.Title;
             Warning.Message = warning.Text;
+            ShowAlerts.Visibility = Shown(view.Alerts.Length > 0);
             Warning.IsOpen = warning.Text.Length > 0;
+        }
+        var waiting = view.PendingRequests switch
+        {
+            0 => "",
+            1 => "A device waits for your approval.",
+            var n => $"{n} devices wait for your approval.",
+        };
+        if (Requests.Message != waiting)
+        {
+            Requests.IsOpen = false;
+            Requests.Message = waiting;
+            Requests.IsOpen = waiting.Length > 0;
         }
 
         var kept = view.Unsynced ? " Your changes are saved on this computer and wait for the upload." : " You see the copy on this computer.";
@@ -158,7 +175,7 @@ internal sealed partial class VaultPage : UserControl
         {
             var text = string.Join("\n", view.Alerts.Select(a => a.Message));
             if (view.Alerts.Any(a => a.Kind == AlertKind.Fork)) text += "\nTwo devices changed the list of devices at the same time.";
-            if (view.ReadOnly) text += "\nThe vault is read-only until this is resolved. This preview of the Windows app cannot do that; use rootvault-tui.";
+            if (view.ReadOnly) text += "\nThe vault is read-only until this is settled under Security.";
             return (view.Alerts.Length == 1 ? "Security alert" : $"{view.Alerts.Length} security alerts", text);
         }
         if (view.NeedsUpdate) return ("Update needed", "A newer version of Rootvault changed this vault. Update Rootvault to edit it here.");
@@ -610,13 +627,13 @@ internal sealed partial class VaultPage : UserControl
     }
 
     /// <summary>There is a form with changes that are not saved.</summary>
-    internal bool IsDirty => Layer.Content is ItemEditor { IsDirty: true };
+    public bool IsDirty => Layer.Content is ItemEditor { IsDirty: true };
 
     /// <summary>
     /// Close the form or the history to go somewhere else. Asks when there are changes; false
     /// means to stay.
     /// </summary>
-    internal async Task<bool> MayLeave()
+    public async Task<bool> MayLeave()
     {
         if (Layer.Content is ItemEditor { IsDirty: true } editor)
         {
@@ -632,7 +649,7 @@ internal sealed partial class VaultPage : UserControl
     // ---- the lock, calls and messages
 
     /// <summary>For the lock: nothing of the vault may stay in the page, also when it is not on screen.</summary>
-    internal void Forget()
+    public void Forget()
     {
         search++; // Discards a search that is still running.
         sync.Changed -= OnSyncChanged;
@@ -643,8 +660,11 @@ internal sealed partial class VaultPage : UserControl
         Items.ItemsSource = null;
         OnFilterClosed(this, this);
         (found, choices) = (null, new([], []));
-        Search.Text = Nothing.Text = FilterText.Text = SyncText.Text = Message.Message = Warning.Message = "";
+        Search.Text = Nothing.Text = FilterText.Text = SyncText.Text = Message.Message = Warning.Message = Requests.Message = "";
     }
+
+    /// <summary>What opening the vault had to say.</summary>
+    internal void Tell(string notice) => Show(InfoBarSeverity.Informational, notice);
 
     private void ClearItem()
     {

@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -29,11 +30,16 @@ internal sealed partial class MainWindow : Window
     private readonly OverlappedPresenter presenter = OverlappedPresenter.Create();
 
     private GuiSettings settings;
-    private UnlockView? unlock; // null while unlocked
-    private VaultInfo[] vaults = [];
+    // One of the two while locked: the second when there is nothing to unlock yet.
+    private UnlockView? unlock;
+    private AddVaultView? setup;
+    private int locks;
+    private UIElement? next; // For the entry “Vaults”, instead of the list.
+    private bool justUnlocked;
     private VaultPage? vault;
     private VaultSync? sync; // of the vault in `vault`
     private readonly Dialogs dialogs;
+    private readonly Files files;
     private NavigationViewItem? page;
 
     internal MainWindow(string home)
@@ -48,8 +54,9 @@ internal sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "rootvault.ico"));
         handle = WindowNative.GetWindowHandle(this);
         RestoreSize();
+        files = new Files(handle);
         dialogs = new Dialogs(() => Content.XamlRoot, () => Lock());
-        AddKey(VirtualKey.L, () => { if (unlock == null) Lock(); });
+        AddKey(VirtualKey.L, () => { if (!Locked) Lock(); });
         AddKey(VirtualKey.G, () => { if (vault != null && !dialogs.IsOpen) Leave(GeneratorItem); });
 
         worker = new VaultWorker(home);
@@ -79,7 +86,7 @@ internal sealed partial class MainWindow : Window
         };
         AppWindow.Closing += OnClosing;
         Closed += OnClosed;
-        ShowUnlock(session.Works && input.Works ? null : "Rootvault cannot notice when Windows is locked or when nobody uses it. Lock it yourself before you leave.");
+        ShowStart(session.Works && input.Works ? null : "Rootvault cannot notice when Windows is locked or when nobody uses it. Lock it yourself before you leave.");
     }
 
     internal void BringToFront()
@@ -95,25 +102,34 @@ internal sealed partial class MainWindow : Window
         clipboard.Clear();
         // Unsaved changes in a form go too, as in the other desktop apps (design.md §9).
         dialogs.Close();
+        files.Close();
         ClosePopups();
-        if (unlock == null) ShowUnlock(notice);
+        if (!Locked || setup?.IsDirty == true) ShowStart(notice);
         // Also while an unlock is still running: its result must not open the vault any more.
-        else unlock.Reset();
-        _ = worker.Lock();
+        else unlock?.Reset();
+        _ = DropKeys(notice);
+    }
+
+    private async Task DropKeys(string? notice)
+    {
+        var current = ++locks;
+        await worker.Lock();
+        // The first vault may have been made, or taken back, while the lock waited for that.
+        if (current == locks && Locked && (setup != null) == worker.IsSetUp) ShowStart(notice);
     }
 
     internal void LockAfterError(Exception e)
     {
         Lock();
-        ShowUnlock($"Rootvault locked itself after an internal error ({e.GetType().Name}).");
+        ShowStart($"Rootvault locked itself after an internal error ({e.GetType().Name}).");
     }
 
     // ---- idle lock
 
     private bool LockIfIdle()
     {
-        if (unlock != null || !idle.Expired) return false;
-        Lock($"Locked after {idle.Minutes} minute{(idle.Minutes == 1 ? "" : "s")} without input.");
+        if (unlock != null || setup is { IsDirty: false } || !idle.Expired) return false;
+        Lock($"{(setup == null ? "Locked" : "What you entered was cleared")} after {idle.Minutes} minute{(idle.Minutes == 1 ? "" : "s")} without input.");
         return true;
     }
 
@@ -123,7 +139,7 @@ internal sealed partial class MainWindow : Window
     /// </summary>
     private bool OnInput()
     {
-        if (unlock == null && idle.Expired)
+        if (!Locked && idle.Expired)
         {
             // Not from within the message hook.
             DispatcherQueue.TryEnqueue(DispatcherQueuePriority.High, () => LockIfIdle());
@@ -135,36 +151,126 @@ internal sealed partial class MainWindow : Window
 
     // ---- pages
 
-    private void ShowUnlock(string? notice)
+    private bool Locked => unlock != null || setup != null;
+
+    private void ShowStart(string? notice)
     {
         CloseVault();
-        vaults = [];
-        unlock = new UnlockView(worker, OnUnlocked, notice);
-        Go(UnlockItem);
+        unlock?.Forget();
+        setup?.Forget();
+        (unlock, setup) = (null, null);
+        if (worker.IsSetUp) unlock = new UnlockView(worker, OnUnlocked, notice);
+        else setup = new AddVaultView(worker, dialogs, files, first: true, notice, OnOpened, () => { });
+        Go(unlock != null ? UnlockItem : SetupItem);
     }
 
-    private void OnUnlocked(VaultInfo[] found)
+    private void OnUnlocked()
     {
         unlock = null;
-        vaults = found;
         idle.Input();
+        justUnlocked = true;
         Go(VaultsItem);
     }
 
-    /// <summary><paramref name="view"/> is null when this device cannot read the opened vault yet.</summary>
-    private void OnOpened(VaultView? view)
+    private void OnOpened(Opened result)
     {
-        CloseVault();
-        if (view == null)
+        if (setup != null)
         {
-            UpdateNavigation();
-            return;
+            setup.Forget();
+            setup = null;
+            idle.Input();
         }
-        sync = new VaultSync(worker, view, DispatcherQueue);
-        vault = new VaultPage(worker, sync, dialogs, Copy);
-        Go(ItemsItem);
-        // The items are there already, from this computer's copy.
-        sync.Start();
+        switch (result)
+        {
+            case Opened.Vault opened:
+                CloseVault();
+                sync = new VaultSync(worker, opened.View, DispatcherQueue);
+                vault = new VaultPage(worker, sync, dialogs, Copy, () => Leave(SecurityItem), () => Leave(DevicesItem));
+                sync.Changed += _ => ShowBadges();
+                Go(ItemsItem);
+                if (opened.Notice.Length > 0) vault.Tell(opened.Notice);
+                // The items are there already, from this computer's copy.
+                sync.Start();
+                break;
+            case Opened.Joining join:
+                CloseVault();
+                ShowVaults(new JoinView(worker, dialogs, files, join, j => OnOpened(new Opened.Vault(j.View, j.Message)), OnGivenUp, () => ShowVaults(NewPicker(null))));
+                break;
+            case Opened.Copy copy:
+                ChooseCopy(copy);
+                break;
+        }
+    }
+
+    /// <summary>The user picked storage with another copy of a vault this computer has.</summary>
+    private async void ChooseCopy(Opened.Copy copy)
+    {
+        var use = await dialogs.Ask(copy.Name.Length > 0 ? $"Another copy of “{copy.Name}”" : "Another copy of a vault you use", copy.Message, "Use this place from now on", "Keep the old place");
+        try
+        {
+            if (use is { } picked) OnOpened(await worker.Run(engine => engine.ResolveCopy(picked)));
+            else await worker.Run(engine =>
+            {
+                engine.ForgetCopy();
+                return true;
+            });
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (RvException e)
+        {
+            await dialogs.Ask("That did not work", Errors.Text(e), "OK");
+        }
+    }
+
+    /// <summary>A request to join is gone.</summary>
+    private void OnGivenUp()
+    {
+        // It was the first vault, and its keystore is gone too.
+        if (!worker.IsSetUp) ShowStart(null);
+        else ShowVaults(NewPicker("The request is cancelled."));
+    }
+
+    private void OnRemoved(string id)
+    {
+        if (sync?.View.LocalId == id) CloseVault();
+        ShowVaults(NewPicker("The vault was removed from this computer."));
+    }
+
+    /// <summary>What belongs to the entry “Vaults” besides the list.</summary>
+    private void ShowVaults(UIElement view)
+    {
+        next = view;
+        Go(VaultsItem);
+    }
+
+    private VaultPicker NewPicker(string? notice)
+    {
+        var only = justUnlocked;
+        justUnlocked = false;
+        return new VaultPicker(worker, dialogs, sync?.View.LocalId, only, notice, OnOpenedAgain, OnRemoved, () =>
+            ShowVaults(new AddVaultView(worker, dialogs, files, first: false, null, OnOpened, () => ShowVaults(NewPicker(null)))));
+    }
+
+    /// <summary>Opening what is open already keeps its page.</summary>
+    private void OnOpenedAgain(Opened result)
+    {
+        if (result is Opened.Vault opened && sync != null && opened.View.LocalId == sync.View.LocalId) Go(ItemsItem);
+        else OnOpened(result);
+    }
+
+    private void ShowBadges()
+    {
+        Mark(DevicesItem, "Devices", sync?.View.PendingRequests ?? 0, "waiting");
+        Mark(SecurityItem, "Security", (uint)(sync?.View.Alerts.Length ?? 0), "alerts");
+    }
+
+    private static void Mark(NavigationViewItem item, string name, uint count, string what)
+    {
+        if ((item.InfoBadge?.Value ?? 0) == count) return;
+        item.InfoBadge = count == 0 ? null : new InfoBadge { Value = (int)count };
+        AutomationProperties.SetName(item, count == 0 ? name : $"{name}, {count} {what}");
     }
 
     private void CloseVault()
@@ -184,11 +290,11 @@ internal sealed partial class MainWindow : Window
 
     private void UpdateNavigation()
     {
+        SetupItem.Visibility = Shown(setup != null);
         UnlockItem.Visibility = Shown(unlock != null);
-        LockItem.Visibility = Shown(unlock == null);
-        ItemsItem.Visibility = GeneratorItem.Visibility = Shown(vault != null);
-        // With a single vault there is nothing to choose, unless it could not be opened.
-        VaultsItem.Visibility = Shown(unlock == null && (vaults.Length > 1 || vault == null));
+        LockItem.Visibility = VaultsItem.Visibility = Shown(!Locked);
+        ItemsItem.Visibility = GeneratorItem.Visibility = DevicesItem.Visibility = SecurityItem.Visibility = VaultItem.Visibility = Shown(vault != null);
+        ShowBadges();
         AppTitleBar.Subtitle = vault?.VaultName ?? "";
     }
 
@@ -197,15 +303,15 @@ internal sealed partial class MainWindow : Window
     private void Go(NavigationViewItem item)
     {
         UpdateNavigation();
-        // Selecting the entry that is selected already would not change the page.
-        if (ReferenceEquals(Navigation.SelectedItem, item)) ShowPage(item);
-        else Navigation.SelectedItem = item;
+        // First, so that the selection has nothing more to do and does not ask about unsaved changes.
+        ShowPage(item);
+        Navigation.SelectedItem = item;
     }
 
     private void OnNavigate(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         if (args.SelectedItem is not NavigationViewItem item || ReferenceEquals(item, page)) return;
-        if (vault?.IsDirty != true)
+        if (OnScreen?.IsDirty != true)
         {
             ShowPage(item);
             return;
@@ -224,22 +330,40 @@ internal sealed partial class MainWindow : Window
         if (await MayLeave()) Go(item);
     }
 
-    private async Task<bool> MayLeave() => vault == null || (await vault.MayLeave() && unlock == null);
+    private IPage? OnScreen => Navigation.Content as IPage;
+
+    private async Task<bool> MayLeave()
+    {
+        var before = locks;
+        return OnScreen is not { } current || (await current.MayLeave() && before == locks);
+    }
 
     private void ShowPage(NavigationViewItem item)
     {
         page = item;
-        (Navigation.Content as GeneratorView)?.Forget();
         if (item != ItemsItem) vault?.CloseLayer();
-        Navigation.Content = item switch
+        var given = next;
+        next = null;
+        Replace(item switch
         {
+            _ when item == SetupItem => setup,
             _ when item == UnlockItem => unlock,
             _ when item == ItemsItem => vault,
             _ when item == GeneratorItem => NewGenerator(),
-            _ when item == VaultsItem => new VaultPicker(worker, vaults, OnOpened),
+            _ when item == DevicesItem && sync != null => new DevicesPage(worker, sync, dialogs, files),
+            _ when item == SecurityItem && sync != null => new SecurityPage(worker, sync, dialogs),
+            _ when item == VaultItem && sync != null => new VaultSettingsPage(worker, sync, dialogs, files, OnRemoved),
+            _ when item == VaultsItem => given ?? NewPicker(null),
             _ when item == SettingsItem => new SettingsPage(settings, Save),
             _ => new AboutPage(),
-        };
+        });
+    }
+
+    private void Replace(UIElement? view)
+    {
+        // These stay while another page is on screen.
+        if (!ReferenceEquals(OnScreen, view) && !ReferenceEquals(OnScreen, vault) && !ReferenceEquals(OnScreen, setup) && !ReferenceEquals(OnScreen, unlock)) OnScreen?.Forget();
+        Navigation.Content = view;
     }
 
     private void OnInvoke(NavigationView sender, NavigationViewItemInvokedEventArgs args)
@@ -331,7 +455,7 @@ internal sealed partial class MainWindow : Window
 
     private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (vault?.IsDirty != true) return;
+        if (OnScreen?.IsDirty != true) return;
         args.Cancel = true;
         BringToFront();
         if (await MayLeave()) Close();
