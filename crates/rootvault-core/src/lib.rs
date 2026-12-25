@@ -21,6 +21,9 @@ pub mod keystore;
 pub mod model;
 pub mod ops;
 pub mod pairing;
+pub mod paper;
+#[cfg(feature = "qr")]
+pub mod qr;
 pub mod snapshot;
 pub mod ssh;
 pub mod store;

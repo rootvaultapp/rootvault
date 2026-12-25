@@ -1,17 +1,14 @@
 //! Reading QR codes in camera frames, picture files and the clipboard. The apps own the
 //! camera and the dialogs; what a scan collects is a [`Reader`].
 //!
-//! Decoding uses rxing (ZXing in Rust): recent Android versions draw Wi-Fi codes with
-//! round corners, dots and shapes, which stricter decoders do not find.
+//! Decoding is in [`rootvault_core::qr`].
 
-use std::io::{Cursor, Read};
-use std::panic::catch_unwind;
+use std::io::Read;
 
 use rootvault_core::pairing::QrAssembler;
+use rootvault_core::paper::PaperInput;
+pub use rootvault_core::qr::{decode_gray, decode_picture};
 use rootvault_core::wifi::Network;
-use rxing::common::{GlobalHistogramBinarizer, HybridBinarizer};
-use rxing::qrcode::QRCodeReader;
-use rxing::{Binarizer, BinaryBitmap, DecodeHints, Luma8LuminanceSource, Reader as _};
 
 /// What a scan is after one more code was read.
 pub enum Step<T> {
@@ -41,72 +38,9 @@ pub fn wifi_reader() -> Reader<Network> {
     Box::new(|text| Network::from_qr(text).map(Step::Done))
 }
 
-fn read<B: Binarizer>(b: B) -> Option<String> {
-    let hints = DecodeHints { TryHarder: Some(true), ..Default::default() };
-    // The code comes from outside: a bug in the decoder must not take the app down.
-    catch_unwind(std::panic::AssertUnwindSafe(|| QRCodeReader::default().decode_with_hints(&mut BinaryBitmap::new(b), &hints).ok().map(|r| r.getText().to_string())))
-        .ok()
-        .flatten()
-}
-
-fn source(w: usize, h: usize, pixels: Vec<u8>) -> Option<Luma8LuminanceSource> {
-    Luma8LuminanceSource::new(pixels, u32::try_from(w).ok()?, u32::try_from(h).ok()?).ok()
-}
-
-/// Every `step`th pixel of a gray image with `stride` bytes per row.
-fn thinned(w: usize, h: usize, stride: usize, data: &[u8], step: usize, invert: bool) -> (usize, usize, Vec<u8>) {
-    let (tw, th) = (w / step, h / step);
-    let mut v = Vec::with_capacity(tw * th);
-    for y in 0..th {
-        let row = &data[y * step * stride..];
-        v.extend((0..tw).map(|x| if invert { 255 - row[x * step] } else { row[x * step] }));
-    }
-    (tw, th, v)
-}
-
-/// The text of the QR code in a gray camera frame (`stride` bytes per row).
-pub fn decode_gray(w: usize, h: usize, stride: usize, data: &[u8]) -> Option<String> {
-    if w == 0 || h == 0 || stride < w || data.len() < stride * (h - 1) + w {
-        return None;
-    }
-    // Big frames are halved first: a code that fills part of a 1080p picture still has
-    // several pixels per module, and decoding gets about four times faster.
-    let (w, h, pixels) = thinned(w, h, stride, data, if w > 1280 { 2 } else { 1 }, false);
-    read(HybridBinarizer::new(source(w, h, pixels)?))
-}
-
-/// The text of the QR code in a PNG, JPEG or WebP picture. Takes more time than
-/// [`decode_gray`]: several sizes, and light on dark as well.
-pub fn decode_picture(bytes: &[u8]) -> Result<String, String> {
-    // The picture reader has its own limits on size and memory.
-    let img = image::ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|e| e.to_string())
-        .and_then(|r| r.decode().map_err(|e| e.to_string()))
-        .map_err(|_| "This is not a picture Rootvault can read. It reads PNG, JPEG and WebP.")?;
-    // Transparent parts count as white.
-    let mut rgba = img.into_rgba8();
-    for p in rgba.pixels_mut() {
-        let a = u16::from(p[3]);
-        for i in 0..3 {
-            p[i] = ((u16::from(p[i]) * a + 255 * (255 - a)) / 255) as u8;
-        }
-    }
-    let gray = image::DynamicImage::ImageRgba8(rgba).into_luma8();
-    let (w, h) = (gray.width() as usize, gray.height() as usize);
-    for step in [1, 2, 3, 4, 6, 8] {
-        if w.min(h) / step < 21 {
-            break;
-        }
-        for invert in [false, true] {
-            let (tw, th, pixels) = thinned(w, h, w, gray.as_raw(), step, invert);
-            let found = source(tw, th, pixels.clone()).and_then(|s| read(HybridBinarizer::new(s)));
-            if let Some(t) = found.or_else(|| source(tw, th, pixels).and_then(|s| read(GlobalHistogramBinarizer::new(s)))) {
-                return Ok(t);
-            }
-        }
-    }
-    Err("No QR code found in this picture.".into())
+/// Takes the code of a paper backup.
+pub fn paper_reader() -> Reader<String> {
+    Box::new(|text| if PaperInput::is_paper_qr(text) { Ok(Step::Done(text.to_string())) } else { Err("This is not the code of a Rootvault paper backup.".into()) })
 }
 
 /// The Wi-Fi network in the QR code of a picture.
@@ -194,8 +128,8 @@ mod tests {
     }
 
     fn png(w: usize, h: usize, stride: usize, data: &[u8], invert: bool) -> Vec<u8> {
-        let (w, h, px) = thinned(w, h, stride, data, 1, invert);
-        let mut out = Cursor::new(Vec::new());
+        let px = (0..h).flat_map(|y| &data[y * stride..][..w]).map(|p| if invert { 255 - p } else { *p }).collect();
+        let mut out = std::io::Cursor::new(Vec::new());
         image::GrayImage::from_raw(w as u32, h as u32, px).unwrap().write_to(&mut out, image::ImageFormat::Png).unwrap();
         out.into_inner()
     }
