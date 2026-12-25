@@ -2,13 +2,21 @@
 
 A native Windows app: C# and WinUI 3 on the Rust core, through the same bridge as the Android app (`crates/rootvault-ffi`, UniFFI). **It is not finished, and no human has reviewed it.**
 
-It opens a vault that is already set up on this computer, and syncs it. It shows, copies, adds and changes items of all types with their own fields and tags, has the archive, the trash, the history of earlier values, filters, one-time codes and the generator. The settings for locking and the clipboard are shared with the other desktop apps (`gui.json`).
+What it does:
+
+* **Set up.** Creates the first vault or joins one, and more vaults later. Storage: a folder, Nextcloud (login in the browser or an app password), WebDAV, S3 and SFTP, where you compare the key of the server first.
+* **Pair.** Joins through the storage or through files, with the emoji and the letters to compare on both devices.
+* **Items.** Shows, copies, adds and changes items of all types with their own fields and tags. It has the archive, the trash, the history of earlier values, filters, one-time codes and the generator.
+* **Devices.** The list and its history, requests to approve or to reject, removing a device.
+* **Security.** Alerts, settling a fork, the master password and the unlock secret of this computer.
+* **The vault.** Its storage and the login for it, linked vaults, import, export, and removing the vault from this computer.
+* **Settings** for locking and the clipboard, shared with the other desktop apps (`gui.json`).
 
 Not there yet; use `rootvault-tui` or `rootvault` for it:
 
-* create or join a vault, approve and remove devices, change passwords, vault settings
-* resolve a security alert (a fork or a rollback). The app shows it, and the vault is read-only until then
-* rename, color and delete tags, make item types of your own, import and export, Watchtower
+* rename, color and delete tags, make item types of your own, Watchtower, Travel Mode
+* pairing with a QR code. Use the storage or the files instead
+* TPM and Windows Hello
 * the browser extension, the tray icon, Wi-Fi sync
 
 ## Keys
@@ -62,16 +70,19 @@ Delete the folder. Before that, `rootvault-windows.exe --uninstall` removes the 
 powershell -ExecutionPolicy Bypass -File windows\build.ps1 -Checks -CrashTest
 windows\out\bridge-check\bridge-check.exe
 powershell -ExecutionPolicy Bypass -File windows\ui-test.ps1
+powershell -ExecutionPolicy Bypass -File windows\ui-test-setup.ps1
 ```
 
-`bridge-check` tests the bridge from C#: text, errors, object lifetime, memory, callbacks from Rust threads, and the app's code for the clipboard (on a clipboard other than the user's) and the idle lock. It also changes a vault the way the app does and syncs it over a local folder with a second device: items of all types, changes on both sides, archive, trash, history, a store that is away, a lock during a sync, a rollback and a fork.
+`bridge-check` tests the bridge from C#: text, errors, object lifetime, memory, callbacks from Rust threads, and the app's code for the clipboard (on a clipboard other than the user's) and the idle lock. It also changes a vault the way the app does and syncs it over a local folder with a second device: items of all types, changes on both sides, archive, trash, history, a store that is away, a lock during a sync, a rollback and a fork. And it does what the pages for setting up do: create, join and approve or reject, link, move, remove and export vaults, change the secrets, settle a fork. For WebDAV and the browser login of Nextcloud it starts a small server of its own that only this computer reaches. S3 and SFTP have no server in these tests; only the addresses, the form and the question about the key of an SFTP server are covered.
 
 `ui-test.ps1` drives the finished app through UI Automation and real key presses, with a made-up vault in a temporary folder and a second device that changes it. Four minutes of it are waiting for the idle lock (`-NoIdle` leaves that out).
 
 * `-Shots FOLDER` saves pictures of the window.
 * `-ClipboardText TEXT`: the clipboard part is skipped when something is in the clipboard. With this, it runs if that is exactly this text, and replaces it.
 * `-Looks` also tries dark, high contrast and 150 % text. It changes these settings of Windows for a moment and puts them back.
-* With `-CrashTest`, `build.ps1` also makes an app that crashes on purpose, in `windows\out\crash-test`. The test then looks for traces of the crashes in the event log and in the user's folder for dumps. This check fails now and then, see "Crash reports" below.
+* With `-CrashTest`, `build.ps1` also makes an app that crashes on purpose, in `windows\out\crash-test`. The test then crashes it 12 seconds after its start and looks for traces in the event log and in the user's folder for dumps. In the seconds before that a dump is possible, see "Crash reports" below.
+
+`ui-test-setup.ps1` drives setting up, pairing, devices, security, storage, import and export, in the same way and with the same `-Shots`; `-Looks` takes each picture in dark too. It answers Windows' dialogs for files and folders as well. The browser login is left out, because it would open your browser. For its pictures it gives the temporary folder a drive letter for a moment, so that they do not show your user name. Both scripts share `ui-common.ps1`.
 
 ## Layout
 
@@ -79,13 +90,15 @@ powershell -ExecutionPolicy Bypass -File windows\ui-test.ps1
 | --- | --- |
 | `Core/` | the generated bindings and `rootvault_ffi.dll` (both made by `build.ps1`, not in Git) |
 | `App/` | the app, `rootvault-windows.exe`, the name the browser's native host starts |
-| `BridgeCheck/` | the bridge checks, and the test vault, the second device and the memory search for `ui-test.ps1` |
+| `BridgeCheck/` | the bridge checks, and the test vault, the second device, the server and the memory search for the UI tests |
 
-`VaultWorker` is the only way from the window to the core: calls run in the background one after another, and a lock discards the results of everything started before it. Only `Sync` runs beside that queue, so that a slow store holds up nothing. `VaultSync` decides when it runs and knows how the last one went.
+`VaultWorker` is the only way from the window to the core: calls run in the background one after another, and a lock discards the results of everything started before it. Only `Sync` runs beside that queue, so that a slow store holds up nothing. What may wait for a server that does not answer before anything is set up (`VaultWorker.Aside`) does too, so that it can be given up. `VaultSync` decides when a sync runs and knows how the last one went.
 
 `MainWindow` holds what is open and when it locks, and shows one page at a time next to the pane on the left. A new page is a `UserControl`, an entry in `MainWindow.xaml` and a line in `ShowPage`. An entry is only there while it leads somewhere. What a page shows of a vault has to go on a lock, also while the page is not on screen (see `VaultPage.Forget`).
 
-`VaultPage` shows the list and an item; the form (`ItemEditor`), the history (`HistoryView`) and, inside the form, the generator (`GeneratorView`) take its place while they are open. `Dialogs` asks questions. Whether a form has changes is found by comparing its boxes with what they held at the start, not from their events, which WinUI reports late.
+`VaultPage` shows the list and an item; the form (`ItemEditor`), the history (`HistoryView`) and, inside the form, the generator (`GeneratorView`) take its place while they are open. `Dialogs` asks questions, also for passwords, and `Files` opens Windows' dialogs for files; a lock closes both. Whether a form has changes is found by comparing its boxes with what they held at the start, not from their events, which WinUI reports late.
+
+The pages for setting up and looking after a vault are made in code from the parts in `Ui`, on the base `Sheet` (one column, a message on top, one task at a time): `AddVaultView` and `JoinView`, `DevicesPage`, `SecurityPage`, `VaultSettingsPage`. `StoreForm` is the choice of the storage in all of them, and `CodeView` the code to compare, with the names of the emoji for screen readers. `SecurityPage` lists what unlocks this computer in rows, so the TPM and Windows Hello can become rows of it.
 
 ## Security notes
 
@@ -96,6 +109,15 @@ The decisions are in [docs/design.md](../docs/design.md) §9, "The Windows app".
 * **A lock during a sync** takes effect at once in the app. The sync uses keys of its own in the core, which stay in memory until the running access to the store ends; its result is thrown away.
 * **The clipboard.** Copied values are marked so that Windows keeps them out of the clipboard history and the cloud clipboard. They are cleared after the time in the settings (default 30 s, 0 = never), and on lock and quit, unless something else was copied since. After a crash they stay. Any program of the same user can read the clipboard.
 * **Locking.** With Lock in the pane (Ctrl+L), after the time without input in the settings (default 15 minutes, 0 = never), when Windows is locked (can be switched off), when the computer goes to sleep, and after an internal error.
-* **Crash reports.** The app tells Windows to write no dump and to send no report to Microsoft. **That does not always work:** in a test of 40 crashes at the start of the app, on a computer where dumps are switched on for all programs, 7 left a dump in the user's `CrashDumps` folder (native crashes and a fail-fast; none after an exception in C#). A dump can hold secrets. The cause is not known yet. If .NET itself fails, it writes the reason and the names of the running methods into the event log, but no contents of memory. Reports about a window that does not respond are switched off with the documented setting for this user; that part is not tested.
+* **Crash reports.** The app tells Windows to write no dump and to send no report to Microsoft. A dump can hold secrets. **In the first seconds after the start it can fail for one kind of crash,** the fail-fast: functions of Windows that Direct3D and the graphics driver call replace the setting of the whole process for a moment, and when two of them overlap it can stay lost. The app sets it again every 10 seconds and before every unlock. Tested on a computer where dumps are switched on for all programs:
+
+  | When | Access violation | C# exception | Fail-fast, native | Fail-fast, .NET |
+  | --- | --- | --- | --- | --- |
+  | at the start | 0 of 40 | 0 of 40 | 0 of 40 | 1 of 40 left a dump |
+  | after 5 s, before it is set again | – | – | 6 of 50 | 4 of 50 |
+  | after 12 s | – | – | 0 of 50 | 0 of 50 |
+
+  A crash in the very moment of such a call can still leave a dump later. If .NET itself fails, it writes the reason and the names of the running methods into the event log, but no contents of memory. Reports about a window that does not respond are switched off with the documented setting for this user; that part is not tested.
+* **Exports.** The core writes the file you chose and nothing else, no temporary file. It never replaces a file. An export that is not encrypted asks for the master password and says so before.
 * **Screenshots.** Other programs, screen sharing and Windows' own capture features can see what the window shows.
 * **No TPM and no Windows Hello yet.** The keystore on Windows is protected by the unlock secret alone.
