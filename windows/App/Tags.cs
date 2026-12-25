@@ -3,6 +3,7 @@ using Microsoft.UI.System;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
@@ -143,6 +144,10 @@ public sealed partial class TagChips : Flow
     }
 
     public TagChips() => Visibility = Visibility.Collapsed;
+
+    /// <summary>A group with a name for screen readers, where it has one; in the list the row says the tags.</summary>
+    protected override AutomationPeer? OnCreateAutomationPeer() =>
+        AutomationProperties.GetName(this).Length > 0 ? new FrameworkElementAutomationPeer(this) : base.OnCreateAutomationPeer();
 }
 
 /// <summary>Choose a color: one of the palette, each with its name, or any other.</summary>
