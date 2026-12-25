@@ -1,5 +1,6 @@
 //! `rootvault` command-line interface.
 
+mod paper;
 mod term;
 
 use rootvault_core::model::eq_fold;
@@ -206,6 +207,9 @@ enum Cmd {
     /// Manage devices: pairing, revocation.
     #[command(subcommand)]
     Device(DeviceCmd),
+    /// Paper backups: print a sheet that restores access to the vault, or restore with one.
+    #[command(subcommand, after_long_help = paper::HELP)]
+    Paper(paper::PaperCmd),
     /// Where the vault is stored: show, test, move, log in again.
     #[command(subcommand, after_long_help = STORE_HELP)]
     Store(StoreCmd),
@@ -721,6 +725,9 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Vault(c) => vault_cmd(c),
         Cmd::Store(StoreCmd::Test { store, user }) => store_test(&store, user),
         Cmd::Generate(g) => generate(g, vault),
+        Cmd::Paper(paper::PaperCmd::Restore { files, device, store, user, copy_to, name }) => {
+            paper::restore(&files, &device, store.as_deref(), user, copy_to.as_deref(), name)
+        }
         Cmd::Travel(TravelCmd::Checklist) => {
             print_checklist();
             Ok(())
@@ -910,6 +917,7 @@ fn vault_cmd(c: VaultCmd) -> Result<()> {
                 app.link_unlock(&s, pw.as_bytes(), false)?;
             }
             println!("Vault {:?} created in {}.", s.name(), s.store_path());
+            println!("If you lose all devices of a vault, only a paper backup gets you back in: rootvault paper create");
         }
         VaultCmd::Join { store, device, user } => {
             let (mut app, unlock) = open_app_secret()?;
@@ -1546,6 +1554,7 @@ fn session_cmd(app: &mut App, s: &mut Session, cmd: Cmd) -> Result<()> {
         }
         Cmd::Tag(t) => tag_cmd(s, t)?,
         Cmd::Device(d) => device_cmd(s, d)?,
+        Cmd::Paper(p) => paper::session_cmd(s, p)?,
         Cmd::Alerts { dismiss } => match dismiss {
             Some(id) => {
                 let a = s.alerts().iter().find(|a| a.id == id).cloned().ok_or_else(|| anyhow!("no alert {id}"))?;
@@ -2104,13 +2113,15 @@ fn device_cmd(s: &mut Session, d: DeviceCmd) -> Result<()> {
     match d {
         DeviceCmd::List => {
             let me = s.device_id();
+            let papers = s.papers()?;
             for m in s.members()? {
                 println!(
-                    "{}  {:<20} added {}{}",
+                    "{}  {:<20} added {}{}{}",
                     m.id.short(),
                     m.name,
                     term::fmt_time(m.added),
-                    if m.id == me { "  (this device)" } else { "" }
+                    if m.id == me { "  (this device)" } else { "" },
+                    if papers.iter().any(|p| p.device == m.id) { "  (paper backup)" } else { "" }
                 );
             }
         }

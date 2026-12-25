@@ -9,7 +9,7 @@ license.workspace = true
 anyhow = "1.0.104"
 arboard = { version = "3.7.0", features = ["wayland-data-control"] }
 clap = { version = "4.6.7", features = ["derive", "env"] }
-rootvault-core = { version = "0.1.0", path = "../rootvault-core" }
+rootvault-core = { version = "0.1.0", path = "../rootvault-core", features = ["qr"] }
 rpassword = "7.5.4"
 tempfile = "3.27.0"
 zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
