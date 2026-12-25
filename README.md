@@ -26,11 +26,11 @@ cargo build --locked --release -p rootvault-tui
 ./target/release/rootvault-tui
 ```
 
-The TUI runs on its own. On the first start it sets up the device: create a vault, or join one through the shared folder or with request and sign-in files, and choose whether Rootvault unlocks with the vault's master password or a separate passphrase (bound to the TPM when there is one). Later starts unlock and open the vault, or show the vault picker. In the vault view:
+The TUI runs on its own. On the first start it sets up the device: create a vault, or join one through the shared folder, with request and sign-in files or with a paper backup, and choose whether Rootvault unlocks with the vault's master password or a separate passphrase (bound to the TPM when there is one). Later starts unlock and open the vault, or show the vault picker. In the vault view:
 
 * `n` adds an item of a built-in or your own item type (create and edit types there too); `e` edits. In the form, **Ctrl+G** fills the selected field: the generator for passwords, usernames and email aliases, or a new Ed25519 key pair on SSH Key items. "+ Add field" adds custom fields of any kind (text, hidden, multiline, URL, email, date, yes/no, one-time code), **Ctrl+T** changes a custom field's kind, and the Tags row picks tags with autocomplete or creates new ones with a color. A title left empty is taken from the URL's host (`github.com`). Notes are edited in a wrapping multi-line editor (Enter new line, ↑↓ move between lines), and every input box has a movable cursor (←→, Home/End, Ctrl+←→ by word, Delete, Ctrl+W/U/K).
 * `/` searches title, tags, username, email and URL; `type:login`, `t:note` or `type:"credit card"` in the query keep only items of that type.
-* `p` generator (presets, cracking-time meter, synced history), `T` tags, `D` devices (approve pairing requests and request files), `S` security (TPM binding, unlock secret, change the master password, Travel Mode), `K` sub-vault links, `W` Watchtower, `E`/`I` export and import, `B` browser extension, `V` switch vault, `f` copy any field, `?` all keys.
+* `p` generator (presets, cracking-time meter, synced history), `T` tags, `D` devices (approve pairing requests and request files; `p` makes a paper backup), `S` security (TPM binding, unlock secret, change the master password, Travel Mode), `K` sub-vault links, `W` Watchtower, `E`/`I` export and import, `B` browser extension, `V` switch vault, `f` copy any field, `?` all keys.
 
 ### Desktop apps (Linux)
 
@@ -41,7 +41,7 @@ cargo build --release
 ./target/release/rootvault-kde      # Qt 6 + Kirigami
 ```
 
-There are two native apps with the same features: `rootvault-gnome` (GTK 4 + libadwaita) for GNOME and the other GTK desktops, and `rootvault-kde` (Qt 6 + Kirigami) for KDE Plasma and LXQt. `rootvault gui` and the application menu start the one that fits your desktop; set `ROOTVAULT_GUI=gnome` or `ROOTVAULT_GUI=kde` to choose. Building the workspace needs the GTK 4 / libadwaita and the Qt 6 / Kirigami development files; the Arch package splits them into `rootvault-git` and `rootvault-kde-git`. Both apps work on the same installation as the CLI and TUI and support setup, unlocking, the vault picker, device pairing (also with QR codes), item editing, the generator, tags, item types, import and export, Watchtower, security settings, sub-vaults, alerts and the browser extension. They also sync Wi-Fi networks with NetworkManager: Preferences → Wi-Fi switches on, per vault and per computer, "Save this computer's networks in the vault" and "Set up the vault's networks on this computer" (items of the built-in type Wi-Fi Network). A Wi-Fi QR code from the webcam, a picture or a copied screenshot fills in a new network. On Hyprland, Sway and other wlroots compositors either app runs; put `rootvault lock` in hypridle's `lock_cmd` (or swayidle's `lock` event) so Rootvault locks with the screen.
+There are two native apps with the same features: `rootvault-gnome` (GTK 4 + libadwaita) for GNOME and the other GTK desktops, and `rootvault-kde` (Qt 6 + Kirigami) for KDE Plasma and LXQt. `rootvault gui` and the application menu start the one that fits your desktop; set `ROOTVAULT_GUI=gnome` or `ROOTVAULT_GUI=kde` to choose. Building the workspace needs the GTK 4 / libadwaita and the Qt 6 / Kirigami development files; the Arch package splits them into `rootvault-git` and `rootvault-kde-git`. Both apps work on the same installation as the CLI and TUI and support setup, unlocking, the vault picker, device pairing (also with QR codes), paper backups with the system's print dialog, item editing, the generator, tags, item types, import and export, Watchtower, security settings, sub-vaults, alerts and the browser extension. They also sync Wi-Fi networks with NetworkManager: Preferences → Wi-Fi switches on, per vault and per computer, "Save this computer's networks in the vault" and "Set up the vault's networks on this computer" (items of the built-in type Wi-Fi Network). A Wi-Fi QR code from the webcam, a picture or a copied screenshot fills in a new network. On Hyprland, Sway and other wlroots compositors either app runs; put `rootvault lock` in hypridle's `lock_cmd` (or swayidle's `lock` event) so Rootvault locks with the screen.
 
 * **Locking:** it always locks when the computer goes to sleep and when its window is closed. In the preferences you choose whether it also locks after a time without input (default 15 minutes) and when the screen locks (default on).
 * **Tray icon:** off by default. With it, closing the window keeps Rootvault in the tray, locked. GNOME shows tray icons only with the AppIndicator extension.
@@ -58,7 +58,7 @@ There are two native apps with the same features: `rootvault-gnome` (GTK 4 + lib
 
 ### Android app
 
-`android/` holds the Android app (Kotlin + Jetpack Compose over the same Rust core): join or create a vault on Nextcloud (browser login), WebDAV or S3, unlock with the fingerprint, search with filters (archive, trash, item types, tags), copy (cleared from the clipboard after a time you choose), view and edit items with their history, trash and archive, the password generator (also offered in autofill on sign-up forms), SSH key generation, tags and item types, fill logins in other apps (autofill), approve and remove devices and see the device history. Build and install instructions are in [`android/README.md`](android/README.md); the design is in `docs/design.md` §14. It is a first slice for testing, not ready for daily use yet.
+`android/` holds the Android app (Kotlin + Jetpack Compose over the same Rust core): join or create a vault on Nextcloud (browser login), WebDAV or S3, unlock with the fingerprint, search with filters (archive, trash, item types, tags), copy (cleared from the clipboard after a time you choose), view and edit items with their history, trash and archive, the password generator (also offered in autofill on sign-up forms), SSH key generation, tags and item types, fill logins in other apps (autofill), approve and remove devices and see the device history, print paper backups and restore from them. Build and install instructions are in [`android/README.md`](android/README.md); the design is in `docs/design.md` §14. It is a first slice for testing, not ready for daily use yet.
 
 ### Command line
 
@@ -86,7 +86,21 @@ rootvault device pending                           # on a member device: shows t
 rootvault device approve <request>                 # compare, confirm, enter the master password
 ```
 
-Without a shared folder use `rootvault vault join-file` / `device approve-file` / `vault finish-file`. Run `cargo test --workspace` for the test suite, including multi-device scenarios (concurrent edits, revocation, rollback, forks, tampering, offline edits).
+Without a shared folder use `rootvault vault join-file` / `device approve-file` / `vault finish-file`.
+
+**Paper backup** (design.md §16): a printed sheet that adds a new device to the vault when all others are lost. It holds an encrypted device key and the way to the vault store, no entries, so the vault store must still exist.
+
+```sh
+rootvault paper create -o sheet.pdf                # asks for the master password; print the PDF, then delete it
+rootvault paper create --split 2/3 -o sheets.pdf   # three sheets, any two of them restore the vault
+rootvault paper list                               # the backups of this vault, and which should be made anew
+rootvault paper restore scan.jpg --device Laptop   # without a file: type the code printed below the QR code
+rootvault paper restore scan.jpg --device Laptop --copy-to ~/Sync/new   # current master password lost: copy into a new vault
+```
+
+In the apps: "Paper backup" in the device list (TUI: `D`, then `p`), and "Restore from a paper backup" on the first screen and when adding a vault. A key of 20 characters appears on the screen only; write it on the sheet by hand (`--key separate` or `none` to change that). By default the sheet also asks for the master password that was valid when it was made (`--no-password` turns this off). Remove a backup like any other device.
+
+Run `cargo test --workspace` for the test suite, including multi-device scenarios (concurrent edits, revocation, rollback, forks, tampering, offline edits).
 
 **Unlock secret:** setup asks whether Rootvault unlocks with the vault's master password (one password to remember) or with a separate passphrase. Without a TPM, the master password option means that whoever brute-forces the keystore file also gets the vault's signing ability. Switch later with `rootvault unlock --master` / `rootvault unlock`, or `S` in the TUI.
 
@@ -133,7 +147,7 @@ The remaining sections mix implemented features with proposals, including passke
 * **Envelope-Encrypted File Store:** Attachments and sensitive files are encrypted once using a unique per-file symmetric key (AEAD). Only the file encryption key and integrity hash are stored inside the vault item, eliminating the need to re-upload large files across vault versions.
 * **Serverless Sync & Versioned Snapshots:** Concurrent edits across offline or simultaneously used devices are resolved automatically on the client side using deterministic per-field merging (via item UUIDs and Hybrid Logical Clocks, with losing values kept in the item history). Vault updates are immutable, content-addressed snapshots forming a git-like history graph, preserving a two-tier backup history (the last 10 continuous versions plus 10 milestone historical snapshots) before automated garbage collection.
 * **Sub-Vaults, Sharing & Travel Mode:** A device can belong to several fully independent vaults. Your main vault holds the credentials for its sub-vaults, while sub-vaults never reference the main vault. Sub-vaults can be shared with other people's devices. In Travel Mode, a device signs itself out of the main vault locally and keeps only a travel sub-vault, so an unlocked device handed over under coercion looks like an ordinary installation with a single vault.
-* **Paper Backups (Printer-Safe & Fully Revocable):**
+* **Paper Backups (Printer-Safe & Fully Revocable)** (implemented, [design.md §16](docs/design.md#16-paper-backups)):
   * Treated natively by the blockchain as standard signed-in devices—users can maintain multiple paper backups, revoke them via remote sign-out at any time, or have none at all.
   * **Compromised Printer & Network Protection:** The Device Secret and cloud storage connection parameters encoded in the printed QR code are encrypted with a one-time key displayed exclusively on the device screen and never sent over the network or to the printer. The printed sheet provides a dedicated blank field to write this key down by hand after printing.
   * **Optional Shamir's Secret Sharing ($k$-of-$n$):** Any paper backup can optionally be split into multiple printed shares distributed across trusted contacts or locations.
@@ -281,9 +295,17 @@ Both LAN/Bluetooth and Vault Store methods share the same underlying handshake:
 **Note on Emoji Grids:**
 Emoji grids prevent man-in-the-middle (MitM) attacks across untrusted channels. They are rendered as **3×3 grids of 9 emojis** chosen from a visual palette, providing ~68.8 bits of entropy. As an accessible text alternative, a string of **15 uppercase letters** ($3 \times 5$ format, providing $\approx 70.5$ bits of entropy) is displayed alongside the grid.
 
+### Paper Backup
+* Scan the QR code of the sheet with the **new device**, open a picture of it, or type the printed code.
+* Enter the handwritten key and, if the sheet asks for it, the master password that was valid when it was made.
+* Enter the current master password.
+
+**How it works:**
+The sheet is itself a member of the vault. It takes the part of the old device: Rootvault opens its key from the sheet, verifies the chain from the block that added the sheet, and writes the block that adds the new device. No Emoji grid needs to be compared, because both sides are the same device. If the current master password is lost, the entries can be copied into a new vault instead.
+
 ## Vault Creation
 
 1. **Master Password & Local Device Key:** On initial vault setup, you set your Master Password. Your device generates a random 256-bit Device Secret and seals it inside the hardware keystore (TPM / Secure Enclave). If no hardware keystore is present, it is sealed in an Argon2id-encrypted file. You choose the local unlock secret: the Master Password, a separate passphrase, or a TPM PIN.
-2. **Device Keypair, Metadata & Paper Backups:** The device generates an X-Wing key pair. The private key seed is encrypted with the local Device Secret and written to the device's key file (and zeroized from memory). Any optional Paper Backups registered during setup are provisioned as full, revocable virtual devices, with their Device Secrets and encrypted cloud access parameters encoded onto the printed sheet.
+2. **Device Keypair, Metadata & Paper Backups:** The device generates an X-Wing key pair. The private key seed is encrypted with the local Device Secret and written to the device's key file (and zeroized from memory). After the vault is created, the apps offer a paper backup. Paper backups are provisioned as full, revocable virtual devices, with their Device Secrets and encrypted cloud access parameters encoded onto the printed sheet.
 3. **Genesis Block (Block 0):** A random 256-bit Block Secret is generated. HKDF derives the vault key $K_{\text{vault}}$ and the Block Pepper. Argon2id derives the first Master Signing Key pair (Ed25519 + ML-DSA-65) from your Master Password, a random salt, and the Block Pepper.
 4. **Sealing the Vault:** The Block Secret is wrapped for your device's X-Wing public key and stored in Block 0 along with your device's registration, the Argon2id salt, and the public Master Signing Key. Block 0 is signed as the genesis root anchor, and the initial snapshot is encrypted with a snapshot key bound to Block 0's hash and written to the vault store.

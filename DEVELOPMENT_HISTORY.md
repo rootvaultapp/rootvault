@@ -29,7 +29,7 @@ The maintainer set the goals, made product decisions and tested builds with made
 | 7 December | Functional review of all clients by AI agents, and fixes |
 | 13–19 December | Item history with restore, feature parity on Android, Wi-Fi networks, item type switches |
 | 20–24 December | Warnings, contributor documentation, preparation of this repository |
-| 25 December | Wi-Fi networks for the Android system, Wi-Fi QR codes in all apps |
+| 25 December | Wi-Fi networks for the Android system, Wi-Fi QR codes and paper backups in all apps |
 
 ## Decisions that shaped the design
 
