@@ -667,6 +667,14 @@ try {
     [void][Test.Win]::PostMessageW($window, 0x2B1, [IntPtr]7, [IntPtr]::Zero)
     Start-Sleep -Seconds 6
     Check (Test-Locked) 'a lock during the key derivation wins'
+    # A few times first: what is loaded once stays.
+    foreach ($i in 1..5) { Open-Vault; Lock-App }
+    Start-Sleep -Seconds 1
+    $process.Refresh(); $few = $process.PrivateMemorySize64 / 1MB
+    foreach ($i in 1..20) { Open-Vault; Lock-App }
+    Start-Sleep -Seconds 1
+    $process.Refresh(); $many = $process.PrivateMemorySize64 / 1MB
+    Check ($many - $few -lt 15) ('20 more unlocks and locks leave no pages behind ({0:0} MiB, then {1:0})' -f $few, $many)
 
     if (-not $NoIdle) {
         Write-Host 'idle lock (takes four minutes)'
