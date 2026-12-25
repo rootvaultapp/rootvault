@@ -43,7 +43,7 @@ internal sealed partial class BrowserSettings : UserControl
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Content = Ui.Column(8,
-                Ui.Note("Firefox, Chrome, Edge, Brave, Vivaldi, Chromium and most browsers built from them are set up by themselves. A Chromium-based browser that is not looks for Rootvault in a registry key of its own. Add that key here."),
+                Ui.Note("Firefox, Chrome, Edge, Brave, Vivaldi, Chromium and most browsers built from them are set up by themselves. Any other Chromium-based browser looks for Rootvault in a registry key of its own. Add that key here."),
                 row, keyResult, keys),
         };
 
