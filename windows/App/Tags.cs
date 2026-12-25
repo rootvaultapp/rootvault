@@ -153,7 +153,7 @@ public sealed partial class TagChips : Flow
 /// <summary>Choose a color: one of the palette, each with its name, or any other.</summary>
 internal sealed partial class TagColorChooser : UserControl
 {
-    private readonly RadioButtons choices = new() { Name = "TagColors", Header = "Color", MaxColumns = 3 };
+    private readonly RadioButtons choices = new() { Name = "TagColors", MaxColumns = 3 };
     private readonly ColorPicker own = new()
     {
         Name = "OwnColor",
@@ -190,7 +190,9 @@ internal sealed partial class TagColorChooser : UserControl
             Changed?.Invoke();
         };
         own.ColorChanged += (_, _) => { if (own.Visibility == Visibility.Visible) Changed?.Invoke(); };
-        Content = Ui.Column(8, choices, own);
+        // Not the header of the choices: in a dialog it keeps the color of the light theme.
+        AutomationProperties.SetName(choices, "Color");
+        Content = Ui.Column(8, Ui.Text("Color"), choices, own);
     }
 
     /// <summary>A name of the palette or #rrggbb.</summary>
