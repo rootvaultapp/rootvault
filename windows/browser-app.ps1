@@ -64,6 +64,8 @@ function Invoke-Command-Line([string]$Command, [string]$Rest) {
         'switch' { Go-To 'SettingsItem'; Switch-Element (Wait-For { Find-Id 'BrowserExtension' } 'the switch'); $true }
         'minimize' { [void][Test.Win]::ShowWindow($window, 6); $true }
         'front' { try { [bool](Wait-For { [Test.Win]::GetForegroundWindow() -eq $window } 'the foreground' 5) } catch { $false } }
+        # The name of the program whose window is in front.
+        'foreground' { $id = 0; [void][Test.Win]::GetWindowThreadProcessId([Test.Win]::GetForegroundWindow(), [ref]$id); (Get-Process -Id $id).Name }
         'close' { Close-App }
         default { throw "unknown command $Command" }
     }

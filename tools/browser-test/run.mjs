@@ -18,6 +18,7 @@
 // ROOTVAULT_TEST_APP) with a made-up vault, worked by windows/browser-app.ps1; leave mouse and
 // keyboard alone. The part with the clipboard is left out when something is in it, unless that is
 // exactly ROOTVAULT_TEST_CLIPBOARD. ROOTVAULT_TEST_SHOTS names a folder for pictures.
+// ROOTVAULT_TEST_VISIBLE=1 shows the browser, to see whether its "Unlock" brings the app to the front.
 //
 // Nothing outside a new temporary directory is touched: the browser profile, the
 // Rootvault home, the native host manifest (and, for Firefox-based browsers, HOME) all
@@ -45,6 +46,9 @@ const FIXED_UUID = "5d1f4c2a-8e0b-4b8e-9c55-7a1d2f3e4b6c";
 const EXE = WINDOWS ? ".exe" : "";
 /** The browsers' registry keys that `rootvault-native-host --install` writes on Windows. */
 const HOST_KEYS = ["Mozilla", "Google\\Chrome", "Chromium", "Microsoft\\Edge"].map((b) => `HKCU\\Software\\${b}\\NativeMessagingHosts`);
+
+/** `desktop` on Windows with ROOTVAULT_TEST_VISIBLE=1: a browser with windows, to see who comes to the front. */
+const VISIBLE = WINDOWS && process.env.ROOTVAULT_TEST_VISIBLE === "1";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -230,7 +234,7 @@ class Cdp {
     const proc = spawn(
       binary,
       [
-        "--headless=new", `--user-data-dir=${profile}`, `--profile-directory=${PROFILE}`, "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
+        ...(VISIBLE ? [] : ["--headless=new"]), `--user-data-dir=${profile}`, `--profile-directory=${PROFILE}`, "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
         "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--disable-sync",
         // No sign-in with the Windows account (Edge), no search for devices in the network,
         // about which the Windows firewall would ask.
@@ -343,9 +347,9 @@ class Bidi {
       mkdirSync(join(fakeHome, dir), { recursive: true });
       writeFileSync(join(fakeHome, dir, `${HOST_NAME}.json`), manifest());
     }
-    const proc = spawn(binary, ["--headless", "--no-remote", "--remote-debugging-port", "0", "--profile", profile, "about:blank"], {
+    const proc = spawn(binary, [...(VISIBLE ? [] : ["--headless"]), "--no-remote", "--remote-debugging-port", "0", "--profile", profile, "about:blank"], {
       // System access: BiDi may then run scripts in the extension's own pages (throwaway profile only).
-      env: { ...env, ...(WINDOWS ? {} : { HOME: fakeHome }), MOZ_HEADLESS: "1", MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" },
+      env: { ...env, ...(WINDOWS ? {} : { HOME: fakeHome }), ...(VISIBLE ? {} : { MOZ_HEADLESS: "1" }), MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" },
       stdio: ["ignore", "pipe", "pipe"],
     });
     if (WINDOWS) track(proc);
@@ -888,9 +892,10 @@ async function windowsAppScenario(b, app, web) {
   const refused = await b.evalIn(helper, `chrome.runtime.sendMessage({ op: "matches", url: ${JSON.stringify(loginUrl)} }).then(a => JSON.stringify(a))`);
   check(!refused.includes("carol"), "a locked app tells no login");
   await app.do("minimize");
+  const before = await app.do("foreground");
   await clickText(b, popup, "Unlock");
   // Whether it may come to the front depends on what the user works with; it is shown in any case.
-  console.log(`       after Unlock the app is ${(await app.do("front")) ? "" : "not "}in front`);
+  console.log(`       in front before Unlock: ${before}, after: ${(await app.do("front")) ? "the app" : await app.do("foreground")}`);
   await app.do("unlock");
   await shows("carol");
   check(true, "after unlocking the popup lists the logins again");
