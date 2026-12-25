@@ -43,6 +43,8 @@ function Save-Pages([string]$Look) {
     Save-Shot "list-$Look"
     Press 'EditButton'; [void](Wait-For { Find-Id 'ItemName' } 'the form')
     Save-Shot "edit-$Look"
+    (Find-Id 'TagName').SetFocus()
+    Save-Shot "edit-tags-$Look"
     Press 'CancelButton'
     Press 'HistoryButton'; [void](Wait-For { Find-Id 'Groups'; Find-Id 'BackButton' } 'the history')
     Save-Shot "history-$Look"
@@ -280,6 +282,7 @@ try {
     Press 'NewTagColor'
     Select-Element (Wait-For { Find-Name 'Pink' } 'the colors' 5)
     [void](Wait-For { (Find-Id 'NewTagColor').Current.Name -eq 'Color of the new tag: Pink' } 'the color' 5)
+    Save-Shot 'new-tag-color'
     Send-Keys '{ESC}'
     [void](Wait-For { -not (Find-Id 'TagColors') } 'the end of the colors' 5)
     Press 'AddTag'
@@ -332,14 +335,14 @@ try {
     Press-Name 'Show the items with the tag Journeys'
     [void](Wait-For { @(Get-Rows 'Items').Count -eq 1 } 'the items of the tag' 5)
     Check ((Get-Tags 'FilterTags') -eq 'Journeys ffe4b5' -and (Get-Name 'FilterText') -like '*, with the tag') 'a tag leads to its items; the filter shows it as a chip'
-    Check ((Get-Tags 'Items') -eq 'Club dc8add, Journeys ffe4b5') 'the list has the new name and color'
+    Check ([bool](Wait-For { (Get-Tags 'Items') -eq 'Club dc8add, Journeys ffe4b5' } 'the tags' 5)) 'the list has the new name and color'
     Press 'ClearFilter'
     Open-Item 'Fresh login'
     Check ([bool](Wait-For { (Get-Tags 'ItemTags') -eq 'Club dc8add, Journeys ffe4b5' } 'the tags' 5)) 'and so has the item'
     & $bridgeCheck tag $temp $password 'Journeys' 'Trips' 'purple' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'the second device could not change the tag' }
     Send-Keys '{F5}'
-    Check ([bool](Wait-For { (Get-Tags 'ItemTags') -eq 'Club dc8add, Trips 9141ac' } 'the tags' 15) -and (Get-Tags 'Items') -eq 'Club dc8add, Trips 9141ac') 'what another device does to a tag shows after the sync, in the item and in the list'
+    Check ([bool](Wait-For { (Get-Tags 'ItemTags') -eq 'Club dc8add, Trips 9141ac' } 'the tags' 15) -and (Wait-For { (Get-Tags 'Items') -eq 'Club dc8add, Trips 9141ac' } 'the tags in the list' 5)) 'what another device does to a tag shows after the sync, in the item and in the list'
     Press 'EditButton'
     Press-Name 'Edit the tag Trips'
     Set-Text (Wait-For { Find-Id 'TagNameBox' } 'the form of the tag' 5) 'Travel & more'
@@ -428,10 +431,10 @@ try {
     [void](Wait-For { Find-Name 'Nothing found here, but 1 in the archive.' } 'the hint' 5)
     Press 'ShowElsewhere'
     $row = Wait-For { $r = @(Get-Rows 'Items'); if ($r.Count -eq 1) { $r[0] } } 'the archived item' 5
-    Check ($row.Current.Name -like '*in the archive' -and (Get-Name 'FilterText') -eq 'Showing: Active, Archive') 'an archived item is found with the filter, and the list says what it shows'
+    Check ($row.Current.Name -like '* in the archive, tags: Club, Travel & more' -and (Get-Name 'FilterText') -eq 'Showing: Active, Archive') 'an archived item is found with the filter, and the list says what it shows'
     Select-Element $row
     Press 'ArchiveButton'
-    [void](Wait-For { @(Get-Rows 'Items' | Where-Object { $_.Current.Name -notlike '*in the archive' }).Count -eq 1 } 'the item out of the archive' 5)
+    [void](Wait-For { @(Get-Rows 'Items' | Where-Object { $_.Current.Name -notlike '*in the archive*' }).Count -eq 1 } 'the item out of the archive' 5)
     Press 'ClearFilter'
     Search-Items ''
     [void](Wait-For { @(Get-Rows 'Items').Count -gt 5 } 'all items' 5)
@@ -528,9 +531,18 @@ try {
     Press 'NewKey'
     Answer 'Replace'
     [void](Wait-For { $v = Get-Value (Find-Box 'Public key'); $v -and $v -ne $public } 'another key' 10)
+    Check ([bool](Wait-For { Get-Texts | Where-Object { $_ -like 'Private key: Hidden (* lines)' } } 'the private key' 5)) 'the form says that there is a private key now, without showing it'
+    $public = Get-Value (Find-Box 'Public key')
     Save-Shot 'ssh-form'
     Press 'SaveButton'
     Check ([bool](Wait-For { if (Find-Id 'Question') { throw 'the app asks' }; (Get-Name 'ItemTitle') -eq 'Server key' } 'the item' 10)) 'a key made with the passphrase in the form is saved without a question'
+    Press-Name 'Show Private key'
+    $private = @(Wait-For { (Get-Texts) -like '-----BEGIN OPENSSH PRIVATE KEY-----*' } 'the private key' 5)[0]
+    $keyFile = Join-Path $temp 'key'
+    [IO.File]::WriteAllText($keyFile, ($private -replace "\r\n?", "`n").TrimEnd() + "`n")
+    $right = cmd /c "ssh-keygen -y -P ""the right one"" -f ""$keyFile"" 2>nul"
+    $wrong = cmd /c "ssh-keygen -y -P ""a wrong one"" -f ""$keyFile"" 2>nul"
+    Check ($right -and $public.StartsWith((($right -split ' ')[0..1]) -join ' ') -and -not $wrong) 'ssh-keygen opens it with that passphrase and with no other'
     Press 'EditButton'
     Set-Text (Wait-For { Find-Box 'Passphrase' } 'the form' 5) 'a wrong one'
     Press 'SaveButton'
