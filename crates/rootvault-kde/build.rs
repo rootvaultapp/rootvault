@@ -32,6 +32,8 @@ fn main() {
             "qml/QrView.qml",
             "qml/ScanDialog.qml",
             "qml/DevicesPage.qml",
+            "qml/PaperPage.qml",
+            "qml/PaperRestorePage.qml",
             "qml/SecurityPage.qml",
             "qml/AlertsPage.qml",
             "qml/ForkPage.qml",

@@ -1006,3 +1006,107 @@ fn item_types_edit_share_import() {
     assert!(e.import_item_types(file.json.into_bytes()).unwrap().starts_with("Added “Wi-Fi router”"));
     assert!(e.import_item_types(b"{\"nope\":1}".to_vec()).is_err());
 }
+
+#[test]
+fn wifi_networks_on_the_phone() {
+    use crate::wifi::*;
+    let dir = tempfile::tempdir().unwrap();
+    let e = engine(dir.path());
+    e.setup(true, "pw".into()).unwrap();
+    let store = dir.path().join("store");
+    std::fs::create_dir_all(&store).unwrap();
+    e.create_vault(store.display().to_string(), String::new(), String::new(), "Main".into(), "Phone".into(), "pw".into()).unwrap();
+    let before = e.view().unwrap().wifi_mark;
+
+    // A scanned code fills the form.
+    let qr = parse_wifi_qr("WIFI:T:WPA;S:home;P:12345678;H:true;;".into()).unwrap();
+    assert!(matches!(parse_wifi_qr("https://example.org".into()), Err(RvError::Invalid { .. })));
+    let f = |n: &str, v: &str| DraftField { name: n.into(), value: v.into(), kind: None };
+    let fields = vec![f("ssid", &qr.ssid), f("password", &qr.password), f("security", &qr.security), f("hidden", if qr.hidden { "yes" } else { "no" })];
+    let id = e.save_item(Draft { item: None, template: "wifi".into(), title: "Home".into(), fields, tags: vec![] }).unwrap();
+    assert_ne!(e.view().unwrap().wifi_mark, before);
+
+    let w = e.wifi().unwrap();
+    assert!(w.suggest, "suggestions are on by default");
+    assert_eq!((w.networks.len(), w.networks[0].ask, w.networks[0].saved), (1, true, WifiSaved::No));
+    let l = e.wifi_logins(vec![id.clone()]).unwrap().remove(0);
+    assert_eq!((l.ssid.as_str(), l.password.as_str(), l.security, l.hidden), ("home", "12345678", WifiSecurity::Wpa, true));
+    e.wifi_asked(vec![id.clone()]).unwrap();
+    e.wifi_saved(vec![WifiMark { id: id.clone(), mark: l.mark, ssid: l.ssid.clone() }]).unwrap();
+    let w = e.wifi().unwrap();
+    assert_eq!((w.networks[0].ask, w.networks[0].saved, w.saved_ssids), (false, WifiSaved::Yes, vec!["home".to_string()]));
+    assert!(e.wifi_saved(vec![WifiMark { id: id.clone(), mark: "zz".into(), ssid: String::new() }]).is_err());
+
+    let key = WifiKey { ssid: "home".into(), security: WifiSecurity::Wpa };
+    e.wifi_set_suggested(vec![key.clone()]).unwrap();
+    e.wifi_set_suggest(false).unwrap();
+    assert_eq!(e.wifi_suggested().unwrap(), [key]);
+    // A sync (which runs with a second session) keeps all of it.
+    e.sync().unwrap();
+    let w = e.wifi().unwrap();
+    assert_eq!((w.suggest, w.networks[0].saved), (false, WifiSaved::Yes));
+}
+
+#[test]
+fn paper_backup_restores_a_vault() {
+    use crate::paper::*;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("store");
+    std::fs::create_dir_all(&store).unwrap();
+    let location = store.display().to_string();
+    let phone = engine(&dir.path().join("a"));
+    phone.setup(true, "master".into()).unwrap();
+    phone.create_vault(location.clone(), String::new(), String::new(), "Mine".into(), "Phone".into(), "master".into()).unwrap();
+    phone.save_item(Draft { item: None, template: "note".into(), title: "Wifi".into(), fields: Vec::new(), tags: Vec::new() }).unwrap();
+    phone.sync().unwrap();
+
+    let form = |name: &str| PaperForm { name: name.into(), key: PaperKey::Sheet, protect: true, split: None };
+    assert!(paper_risk(form("x")).ok);
+    assert!(!paper_risk(PaperForm { split: Some(PaperSplit { need: 3, of: 2 }), ..form("x") }).ok);
+    let name = phone.paper_defaults().unwrap().name;
+    assert!(matches!(phone.create_paper(form(&name), "wrong".into()), Err(RvError::WrongPassword)));
+    assert!(phone.paper_pdf(false).is_err());
+
+    // One that is thrown away again.
+    phone.create_paper(form("Thrown away"), "master".into()).unwrap();
+    assert_eq!(phone.members().unwrap().len(), 2);
+    phone.discard_paper().unwrap();
+    assert_eq!(phone.members().unwrap().len(), 1);
+
+    let made = phone.create_paper(form(&name), "master".into()).unwrap();
+    let key = made.key.unwrap();
+    assert!(made.reminder.unwrap().contains(&key));
+    assert!(phone.check_paper_key("nope".into()).is_err());
+    phone.check_paper_key(key.to_lowercase()).unwrap();
+    let pdf = phone.paper_pdf(false).unwrap();
+    assert_ne!(pdf, phone.paper_pdf(true).unwrap());
+    let members = phone.members().unwrap();
+    assert!(members[0].paper.is_none() && members[1].paper.is_some());
+    phone.lock();
+    phone.unlock("master".into()).unwrap();
+    assert!(phone.paper_pdf(false).is_err(), "gone after a lock");
+
+    let next = engine(&dir.path().join("b"));
+    next.setup(true, "new".into()).unwrap();
+    assert!(matches!(next.paper_start().unwrap(), PaperNext::Sheets { .. }));
+    assert!(!is_paper_code("otpauth://totp/x".into()));
+    assert!(next.paper_scan("otpauth://totp/x".into()).is_err());
+    assert!(!paper_typing("ABC".into()).complete);
+    assert!(matches!(next.paper_read_pdf(pdf.clone()).unwrap(), PaperNext::Unlock { key: true, password: true }));
+    assert!(next.paper_unlock(key.clone(), "wrong".into()).is_err());
+    let mut step = next.paper_unlock(key, "master".into()).unwrap();
+    if let PaperNext::Store { .. } = step {
+        assert!(next.paper_reach(dir.path().join("nothing").display().to_string(), String::new(), String::new()).is_err());
+        step = next.paper_reach(location, String::new(), String::new()).unwrap();
+    }
+    let PaperNext::Found { name, items, problem, .. } = step else { panic!("found expected: {step:?}") };
+    assert_eq!((name.as_str(), items, problem), ("Mine", 1, None));
+    assert!(next.paper_join("New phone".into(), "wrong".into()).is_err());
+
+    // Copying needs no current master password; joining does.
+    let other = dir.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let copied = next.paper_copy(other.display().to_string(), String::new(), String::new(), "Copy".into(), "New phone".into(), "fresh".into()).unwrap();
+    assert_eq!((copied.view.name.as_str(), copied.view.items.len()), ("Copy", 1));
+    assert!(matches!(next.paper_start().unwrap(), PaperNext::Sheets { .. }), "a new restore starts empty");
+}

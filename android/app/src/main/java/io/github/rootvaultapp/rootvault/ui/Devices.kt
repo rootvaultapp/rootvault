@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -30,6 +32,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rootvaultapp.rootvault.Controller
+import io.github.rootvaultapp.rootvault.Screen
 import io.github.rootvaultapp.rootvault.core.DeviceChange
 import io.github.rootvaultapp.rootvault.core.DeviceRequest
 import io.github.rootvaultapp.rootvault.core.Member
@@ -61,14 +64,38 @@ fun DevicesScreen(c: Controller) {
                 headlineContent = { Text(if (m.thisDevice) "${m.name} (this phone)" else m.name) },
                 supportingContent = {
                     val date = DateFormat.getDateInstance().format(Date(m.added.toLong()))
-                    Text(if (m.addedBy.isNotEmpty() && m.addedBy != m.name) "Added $date by ${m.addedBy}" else "Added $date")
+                    val paper = m.paper
+                    if (paper != null) {
+                        Text((listOf("Paper backup from $date by ${m.addedBy}, ${paper.summary}") + paper.hints).joinToString("\n"))
+                    } else {
+                        Text(if (m.addedBy.isNotEmpty() && m.addedBy != m.name) "Added $date by ${m.addedBy}" else "Added $date")
+                    }
                 },
-                leadingContent = { Icon(Icons.Default.PhoneAndroid, null) },
+                leadingContent = {
+                    val paper = m.paper
+                    if (paper == null) Icon(Icons.Default.PhoneAndroid, null)
+                    else if (paper.hints.isEmpty()) Icon(Icons.Default.Print, null)
+                    else Icon(Icons.Default.Warning, "Out of date", tint = MaterialTheme.colorScheme.error)
+                },
                 trailingContent = {
                     if (!m.thisDevice) TextButton(enabled = c.busy == null, onClick = { removing = m }) { Text("Remove") }
                 },
             )
             HorizontalDivider()
+        }
+        if (c.view?.readOnly == false) {
+            Text("Paper backup", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp))
+            Text(
+                "If you lose all devices of this vault, only a paper backup gets you back in: a printed sheet that can add a new device.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+            OutlinedButton(
+                enabled = c.busy == null,
+                onClick = { c.navigate(Screen.Paper) },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            ) { Text("Make a paper backup") }
         }
         Text("History", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp))
         Text(
@@ -99,7 +126,11 @@ fun DevicesScreen(c: Controller) {
     removing?.let { m ->
         MasterDialog(
             title = "Remove \"${m.name}\"?",
-            text = "It will not be able to read anything saved from now on. What it already has stays on it.",
+            text = if (m.paper != null) {
+                "The sheet no longer opens the vault. Someone who already used it may still hold a copy of the entries: change the passwords if it was stolen."
+            } else {
+                "It will not be able to read anything saved from now on. What it already has stays on it."
+            },
             action = "Remove",
             onDismiss = { removing = null },
         ) { pw -> removing = null; c.revoke(m, pw) }

@@ -1,10 +1,10 @@
-//! QR codes for pairing without a shared store (README "2-Way QR-Code"): drawing the
-//! animated request and answer codes, and reading them with a camera.
+//! QR codes: drawing the animated codes for pairing without a shared store (README "2-Way
+//! QR-Code"), and reading those and Wi-Fi codes with a camera.
 //!
 //! The camera runs through GStreamer: the chosen source (a webcam from the device monitor,
 //! or `ROOTVAULT_CAMERA_SOURCE`) → `videoconvert` → gray frames → `appsink`. Frames are
-//! decoded with `rqrr` on GStreamer's streaming thread and the texts go to the UI, which
-//! puts the parts together with `pairing::QrAssembler`.
+//! decoded on GStreamer's streaming thread and the texts go to the UI, which hands them to
+//! the scan's `rootvault_desktop::qr::Reader`.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -17,7 +17,7 @@ use gstreamer::prelude::*;
 use gstreamer::prelude::DeviceExt as _;
 use gstreamer_app as gst_app;
 use gtk::{gdk, glib};
-use rootvault_core::pairing::QrAssembler;
+use rootvault_desktop::qr::{Reader, Step, decode_gray, payload_reader};
 
 use crate::ui::Ui;
 use crate::widgets;
@@ -90,25 +90,13 @@ pub fn animated(frames: &[String]) -> gtk::Box {
     b
 }
 
-/// The texts of the QR codes in a gray image (`stride` bytes per row).
-pub fn decode_gray(w: usize, h: usize, stride: usize, data: &[u8]) -> Vec<String> {
-    if w == 0 || h == 0 || stride < w || data.len() < stride * (h - 1) + w {
-        return Vec::new();
-    }
-    // Big frames are halved first: a code that fills part of a 1080p picture still has
-    // several pixels per module, and decoding gets about four times faster.
-    let step = if w > 1280 { 2 } else { 1 };
-    let mut img = rqrr::PreparedImage::prepare_from_greyscale(w / step, h / step, |x, y| data[y * step * stride + x * step]);
-    img.detect_grids().into_iter().filter_map(|g| g.decode().ok().map(|(_, text)| text)).collect()
-}
-
-/// A gray camera frame and the codes found in it.
+/// A gray camera frame and the code found in it.
 struct Frame {
     width: i32,
     height: i32,
     stride: usize,
     pixels: glib::Bytes,
-    texts: Vec<String>,
+    text: Option<String>,
 }
 
 /// A running camera; stops when dropped.
@@ -157,8 +145,8 @@ fn start(source: gst::Element, frames: async_channel::Sender<Frame>, error: impl
                 }
                 // Rows of a raw video frame are padded (to 4 bytes for GRAY8).
                 let stride = map.len() / h as usize;
-                let texts = decode_gray(w as usize, h as usize, stride, &map);
-                let f = Frame { width: w, height: h, stride, pixels: glib::Bytes::from(&map[..]), texts };
+                let text = decode_gray(w as usize, h as usize, stride, &map);
+                let f = Frame { width: w, height: h, stride, pixels: glib::Bytes::from(&map[..]), text };
                 // A full channel means the UI is behind: drop the frame.
                 let _ = frames.try_send(f);
                 if frames.is_closed() { Err(gst::FlowError::Eos) } else { Ok(gst::FlowSuccess::Ok) }
@@ -195,6 +183,12 @@ fn source(list: &[gst::Device], i: usize) -> Result<gst::Element, String> {
 /// Show the camera until a whole (possibly animated) Rootvault code was read; its bytes,
 /// or `None` when the user closed the dialog.
 pub async fn scan(ui: &Rc<Ui>, title: &str, intro: &str) -> Option<Vec<u8>> {
+    scan_with(ui, title, intro, payload_reader).await
+}
+
+/// Show the camera until a reader made by `reader` has what it wants (each camera the user
+/// picks starts with a new one); `None` when the user closed the dialog.
+pub async fn scan_with<T: 'static>(ui: &Rc<Ui>, title: &str, intro: &str, reader: fn() -> Reader<T>) -> Option<T> {
     if let Err(e) = gst::init() {
         widgets::message(ui, "The camera is not available", &format!("GStreamer could not start: {e}"));
         return None;
@@ -223,9 +217,8 @@ pub async fn scan(ui: &Rc<Ui>, title: &str, intro: &str) -> Option<Vec<u8>> {
     body.append(&status);
     let (d, _) = widgets::dialog(title, 560, 560, &body);
 
-    let (done_tx, done_rx) = async_channel::bounded::<Option<Vec<u8>>>(1);
+    let (done_tx, done_rx) = async_channel::bounded::<Option<T>>(1);
     let camera: Rc<RefCell<Option<Camera>>> = Rc::new(RefCell::new(None));
-    let assembler = Rc::new(RefCell::new(QrAssembler::new()));
     let say = {
         let status = status.downgrade();
         move |text: &str| {
@@ -236,11 +229,10 @@ pub async fn scan(ui: &Rc<Ui>, title: &str, intro: &str) -> Option<Vec<u8>> {
         }
     };
     let run = {
-        let (camera, assembler, picture, progress, done_tx, list) = (camera.clone(), assembler.clone(), picture.downgrade(), progress.downgrade(), done_tx.clone(), Rc::new(list));
+        let (camera, picture, progress, done_tx, list) = (camera.clone(), picture.downgrade(), progress.downgrade(), done_tx.clone(), Rc::new(list));
         let say = say.clone();
         move |i: usize| {
             camera.borrow_mut().take();
-            *assembler.borrow_mut() = QrAssembler::new();
             say("");
             if let Some(p) = progress.upgrade() {
                 p.set_label("Hold the code in front of the camera.");
@@ -251,28 +243,25 @@ pub async fn scan(ui: &Rc<Ui>, title: &str, intro: &str) -> Option<Vec<u8>> {
                 Ok(c) => *camera.borrow_mut() = Some(c),
                 Err(e) => return say(&e),
             }
-            let (assembler, picture, progress, done_tx, say) = (assembler.clone(), picture.clone(), progress.clone(), done_tx.clone(), say.clone());
+            let (mut reader, picture, progress, done_tx, say) = (reader(), picture.clone(), progress.clone(), done_tx.clone(), say.clone());
             Ui::spawn(async move {
                 while let Ok(f) = rx.recv().await {
                     let Some(pic) = picture.upgrade() else { return };
                     let tex = gdk::MemoryTexture::new(f.width, f.height, gdk::MemoryFormat::G8, &f.pixels, f.stride);
                     pic.set_paintable(Some(&tex));
-                    for text in f.texts {
-                        let r = assembler.borrow_mut().push(&text);
-                        match r {
-                            Ok(Some(payload)) => {
-                                let _ = done_tx.try_send(Some(payload));
-                                return;
-                            }
-                            Ok(None) => {
-                                say("");
-                                let (seen, total) = assembler.borrow().progress();
-                                if let Some(p) = progress.upgrade() {
-                                    p.set_label(&format!("Read {seen} of {total} parts"));
-                                }
-                            }
-                            Err(e) => say(&crate::launcher::sentence(&e.to_string())),
+                    let Some(text) = f.text else { continue };
+                    match reader(&text) {
+                        Ok(Step::Done(found)) => {
+                            let _ = done_tx.try_send(Some(found));
+                            return;
                         }
+                        Ok(Step::More(so_far)) => {
+                            say("");
+                            if let Some(p) = progress.upgrade() {
+                                p.set_label(&so_far);
+                            }
+                        }
+                        Err(e) => say(&crate::launcher::sentence(&e)),
                     }
                 }
             });
@@ -299,50 +288,6 @@ pub async fn scan(ui: &Rc<Ui>, title: &str, intro: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    /// Draw a code like [`animated`] does and read it back like a camera frame.
-    fn round_trip(text: &str, px: usize) -> Vec<String> {
-        let m = encode(text).unwrap();
-        let side = (m.width + 2 * QUIET) * px;
-        let stride = side + 3;
-        let mut img = vec![255u8; stride * side];
-        for (i, d) in m.dark.iter().enumerate() {
-            if *d {
-                let (x, y) = ((i % m.width + QUIET) * px, (i / m.width + QUIET) * px);
-                for dy in 0..px {
-                    for dx in 0..px {
-                        img[(y + dy) * stride + x + dx] = 0;
-                    }
-                }
-            }
-        }
-        decode_gray(side, side, stride, &img)
-    }
-
-    #[test]
-    fn drawn_frames_decode() {
-        let payload: Vec<u8> = (0..2433u32).map(|i| (i * 7 + 3) as u8).collect();
-        let frames = rootvault_core::pairing::qr_frames(&payload);
-        let mut a = QrAssembler::new();
-        let mut out = None;
-        for f in &frames {
-            let texts = round_trip(f, 4);
-            assert_eq!(texts, vec![f.clone()]);
-            out = a.push(&texts[0]).unwrap();
-        }
-        assert_eq!(out.unwrap(), payload);
-    }
-
-    #[test]
-    fn big_frames_are_halved() {
-        // Over 1280 px wide: decoded at half size.
-        let f = &rootvault_core::pairing::qr_frames(b"hello")[0];
-        assert_eq!(round_trip(f, 40), vec![f.clone()]);
-        assert!(decode_gray(0, 0, 0, &[]).is_empty());
-        assert!(decode_gray(10, 10, 10, &[0; 20]).is_empty());
-    }
-
     /// For GUI tests with `ROOTVAULT_CAMERA_SOURCE`: the frame texts of the file
     /// `RV_QR_IN`, one per line, to `RV_QR_OUT` (draw them with `qrencode`).
     #[test]

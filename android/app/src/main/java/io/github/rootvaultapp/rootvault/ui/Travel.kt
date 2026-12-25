@@ -2,6 +2,7 @@ package io.github.rootvaultapp.rootvault.ui
 
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
@@ -45,6 +46,17 @@ fun TravelScreen(c: Controller) {
             "If you copied a vault secret, it may still be on the clipboard. Clear it using your keyboard or system clipboard before you travel.",
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
         )
+        val savedWifi = c.wifi?.savedSsids.orEmpty()
+        if (savedWifi.isNotEmpty()) {
+            Text(
+                "Rootvault saved these Wi-Fi networks of $name in this phone's Wi-Fi settings, and they stay there: ${savedWifi.joinToString(", ")}. Remove them there if they should not be seen.",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+            )
+            TextButton(
+                onClick = { runCatching { ctx.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) } },
+                modifier = Modifier.padding(horizontal = 8.dp),
+            ) { Text("Open the Wi-Fi settings") }
+        }
         Text(
             "The fingerprint unlock is turned off, and the unlock secret changes now: choose one you have never used for Rootvault.",
             modifier = Modifier.padding(16.dp),

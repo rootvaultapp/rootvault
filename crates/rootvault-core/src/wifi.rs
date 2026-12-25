@@ -18,6 +18,8 @@ use crate::hlc::{Clock, Hlc};
 use crate::model::{Item, VaultState};
 use crate::{Result, Session};
 
+pub mod phone;
+
 /// Template id of Wi-Fi network items.
 pub const TEMPLATE: &str = "wifi";
 
@@ -54,7 +56,7 @@ impl Security {
             return None;
         }
         Some(match t.as_str() {
-            "open" | "none" | "nopassword" | "unsecured" => Security::Open,
+            "open" | "none" | "nopass" | "nopassword" | "unsecured" => Security::Open,
             "enhancedopen" | "owe" => Security::EnhancedOpen,
             "wep" => Security::Wep,
             _ if t.contains("wpa3") || t == "sae" => Security::Wpa3,
@@ -125,6 +127,62 @@ impl Network {
             password: Zeroizing::new(if security.has_password() { password.to_string() } else { String::new() }),
             hidden: is_yes(get("hidden")),
         })
+    }
+
+    /// The network in the text of a Wi-Fi QR code, as phones and routers show it:
+    /// `WIFI:T:WPA;S:name;P:password;H:true;;`, in any order. `\` quotes the next
+    /// character. The code has no title, so the name is the SSID.
+    pub fn from_qr(text: &str) -> std::result::Result<Network, String> {
+        let text = text.trim();
+        let body = match text.get(..5) {
+            Some(p) if p.eq_ignore_ascii_case("WIFI:") => &text[5..],
+            _ => return Err("this QR code is not a Wi-Fi network".into()),
+        };
+        let (mut ssid, mut kind) = (String::new(), String::new());
+        let mut password = Zeroizing::new(String::new());
+        let mut hidden = false;
+        let mut chars = body.chars();
+        loop {
+            let mut key = String::new();
+            let mut value = Zeroizing::new(String::new());
+            let mut in_value = false;
+            let mut ended = false;
+            while let Some(c) = chars.next() {
+                match c {
+                    ';' => {
+                        ended = true;
+                        break;
+                    }
+                    ':' if !in_value => in_value = true,
+                    '\\' if in_value => value.extend(chars.next()),
+                    c if in_value => value.push(c),
+                    c => key.push(c),
+                }
+            }
+            match key.trim().to_ascii_uppercase().as_str() {
+                "S" => ssid = value.to_string(),
+                "P" => password = value,
+                "T" => kind = value.to_string(),
+                "H" => hidden = is_yes(&value),
+                // R, K, E, …: transition mode, keys and enterprise details.
+                _ => {}
+            }
+            if !ended {
+                break;
+            }
+        }
+        if ssid.is_empty() {
+            return Err("this Wi-Fi QR code has no network name".into());
+        }
+        let security = match kind.trim().to_lowercase().as_str() {
+            "" | "nopass" if password.is_empty() => Security::Open,
+            "" => Security::Wpa,
+            k => Security::parse(k).ok_or_else(|| format!("this Wi-Fi QR code is for a kind of network Rootvault does not handle ({})", kind.trim()))?,
+        };
+        if !security.has_password() {
+            password = Zeroizing::new(String::new());
+        }
+        Ok(Network { name: ssid.clone(), ssid, security, password, hidden })
     }
 }
 
@@ -212,6 +270,13 @@ pub struct WifiSync {
     /// off: not brought into the vault again.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub ignored: BTreeSet<String>,
+    /// What a phone did with the vault's networks (never set on a computer).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub phone: phone::Phone,
+}
+
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
 }
 
 impl WifiSync {

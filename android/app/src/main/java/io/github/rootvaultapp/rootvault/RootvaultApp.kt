@@ -40,7 +40,7 @@ class RootvaultApp : Application() {
         // noBackupFilesDir: never part of a backup (design.md §14).
         val home = File(noBackupFilesDir, "rootvault")
         clearShared(this)
-        controller = Controller(Engine(home.path, false), QuickUnlock(this), Clipboard(this), getSharedPreferences("app", MODE_PRIVATE))
+        controller = Controller(Engine(home.path, false), QuickUnlock(this), Clipboard(this), WifiNetworks(this), getSharedPreferences("app", MODE_PRIVATE))
 
         // Lock after the time chosen in Settings once the app has left the screen, and at once
         // when the screen turns off (unless turned off in Settings).

@@ -329,3 +329,93 @@ fn one_network_per_ssid() {
     assert_eq!(sync(&mut e.s, &mut sys, false).unwrap().added_to_system, 0);
     assert_eq!(sys.nets.len(), 1);
 }
+
+#[test]
+fn qr_codes() {
+    let read = |t: &str| Network::from_qr(t).map(|n| (n.ssid.clone(), n.security, n.password.to_string(), n.hidden));
+    assert_eq!(read("WIFI:T:WPA;S:Home;P:secret pw;;"), Ok(("Home".into(), Security::Wpa, "secret pw".into(), false)));
+    // As Android's share screen writes it: other order, SAE, hidden, a transition flag.
+    assert_eq!(read("WIFI:S:Caf\\;e\\:1;T:SAE;P:a\\\\b\\,c\\\"d;H:true;R:1;;"), Ok(("Caf;e:1".into(), Security::Wpa3, "a\\b,c\"d".into(), true)));
+    assert_eq!(read(" wifi:s:Guest;t:nopass;; "), Ok(("Guest".into(), Security::Open, String::new(), false)));
+    assert_eq!(read("WIFI:S:Guest;;").unwrap().1, Security::Open);
+    assert_eq!(read("WIFI:S:NoType;P:12345678;;").unwrap().1, Security::Wpa);
+    assert_eq!(read("WIFI:T:WEP;S:Old;P:12345;;").unwrap().1, Security::Wep);
+    // A password on an open network is dropped; a cut-off code still reads.
+    assert_eq!(read("WIFI:T:nopass;S:Guest;P:x;;").unwrap().2, "");
+    assert_eq!(read("WIFI:T:WPA;S:Köln ☕;P:12345678"), Ok(("Köln ☕".into(), Security::Wpa, "12345678".into(), false)));
+    for bad in ["", "WIF", "https://example.org", "otpauth://totp/x", "WIFI:T:WPA;P:12345678;;", "WIFI:T:WPA2-EAP;S:eduroam;;", "Wïfi:"] {
+        assert!(read(bad).is_err(), "{bad}");
+    }
+}
+
+fn wifi_item(s: &mut Session, name: &str, ssid: &str, security: &str, pw: &str) -> String {
+    add_item(s, name, &[("ssid", ssid), ("security", security), ("password", pw)])
+}
+
+#[test]
+fn phone_remembers_what_it_saved_and_asked() {
+    use phone::SavedState;
+    let mut e = env();
+    let home = wifi_item(&mut e.s, "Home", "home", "WPA2", "12345678");
+    let cafe = wifi_item(&mut e.s, "Cafe", "cafe", "Open", "");
+    let get = |s: &Session, id: &str| phone::networks(s).into_iter().find(|n| n.id == id).unwrap();
+    let names: Vec<String> = phone::networks(&e.s).into_iter().map(|n| n.name).collect();
+    assert_eq!(names, ["Cafe", "Home"]);
+    assert!(get(&e.s, &home).ask && get(&e.s, &cafe).ask, "both are new");
+
+    // Asked and declined: not asked again, not even when it changes.
+    phone::set_asked(&mut e.s, &[home.clone(), cafe.clone()]).unwrap();
+    assert!(!get(&e.s, &home).ask && !get(&e.s, &cafe).ask);
+    e.s.edit(|st, clk| st.set_value(clk, &cafe, "hidden", "yes", None)).unwrap();
+    assert!(!get(&e.s, &cafe).ask);
+
+    // Saved: asked again once when the vault has another password, not for a new title.
+    let m = phone::mark(get(&e.s, &home).net.as_ref().unwrap());
+    phone::set_saved(&mut e.s, vec![(home.clone(), m, "home".into())]).unwrap();
+    assert_eq!(get(&e.s, &home).saved, SavedState::Yes);
+    e.s.edit(|st, clk| st.set_title(clk, &home, "Our home")).unwrap();
+    assert_eq!(get(&e.s, &home).saved, SavedState::Yes);
+    e.s.edit(|st, clk| st.set_value(clk, &home, "password", "87654321", None)).unwrap();
+    let n = get(&e.s, &home);
+    assert_eq!((n.saved, n.ask), (SavedState::Outdated, true));
+    phone::set_asked(&mut e.s, std::slice::from_ref(&home)).unwrap();
+    assert!(!get(&e.s, &home).ask);
+
+    // In the trash it is no longer handed over, but it is still in the system's list.
+    e.s.edit(|st, clk| st.delete_item(clk, &home)).unwrap();
+    assert!(phone::networks(&e.s).iter().all(|n| n.id != home));
+    assert_eq!(e.s.wifi_sync().phone.saved_ssids, ["home".to_string()].into());
+
+    // Suggestions are on until switched off; all of it stays on this phone.
+    assert!(!e.s.wifi_sync().phone.suggest_off);
+    phone::set_suggest(&mut e.s, false).unwrap();
+    phone::set_suggested(&mut e.s, [("cafe".to_string(), Security::Open)].into()).unwrap();
+    let id = e.s.local_id().to_string();
+    let kept = e.s.wifi_sync().clone();
+    drop(e.s);
+    let s = e.app.open_vault(&id).unwrap();
+    assert_eq!(*s.wifi_sync(), kept);
+    assert_eq!(phone::suggested(&s), [("cafe".to_string(), Security::Open)]);
+}
+
+#[test]
+fn phone_leaves_out_what_android_refuses() {
+    let mut e = env();
+    let ok = wifi_item(&mut e.s, "A", "same", "", "12345678");
+    let twin = wifi_item(&mut e.s, "B", "same", "", "87654321");
+    for (name, sec, pw) in [("wep", "WEP", "12345"), ("short", "WPA", "1234567"), ("umlaut", "WPA2", "passwört"), ("key", "WPA", &"a".repeat(64)), ("work", "WPA2 Enterprise", "x"), ("none", "WPA3", "")] {
+        wifi_item(&mut e.s, name, name, sec, pw);
+    }
+    wifi_item(&mut e.s, "owe", "owe", "OWE", "");
+    wifi_item(&mut e.s, "sae", "sae", "WPA3", "x");
+    let good: Vec<String> = phone::networks(&e.s).into_iter().filter(|n| n.net.is_ok()).map(|n| n.name).collect();
+    assert_eq!(good.len(), 3, "{good:?}");
+    assert!(good.contains(&"owe".into()) && good.contains(&"sae".into()));
+    assert!(phone::networks(&e.s).iter().filter(|n| n.net.is_err()).all(|n| !n.ask));
+    // Of two items for one network, the one saved already stays.
+    let m = phone::mark(&Network::from_item(e.s.state().unwrap().item(&twin).unwrap()).unwrap());
+    phone::set_saved(&mut e.s, vec![(twin.clone(), m, "same".into())]).unwrap();
+    let nets = phone::networks(&e.s);
+    assert!(nets.iter().find(|n| n.id == twin).unwrap().net.is_ok());
+    assert!(nets.iter().find(|n| n.id == ok).unwrap().net.is_err());
+}

@@ -1,6 +1,7 @@
 package io.github.rootvaultapp.rootvault
 
 import android.content.SharedPreferences
+import android.print.PrintJob
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -34,8 +35,19 @@ import io.github.rootvaultapp.rootvault.core.LinkView
 import io.github.rootvaultapp.rootvault.core.ExportKind
 import io.github.rootvaultapp.rootvault.core.ExportResult
 import io.github.rootvaultapp.rootvault.core.TemplateView
+import io.github.rootvaultapp.rootvault.core.PaperDefaults
+import io.github.rootvaultapp.rootvault.core.PaperForm
+import io.github.rootvaultapp.rootvault.core.PaperMade
+import io.github.rootvaultapp.rootvault.core.PaperNext
 import io.github.rootvaultapp.rootvault.core.VaultStatus
 import io.github.rootvaultapp.rootvault.core.VaultInfo
+import io.github.rootvaultapp.rootvault.core.WifiLogin
+import io.github.rootvaultapp.rootvault.core.WifiMark
+import io.github.rootvaultapp.rootvault.core.WifiNetwork
+import io.github.rootvaultapp.rootvault.core.WifiSaved
+import io.github.rootvaultapp.rootvault.core.WifiView
+import io.github.rootvaultapp.rootvault.ui.WIFI_TYPE
+import io.github.rootvaultapp.rootvault.ui.networkCount
 import io.github.rootvaultapp.rootvault.core.VaultView
 import io.github.rootvaultapp.rootvault.security.FolderProblem
 import io.github.rootvaultapp.rootvault.security.QuickUnlock
@@ -47,6 +59,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** What the app shows. */
@@ -54,15 +68,22 @@ sealed interface Screen {
     data object Loading : Screen
     /** First launch: nothing is set up on this phone. */
     data object Welcome : Screen
+    /** Unlocked, but this phone holds no vault, for example in Travel Mode. */
+    data object NoVault : Screen
     data class AddVault(val join: Boolean, val firstRun: Boolean) : Screen
     data object Unlock : Screen
     /** [file]: a join without a shared store, finished by a QR code or a sign-in file. */
     data class Joining(val code: PairingCode?, val file: Boolean = false) : Screen
     data object Vault : Screen
     data class Item(val id: String) : Screen
-    data class Edit(val item: ItemDetail?, val template: TemplateView) : Screen
+    /** [scan]: a new Wi-Fi network, with the QR scanner open. */
+    data class Edit(val item: ItemDetail?, val template: TemplateView, val scan: Boolean = false) : Screen
     data object Vaults : Screen
     data object Devices : Screen
+    /** Make a paper backup, or show the one just made ([Controller.paper]). */
+    data object Paper : Screen
+    /** [firstRun]: this phone holds no vault yet, and before the first step no keystore. */
+    data class PaperRestore(val firstRun: Boolean) : Screen
     data object Settings : Screen
     data object Alerts : Screen
     data object Watchtower : Screen
@@ -74,6 +95,7 @@ sealed interface Screen {
     data object Archive : Screen
     data object Tags : Screen
     data object Types : Screen
+    data object Wifi : Screen
     data class TypeEditor(val id: String?) : Screen
     data class History(val id: String) : Screen
     data class Fork(val fork: ForkView) : Screen
@@ -110,6 +132,7 @@ class Controller(
     val engine: Engine,
     val quick: QuickUnlock,
     val clipboard: Clipboard,
+    val wifiNetworks: WifiNetworks,
     private val prefs: SharedPreferences,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -122,8 +145,13 @@ class Controller(
         private set
     private val back = ArrayDeque<Screen>()
 
-    var view by mutableStateOf<VaultView?>(null)
-        private set
+    private var viewState by mutableStateOf<VaultView?>(null)
+    var view: VaultView?
+        get() = viewState
+        private set(v) {
+            viewState = v
+            wifiFollows(v)
+        }
     var vaults by mutableStateOf<List<VaultInfo>>(emptyList())
         private set
     var busy by mutableStateOf<String?>(null)
@@ -177,6 +205,7 @@ class Controller(
     /** Back navigation; false when there is nothing to go back to. */
     fun goBack(): Boolean {
         val prev = back.removeLastOrNull() ?: return false
+        if (screen is Screen.PaperRestore) dropRestore()
         screen = prev
         error = null
         if (prev == Screen.Vault) refreshView()
@@ -216,8 +245,13 @@ class Controller(
 
     fun lock() {
         if (screen == Screen.Welcome || screen is Screen.AddVault && (screen as Screen.AddVault).firstRun) return
+        // Nothing of the vault is open yet, and locking would throw away the sheets read so far.
+        if ((screen as? Screen.PaperRestore)?.firstRun == true && restore !is PaperNext.Found) return
         if (screen == Screen.Loading || unlockGate.locking) return
         lockGeneration++
+        paper?.let { if (!it.keyChecked) paperReminder = it.made.reminder }
+        paper = null
+        restore = null
         clipboard.clearNow()
         poller?.cancel()
         view = null
@@ -318,7 +352,7 @@ class Controller(
         val last = prefs.getString("last_vault", null)
         val pick = vaults.firstOrNull { it.localId == last } ?: vaults.firstOrNull()
         if (pick == null) {
-            replace(Screen.AddVault(join = false, firstRun = false))
+            replace(Screen.NoVault)
             return
         }
         open(pick.localId)
@@ -472,6 +506,7 @@ class Controller(
                 }
             }
             handleOpened(opened)
+            if (!join && opened is Opened.Vault && opened.notice.isEmpty()) paperOffer = opened.view.localId
             vaults = io { engine.vaults() }
             forgetNextcloudLogin()
         }
@@ -647,7 +682,7 @@ class Controller(
         poller?.cancel()
         io { engine.cancelJoin() }
         vaults = io { engine.vaults() }
-        if (vaults.isEmpty()) replace(Screen.AddVault(join = true, firstRun = false)) else afterUnlock()
+        afterUnlock()
     }
 
     // ---------------------------------------------------------------- vault
@@ -880,6 +915,7 @@ class Controller(
     fun enterTravel(master: String, new: String, repeat: String, forget: (String) -> Unit) =
         run("Taking the vault off this phone, this can take a minute…") {
             val location = storeLocation()
+            val suggested = runCatching { io { engine.wifiSuggested() } }.getOrDefault(emptyList())
             val name = view?.name ?: "The vault"
             io { engine.enterTravel(master, new, repeat) }
             // The fingerprint key opened the old unlock secret; Travel Mode deletes it (§14).
@@ -888,6 +924,7 @@ class Controller(
             quick.notePasswordUnlock()
             poller?.cancel()
             view = null
+            runCatching { io { wifiNetworks.withdraw(suggested) } }
             prefs.edit().remove("last_vault").apply()
             location?.let(forget)
             afterUnlock()
@@ -1049,6 +1086,138 @@ class Controller(
         }
     }
 
+    // ---------------------------------------------------------------- Wi-Fi networks
+
+    /** The open vault's Wi-Fi networks and what this phone did with them. */
+    var wifi by mutableStateOf<WifiView?>(null)
+        private set
+    /** Why Android does not take the suggestions, or null. */
+    var wifiProblem by mutableStateOf<String?>(null)
+        private set
+
+    /** The networks Android's dialog is asked to save; [shown] once it was opened. */
+    class WifiBatch(val logins: List<WifiLogin>) {
+        var shown = false
+    }
+
+    var wifiBatch by mutableStateOf<WifiBatch?>(null)
+        private set
+    private var wifiWaiting: List<WifiBatch> = emptyList()
+    private var wifiSavedNow = 0
+    private var wifiLeftNow = 0
+    private var wifiFollowed: Pair<String, String>? = null
+    private val wifiLock = Mutex()
+
+    /** Called with every view: a changed Wi-Fi item brings the phone up to date. */
+    private fun wifiFollows(v: VaultView?) {
+        val now = v?.let { it.localId to it.wifiMark }
+        if (now == wifiFollowed) return
+        if (now?.first != wifiFollowed?.first) {
+            wifi = null
+            wifiProblem = null
+            wifiBatch = null
+            wifiWaiting = emptyList()
+        }
+        wifiFollowed = now
+        if (now != null) scope.launch { updateWifi() }
+    }
+
+    /** Read the networks again and make Android's suggestions match them. */
+    private suspend fun updateWifi() = wifiLock.withLock {
+        val vault = wifiFollowed?.first ?: return@withLock
+        try {
+            val w = io { engine.wifi() }
+            if (wifiFollowed?.first != vault) return@withLock
+            wifi = w
+            val problem = io {
+                val wanted = if (w.suggest) engine.wifiLogins(w.networks.filter { usable(it) }.map { it.id }) else emptyList()
+                wifiNetworks.suggest(wanted, engine.wifiSuggested()) { engine.wifiSetSuggested(it) }
+            }
+            if (wifiFollowed?.first == vault) wifiProblem = problem
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (wifiFollowed?.first == vault) wifiProblem = e.userMessage()
+        }
+    }
+
+    private fun usable(n: WifiNetwork) = n.problem == null && wifiNetworks.unsupported(n.security) == null
+
+    /** The networks that could be saved on the phone and are not, or not with these values. */
+    fun wifiUnsaved(w: WifiView) = w.networks.filter { usable(it) && it.saved != WifiSaved.YES }
+
+    private fun changeWifi(f: () -> Unit) {
+        scope.launch {
+            try {
+                io(f)
+                updateWifi()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.userMessage()
+            }
+        }
+    }
+
+    /** Try the suggestions again: the user may have allowed them in Android's settings. */
+    fun retryWifi() {
+        if (wifiProblem != null) scope.launch { updateWifi() }
+    }
+
+    fun suggestWifi(on: Boolean) = changeWifi { engine.wifiSetSuggest(on) }
+
+    /** The user answered the question about these networks. */
+    fun wifiAsked(ids: List<String>) {
+        // At once, so the question does not flash up again behind the next screen.
+        wifi = wifi?.let { w -> w.copy(networks = w.networks.map { if (it.id in ids) it.copy(ask = false) else it }) }
+        changeWifi { engine.wifiAsked(ids) }
+    }
+
+    fun newWifi(scan: Boolean) = run("Opening…") {
+        templates().firstOrNull { it.id == WIFI_TYPE }?.let { navigate(Screen.Edit(null, it, scan)) }
+    }
+
+    /** Hand networks to Android's dialog, a few at a time (`WifiHost` shows it). */
+    fun saveWifi(ids: List<String>) = run("Opening…") {
+        val logins = io { engine.wifiLogins(ids) }.filter { wifiNetworks.unsupported(it.security) == null }
+        wifiWaiting = logins.chunked(WifiNetworks.DIALOG_MAX).map(::WifiBatch)
+        wifiSavedNow = 0
+        wifiLeftNow = 0
+        nextWifiBatch()
+    }
+
+    private fun nextWifiBatch() {
+        wifiBatch = wifiWaiting.firstOrNull()
+        wifiWaiting = wifiWaiting.drop(1)
+    }
+
+    /**
+     * Android's dialog closed: whether each network of the batch is saved now, empty when
+     * the user cancelled (the remaining batches are dropped then), null when there is no
+     * such dialog on this phone.
+     */
+    fun wifiBatchDone(saved: List<Boolean>?) {
+        // Null after a lock while the dialog was open.
+        val batch = wifiBatch ?: return
+        if (saved.isNullOrEmpty()) {
+            wifiBatch = null
+            wifiWaiting = emptyList()
+            if (saved == null) error = "This phone has no system dialog for saving Wi-Fi networks." else wifiToast()
+            return
+        }
+        val done = batch.logins.zip(saved).filter { it.second }.map { WifiMark(it.first.id, it.first.mark, it.first.ssid) }
+        wifiSavedNow += done.size
+        wifiLeftNow += batch.logins.size - done.size
+        changeWifi { engine.wifiSaved(done) }
+        nextWifiBatch()
+        if (wifiBatch == null) wifiToast()
+    }
+
+    private fun wifiToast() {
+        if (wifiSavedNow == 0 && wifiLeftNow == 0) return
+        toast = "${networkCount(wifiSavedNow)} saved on this phone" + if (wifiLeftNow > 0) ", $wifiLeftNow not saved." else "."
+    }
+
     // ---------------------------------------------------------------- devices
 
     var requests by mutableStateOf<List<DeviceRequest>>(emptyList())
@@ -1086,6 +1255,167 @@ class Controller(
         loadDevices()
         toast = "${m.name} was removed."
     }
+
+    // ---------------------------------------------------------------- paper backups
+
+    /** A finished paper backup, on the screen until the user is done with it. */
+    class PaperSheet(val made: PaperMade) {
+        /** Printed or saved. */
+        var out by mutableStateOf(false)
+        /** The user typed the key back from the paper. */
+        var keyChecked by mutableStateOf(false)
+    }
+
+    var paper by mutableStateOf<PaperSheet?>(null)
+        private set
+    /** The vault just created on this phone: offer to print a paper backup of it. */
+    var paperOffer by mutableStateOf<String?>(null)
+    /**
+     * Rootvault locked while a finished backup was on the screen: its key, shown once more
+     * after the next unlock. Only this text outlives the lock.
+     */
+    var paperReminder by mutableStateOf<String?>(null)
+
+    suspend fun paperDefaults(): PaperDefaults = io { engine.paperDefaults() }
+
+    fun createPaper(form: PaperForm, master: String, failed: () -> Unit) = run("Signing with the master password, this can take a minute…") {
+        val generation = lockGeneration
+        try {
+            val made = io { engine.createPaper(form, master) }
+            if (generation == lockGeneration) paper = PaperSheet(made) else paperReminder = made.reminder
+        } catch (e: RvException) {
+            failed()
+            throw e
+        }
+    }
+
+    suspend fun paperPdf(letter: Boolean): ByteArray = io { engine.paperPdf(letter) }
+
+    /** Follow a job of the print dialog until the user printed or cancelled it. */
+    fun followPrint(sheet: PaperSheet, job: PrintJob) {
+        scope.launch {
+            while (isActive && paper === sheet) {
+                if (job.isCancelled || job.isFailed) return@launch
+                if (job.isQueued || job.isStarted || job.isBlocked || job.isCompleted) {
+                    sheet.out = true
+                    return@launch
+                }
+                delay(500)
+            }
+        }
+    }
+
+    /** Null when [typed] is the key of the backup on the screen, else what is wrong. */
+    suspend fun checkPaperKey(typed: String): String? = try {
+        io { engine.checkPaperKey(typed) }
+        paper?.keyChecked = true
+        null
+    } catch (e: RvException) {
+        e.userMessage()
+    }
+
+    /** Leave the finished backup; [discard]: take it out of the vault again. */
+    fun leavePaper(discard: Boolean) = run(if (discard) "Removing the backup…" else "Loading…") {
+        if (discard) {
+            try {
+                io { engine.discardPaper() }
+            } catch (e: RvException) {
+                throw RvException.Invalid("${e.userMessage()} The backup is still in the device list; remove it there later.")
+            }
+            toast = "The paper backup was removed again."
+        } else {
+            io { engine.forgetPaper() }
+        }
+        paper = null
+        members = io { engine.members() }
+        deviceHistory = io { engine.deviceHistory() }
+        goBack()
+    }
+
+    /** What restoring from paper asks for; null before it was started. */
+    var restore by mutableStateOf<PaperNext?>(null)
+        private set
+
+    private fun dropRestore() {
+        restore = null
+        forgetNextcloudLogin()
+        scope.launch { runCatching { io { engine.paperStart() } } }
+    }
+
+    /** Start restoring. A phone that is not set up first gets its keystore, opened by [master]. */
+    fun startRestore(master: String) = run("Preparing…") {
+        if (!engine.isSetUp()) {
+            if (master.isEmpty()) throw RvException.Invalid("Enter the master password.")
+            io { engine.setup(true, master) }
+            quick.notePasswordUnlock()
+            offerQuickUnlock = quick.available() && !quick.isEnrolled()
+            // Going back leads to a set-up phone without a vault now.
+            back.clear()
+            back.addLast(Screen.NoVault)
+        }
+        restore = io { engine.paperStart() }
+    }
+
+    /** One step of the restore. */
+    fun restoreStep(label: String, step: () -> PaperNext) = run(label) {
+        val generation = lockGeneration
+        val next = io(step)
+        if (generation != lockGeneration || screen !is Screen.PaperRestore) return@run
+        restore = next
+        if (next is PaperNext.Found) forgetNextcloudLogin()
+        if (next is PaperNext.Store) error = next.error?.replaceFirstChar { it.uppercase() }
+    }
+
+    /** The restore step that reads a sheet from a file. */
+    suspend fun restoreFile(read: suspend () -> PaperNext) {
+        val generation = lockGeneration
+        busy = "Reading…"
+        error = null
+        try {
+            val next = withContext(Dispatchers.IO) { read() }
+            if (generation == lockGeneration && screen is Screen.PaperRestore) restore = next
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (generation == lockGeneration) error = e.userMessage()
+        } finally {
+            if (generation == lockGeneration) busy = null
+        }
+    }
+
+    fun restoreReach(location: String, user: String, secret: String, ncFolder: String?) = run("Opening the vault…") {
+        val nc = nextcloudFor(ncFolder)
+        val next = if (nc != null) io { engine.paperReachNextcloud(nc, ncFolder!!) } else io { engine.paperReach(location, user, secret) }
+        if (screen !is Screen.PaperRestore) return@run
+        restore = next
+        forgetNextcloudLogin()
+    }
+
+    fun restoreJoin(device: String, master: String) = run("Signing with the master password, this can take a minute…") {
+        restored(io { engine.paperJoin(device, master) })
+    }
+
+    fun restoreCopy(location: String, user: String, secret: String, ncFolder: String?, name: String, device: String, master: String) =
+        run("Creating the vault and copying the entries…") {
+            if (master.isEmpty()) throw RvException.Invalid("Enter the master password.")
+            val nc = nextcloudFor(ncFolder)
+            restored(
+                if (nc != null) io { engine.paperCopyNextcloud(nc, ncFolder!!, name, device, master) }
+                else io { engine.paperCopy(location, user, secret, name, device, master) },
+            )
+            forgetNextcloudLogin()
+        }
+
+    private suspend fun restored(j: Joined) {
+        restore = null
+        prefs.edit().putString("last_vault", j.view.localId).apply()
+        vaults = io { engine.vaults() }
+        showVault(j.view)
+        notice = j.message
+    }
+
+    private fun nextcloudFor(ncFolder: String?): NextcloudLogin? =
+        if (ncFolder == null) null else ncLogin?.takeIf { ncAccount != null } ?: throw RvException.Invalid("Log in to Nextcloud first.")
 
     // ---------------------------------------------------------------- settings
 

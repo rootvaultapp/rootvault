@@ -35,7 +35,7 @@ The device directory holds local state. The store holds the vault files that dev
 | --- | --- |
 | Copy a field | Clipboard managers and other apps may retain a copy after Rootvault clears it. |
 | Export | JSON and CSV contain plaintext. An encrypted `.rootvault` export also needs protection. Keep all exports in the disposable environment. |
-| Enable Wi-Fi integration | Desktop clients can read saved networks or change network settings. Leave both directions off. |
+| Enable Wi-Fi integration | Desktop clients can read saved networks or change network settings. Leave both directions off. The Android app suggests the networks of a vault to Android by default (vault menu, Wi-Fi networks). Invent the names and passwords. |
 | Enable autofill | Use a separate browser profile or Android emulator. Keep real sites, sessions and logins out of the test. |
 | Run `rootvault audit --breaches` | This contacts Have I Been Pwned with password hash prefixes. Skip it for local testing. |
 | Connect a remote store | The provider can observe access times and file sizes. Use the [remote test guide](test-stores.md) with a dedicated account. |

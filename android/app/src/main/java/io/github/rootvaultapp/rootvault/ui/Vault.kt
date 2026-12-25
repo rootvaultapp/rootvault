@@ -116,6 +116,7 @@ fun VaultScreen(c: Controller) {
                 DropdownMenuItem(text = { Text("Trash") }, onClick = { menu = false; c.navigate(Screen.Trash) })
                 DropdownMenuItem(text = { Text("Tags") }, onClick = { menu = false; c.navigate(Screen.Tags) })
                 DropdownMenuItem(text = { Text("Item types") }, onClick = { menu = false; c.navigate(Screen.Types) })
+                DropdownMenuItem(text = { Text("Wi-Fi networks") }, onClick = { menu = false; c.navigate(Screen.Wifi) })
                 DropdownMenuItem(text = { Text("Import") }, enabled = c.view?.readOnly == false, onClick = { menu = false; import() })
                 DropdownMenuItem(text = { Text("Export") }, onClick = { menu = false; c.navigate(Screen.Export) })
                 DropdownMenuItem(text = { Text("Sub-vaults") }, onClick = { menu = false; c.navigate(Screen.Links) })
@@ -123,6 +124,7 @@ fun VaultScreen(c: Controller) {
                 DropdownMenuItem(text = { Text("Vaults") }, onClick = { menu = false; c.showVaults() })
                 DropdownMenuItem(text = { Text("Join another vault") }, onClick = { menu = false; c.navigate(Screen.AddVault(join = true, firstRun = false)) })
                 DropdownMenuItem(text = { Text("Create a vault") }, onClick = { menu = false; c.navigate(Screen.AddVault(join = false, firstRun = false)) })
+                DropdownMenuItem(text = { Text("Restore from a paper backup") }, onClick = { menu = false; c.navigate(Screen.PaperRestore(firstRun = false)) })
                 DropdownMenuItem(text = { Text("Settings") }, onClick = { menu = false; c.showSettings() })
             }
         },

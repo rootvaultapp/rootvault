@@ -23,7 +23,8 @@ fun RootvaultUi(c: Controller, activity: FragmentActivity) {
     }
     when (s) {
         Screen.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        Screen.Welcome -> WelcomeScreen(c)
+        Screen.Welcome -> WelcomeScreen(c, firstRun = true)
+        Screen.NoVault -> WelcomeScreen(c, firstRun = false)
         is Screen.AddVault -> AddVaultScreen(c, s)
         Screen.Unlock -> UnlockScreen(c, activity)
         is Screen.Joining -> if (s.file) FileJoinScreen(c, s) else JoiningScreen(c, s)
@@ -32,6 +33,8 @@ fun RootvaultUi(c: Controller, activity: FragmentActivity) {
         is Screen.Edit -> EditScreen(c, s)
         Screen.Vaults -> VaultsScreen(c)
         Screen.Devices -> DevicesScreen(c)
+        Screen.Paper -> PaperScreen(c, activity)
+        is Screen.PaperRestore -> PaperRestoreScreen(c, s)
         Screen.Settings -> SettingsScreen(c, activity)
         Screen.Alerts -> AlertsScreen(c)
         Screen.Watchtower -> WatchtowerScreen(c)
@@ -43,6 +46,7 @@ fun RootvaultUi(c: Controller, activity: FragmentActivity) {
         Screen.Archive -> ArchiveScreen(c)
         Screen.Tags -> TagsScreen(c)
         Screen.Types -> TypesScreen(c)
+        Screen.Wifi -> WifiScreen(c)
         is Screen.TypeEditor -> TypeEditorScreen(c, s.id)
         is Screen.History -> HistoryScreen(c, s.id)
         is Screen.Fork -> ForkScreen(c, s.fork)
@@ -72,6 +76,34 @@ fun RootvaultUi(c: Controller, activity: FragmentActivity) {
             dismissButton = { TextButton(onClick = { c.syncFailure = null }) { Text("OK") } },
         )
     }
+    c.paperReminder?.takeIf { s != Screen.Unlock && s != Screen.Loading }?.let { text ->
+        AlertDialog(
+            // Only the button: a stray tap must not lose the key.
+            onDismissRequest = {},
+            title = { Text("Finish your paper backup") },
+            text = { androidx.compose.foundation.text.selection.SelectionContainer { Text(text) } },
+            confirmButton = { TextButton(onClick = { c.paperReminder = null }) { Text("I wrote it down") } },
+        )
+    }
+    val offerPaper = c.paperOffer != null && c.paperOffer == c.view?.localId
+    if (offerPaper && s == Screen.Vault && !c.offerQuickUnlock && c.notice == null) {
+        AlertDialog(
+            onDismissRequest = { c.paperOffer = null },
+            title = { Text("Print a paper backup?") },
+            text = {
+                Text(
+                    "If you lose all devices of this vault, only a paper backup gets you back in. " +
+                        "It takes a printer and a pen. You can also do it later under Devices.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { c.paperOffer = null; c.navigate(Screen.Paper) }) { Text("Make a paper backup") } },
+            dismissButton = { TextButton(onClick = { c.paperOffer = null }) { Text("Not now") } },
+        )
+    }
+    WifiHost(
+        c,
+        mayAsk = (s == Screen.Vault || s is Screen.Item) && !c.offerQuickUnlock && c.notice == null && c.syncFailure == null && c.copyChoice == null && !offerPaper && c.paperReminder == null,
+    )
     if (c.offerQuickUnlock && c.notice == null && (s == Screen.Vault || s == Screen.Settings)) {
         AlertDialog(
             onDismissRequest = { c.declineQuickUnlock() },

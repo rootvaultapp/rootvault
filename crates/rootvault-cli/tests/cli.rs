@@ -617,3 +617,75 @@ fn edit_reports_local_save_when_webdav_rejects_snapshot() {
         }
     });
 }
+
+/// Print a paper backup, lose the device, come back with the PDF and with the typed code,
+/// also after the master password changed or was forgotten.
+#[test]
+fn paper_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let (home, new) = (dir.path().join("old"), dir.path().join("new"));
+    std::fs::create_dir_all(&home).unwrap();
+    let store = dir.path().join("store");
+    let store = store.to_str().unwrap();
+    let ok = |o: Output| {
+        assert_eq!(code(&o), 0, "{}", text(&o));
+        text(&o)
+    };
+    ok(run(&home, &["setup"]));
+    assert!(ok(run(&home, &["vault", "create", store, "--name", "Main", "--device", "Laptop"])).contains("paper create"));
+    ok(run(&home, &["add", "login", "Example", "--set", "password=hunter2"]));
+
+    let pdf = dir.path().join("sheet.pdf");
+    let pdf = pdf.to_str().unwrap();
+    assert_eq!(code(&run(&home, &["paper", "create", "-o", pdf, "--split", "3/2"])), 1);
+    assert_eq!(code(&run_env(&home, &["paper", "create", "-o", pdf], &[("ROOTVAULT_TEST_MASTER", "wrong")])), 1);
+    assert!(!Path::new(pdf).exists());
+    assert!(ok(run(&home, &["paper", "list"])).contains("no paper backup"));
+    let out = ok(run(&home, &["paper", "create", "-o", pdf]));
+    let key = out.lines().map(str::trim).find(|l| l.len() == 24 && l.matches('-').count() == 4).expect("the key").to_string();
+    assert!(!String::from_utf8_lossy(&std::fs::read(pdf).unwrap()).contains(&key), "the file never holds the key");
+    assert_eq!(code(&run(&home, &["paper", "create", "-o", pdf])), 1, "an existing file is kept");
+    assert!(ok(run(&home, &["paper", "list"])).contains("needs the sheet + the key written on it + the master password"));
+    assert!(ok(run(&home, &["device", "list"])).contains("(paper backup)"));
+
+    // The master password changes; the sheet still asks for the old one.
+    ok(run_env(&home, &["password"], &[("ROOTVAULT_TEST_NEW_MASTER", "second password")]));
+    assert!(ok(run(&home, &["paper", "list"])).contains("old master password"));
+
+    let restore = |home: &Path, args: &[&str], stdin: &str, new_master: &str| {
+        use std::io::Write;
+        std::fs::create_dir_all(home).unwrap();
+        let mut c = Command::new(env!("CARGO_BIN_EXE_rootvault"));
+        c.args(["paper", "restore", "--device", "Phone", "--store", store]).args(args);
+        c.env_clear().env("HOME", home).env("ROOTVAULT_HOME", home.join("rootvault")).env("XDG_RUNTIME_DIR", home.join("run"));
+        c.env("ROOTVAULT_INSECURE_TEST", "1").env("ROOTVAULT_TEST_UNLOCK", "another secret");
+        c.env("ROOTVAULT_TEST_MASTER", "master password for tests 1").env("ROOTVAULT_TEST_NEW_MASTER", new_master);
+        c.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+        let mut c = c.spawn().unwrap();
+        c.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        c.wait_with_output().unwrap()
+    };
+    let o = restore(&new, &[pdf], &format!("{key}\n"), "wrong");
+    assert_eq!(code(&o), 1, "{}", text(&o));
+    let o = ok(restore(&new, &[pdf], &format!("{}\n", key.to_lowercase()), "second password"));
+    assert!(o.contains("\"Main\" with 1 entry") && o.contains("Joined"), "{o}");
+    let again = |home: &Path, args: &[&str]| run_env(home, args, &[("ROOTVAULT_TEST_UNLOCK", "another secret")]);
+    assert_eq!(ok(again(&new, &["get", "Example"])).trim(), "hunter2");
+
+    // Password lost: a sheet without password protection copies everything.
+    let open = dir.path().join("open.pdf");
+    ok(run_env(&home, &["paper", "create", "-o", open.to_str().unwrap(), "--key", "none", "--no-password"], &[("ROOTVAULT_TEST_MASTER", "second password")]));
+    let (third, copy) = (dir.path().join("third"), dir.path().join("copy"));
+    let o = ok(restore(&third, &[open.to_str().unwrap(), "--copy-to", copy.to_str().unwrap(), "--name", "Rescued"], "", "third password"));
+    assert!(o.contains("Copied 1 entry"), "{o}");
+    assert_eq!(ok(again(&third, &["get", "Example"])).trim(), "hunter2");
+    assert!(ok(again(&third, &["paper", "list"])).contains("no paper backup"));
+
+    // Removed sheets no longer work, and nothing typed is an error, not a loop.
+    ok(run_env(&home, &["device", "revoke", "Paper backup"], &[("ROOTVAULT_TEST_MASTER", "second password")]));
+    let fourth = dir.path().join("fourth");
+    let o = restore(&fourth, &[pdf], &format!("{key}\n"), "second password");
+    assert!(code(&o) == 1 && text(&o).contains("was removed from the vault"), "{}", text(&o));
+    let o = restore(&fourth, &[], "ABC\n", "x");
+    assert!(code(&o) == 1 && text(&o).contains("line 1 has 3") && text(&o).contains("no more input"), "{}", text(&o));
+}

@@ -66,18 +66,14 @@ pub fn start(ui: &Rc<Ui>) {
                     }
                 }
                 "click" => {
-                    let root: gtk::Widget = match ui.window.visible_dialog() {
-                        Some(d) => d.upcast(),
-                        None => ui.window.clone().upcast(),
-                    };
-                    match find(&root, arg) {
+                    match find(&top(&ui), arg) {
                         Some(w) => {
                             w.activate();
                         }
                         None => eprintln!("script: nothing to click for {step:?}"),
                     }
                 }
-                "focus" => match find(ui.window.upcast_ref(), arg) {
+                "focus" => match find(&top(&ui), arg) {
                     Some(w) => {
                         w.grab_focus();
                     }
@@ -85,7 +81,7 @@ pub fn start(ui: &Rc<Ui>) {
                 },
                 "select" => {
                     let (title, n) = arg.rsplit_once('=').unwrap_or((arg, "0"));
-                    match find(ui.window.upcast_ref(), title).and_then(|w| w.downcast::<adw::ComboRow>().ok()) {
+                    match find(&top(&ui), title).and_then(|w| w.downcast::<adw::ComboRow>().ok()) {
                         Some(c) => c.set_selected(n.parse().unwrap_or(0)),
                         None => eprintln!("script: no choice row for {step:?}"),
                     }
@@ -119,6 +115,11 @@ pub fn start(ui: &Rc<Ui>) {
             }
         }
     });
+}
+
+/// The open dialog, else the window.
+fn top(ui: &Ui) -> gtk::Widget {
+    ui.window.visible_dialog().map_or_else(|| ui.window.clone().upcast(), |d| d.upcast())
 }
 
 fn shot(ui: &Ui, path: &str) {

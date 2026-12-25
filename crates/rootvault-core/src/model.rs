@@ -674,6 +674,41 @@ impl std::fmt::Debug for VaultLink {
     }
 }
 
+/// What the vault remembers about a paper backup (design.md §16), by the id of its device.
+/// Only for display: whether the backup works is decided by the membership chain.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PaperInfo {
+    pub key: crate::paper::KeyPlace,
+    /// Restoring asks for the master password from the day it was made.
+    pub protected: bool,
+    /// Salt of the master password at that time (hex); the vault's salt changes with it.
+    pub salt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<crate::paper::Split>,
+    /// Digest of the store address and login on the sheet.
+    pub store: crate::crypto::Hash,
+}
+
+impl PaperInfo {
+    /// What restoring takes, for the device lists.
+    pub fn summary(&self) -> String {
+        let mut needs = vec![match self.split {
+            Some(s) => format!("{} of {} sheets", s.need, s.of),
+            None => "the sheet".into(),
+        }];
+        match self.key {
+            crate::paper::KeyPlace::Sheet => needs.push("the key written on it".into()),
+            crate::paper::KeyPlace::Separate => needs.push("the key page".into()),
+            crate::paper::KeyPlace::None => {}
+        }
+        if self.protected {
+            needs.push("the master password from that day".into());
+        }
+        format!("needs {}", needs.join(" + "))
+    }
+}
+
 /// Decrypted content of a snapshot.
 ///
 /// Fields added after the first vaults were created default to empty, so states
@@ -693,6 +728,9 @@ pub struct VaultState {
     /// Links to sub-vaults (design.md §6); sub-vaults hold nothing about this vault.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub links: BTreeMap<String, Reg<Opt<VaultLink>>>,
+    /// Paper backups by device id. Entries of removed devices stay and mean nothing.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub papers: BTreeMap<String, Reg<Opt<PaperInfo>>>,
     #[serde(default = "empty_prefs")]
     pub prefs: Reg<Prefs>,
     #[serde(default)]
@@ -854,6 +892,7 @@ impl VaultState {
             hlc,
             items: BTreeMap::new(),
             links: BTreeMap::new(),
+            papers: BTreeMap::new(),
             prefs: empty_prefs(),
             presets: BTreeMap::new(),
             purged: BTreeMap::new(),
@@ -895,6 +934,7 @@ impl VaultState {
             hlc,
             items,
             links: merge_regs(&a.links, &b.links),
+            papers: merge_regs(&a.papers, &b.papers),
             prefs: Reg::merge(&a.prefs, &b.prefs).0,
             presets: merge_regs(&a.presets, &b.presets),
             purged,
@@ -929,7 +969,7 @@ impl VaultState {
         for h in self.history.iter().map(|e| e.hlc) {
             m = m.max(h);
         }
-        for h in self.tags.values().map(|r| r.hlc).chain(self.presets.values().map(|r| r.hlc)).chain(self.templates.values().map(|r| r.hlc)).chain(self.links.values().map(|r| r.hlc)).chain(self.type_checks.values().map(|r| r.hlc)) {
+        for h in self.tags.values().map(|r| r.hlc).chain(self.presets.values().map(|r| r.hlc)).chain(self.templates.values().map(|r| r.hlc)).chain(self.links.values().map(|r| r.hlc)).chain(self.type_checks.values().map(|r| r.hlc)).chain(self.papers.values().map(|r| r.hlc)) {
             m = m.max(h);
         }
         m

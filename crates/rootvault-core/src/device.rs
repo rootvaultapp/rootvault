@@ -67,6 +67,20 @@ impl DeviceKeys {
         Ok(DeviceKeys { secret, key_file: key_file.to_vec(), id: Hash::of(key_file), kem_pk: kf.kem, kem })
     }
 
+    /// The encrypted device seed of the key file. With the device secret it is all a paper
+    /// backup needs to rebuild the key file.
+    pub fn sealed_seed(&self) -> Result<Vec<u8>> {
+        Ok(KeyFile::parse(&self.key_file)?.seed)
+    }
+
+    /// Rebuild the device from its secret and the encrypted seed of its key file.
+    pub fn from_sealed_seed(secret: Key, sealed: &[u8]) -> Result<Self> {
+        let seed = crypto::open(&seal_key(&secret), SEED_AAD, sealed)?;
+        let kem = KemSecret::from_seed(crypto::hkdf(&seed, &[b"rootvault-xwing"]));
+        let key_file = encoding::to_canonical(&KeyFile { kem: kem.public(), seed: sealed.to_vec(), v: 1 })?;
+        Self::open(secret, &key_file)
+    }
+
     pub fn kem(&self) -> &KemSecret {
         &self.kem
     }
@@ -89,5 +103,7 @@ mod tests {
         assert_eq!(again.kem_pk, d.kem_pk);
         assert_eq!(again.id, d.id);
         assert!(DeviceKeys::open(crypto::random_key(), &d.key_file).is_err());
+        let rebuilt = DeviceKeys::from_sealed_seed(d.secret.clone(), &d.sealed_seed().unwrap()).unwrap();
+        assert_eq!((rebuilt.id, rebuilt.key_file), (d.id, d.key_file));
     }
 }

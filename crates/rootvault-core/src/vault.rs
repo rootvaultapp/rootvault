@@ -20,6 +20,7 @@ use crate::gc::{self, GcReport};
 use crate::model::{self, GenEntry, VaultLink, VaultState};
 use crate::travel;
 use crate::pairing::{self, Code, Request, Signin};
+use crate::paper::{self, Making, PaperBackup, PaperOptions, PaperSecret};
 use crate::snapshot;
 use crate::store::{self, IntoStoreSpec, Rejected, Store, StoreAuth, StoreSpec};
 use crate::tpm::{self, Access};
@@ -1023,44 +1024,8 @@ impl App {
             return Err(Error::Security("the store holds another vault than the link".into()));
         }
         let secret = chain::open_wrap(&block, device.kem())?.ok_or(Error::Revoked)?;
-        let mut acting = Session {
-            home: self.home.clone(),
-            local_id: String::new(),
-            cache_key: crypto::random_key(),
-            device,
-            state: LocalVault {
-                accepted: BTreeMap::new(),
-                alerts: Vec::new(),
-                legacy_approvals: BTreeMap::new(),
-                cache: None,
-                chain: vec![KnownBlock { bytes, hash: link.anchor, height: link.anchor_height, secret: Some(secret) }],
-                device: Hash::of(&link.device_key),
-                gc_at: 0,
-                legacy_gen_history: None,
-                heads: Vec::new(),
-                hlc: Hlc::ZERO,
-                head_hlcs: BTreeMap::new(),
-                ignored: BTreeSet::new(),
-                missing: BTreeMap::new(),
-                join: None,
-                key_file: link.device_key.clone(),
-                mine: BTreeSet::new(),
-                name: link.name.clone(),
-                next_alert: 1,
-                notices: Vec::new(),
-                status: Status::Active,
-                store: spec.locator.clone(),
-                store_auth: spec.auth.clone(),
-                unsynced: false,
-                v: 1,
-                vault: link.vault.clone(),
-                wifi: Default::default(),
-            },
-            profile: self.profile,
-            ephemeral: true,
-            deferred_upload: false,
-            upload_error: None,
-        };
+        let anchor = KnownBlock { bytes, hash: link.anchor, height: link.anchor_height, secret: Some(secret) };
+        let mut acting = self.acting_session(device, anchor, &link.vault, &link.name, &spec);
         acting.sync()?;
         match acting.status() {
             Status::Active if !acting.is_read_only() => {}
@@ -1069,14 +1034,313 @@ impl App {
             }
             _ => return Err(Error::Security("the link no longer works: its device was removed from the sub-vault".into())),
         }
-        let (mut new, _) = self.begin_join(&spec, device_name)?;
+        self.join_through(&mut acting, &spec, device_name, link.password.as_bytes())
+    }
+
+    /// A session that acts for another member of a vault, whose keys this device holds. It
+    /// lives in memory only.
+    fn acting_session(&self, device: DeviceKeys, anchor: KnownBlock, vault: &str, name: &str, spec: &StoreSpec) -> Session {
+        Session {
+            home: self.home.clone(),
+            local_id: String::new(),
+            cache_key: crypto::random_key(),
+            state: LocalVault {
+                accepted: BTreeMap::new(),
+                alerts: Vec::new(),
+                legacy_approvals: BTreeMap::new(),
+                cache: None,
+                chain: vec![anchor],
+                device: device.id,
+                gc_at: 0,
+                legacy_gen_history: None,
+                heads: Vec::new(),
+                hlc: Hlc::ZERO,
+                head_hlcs: BTreeMap::new(),
+                ignored: BTreeSet::new(),
+                missing: BTreeMap::new(),
+                join: None,
+                key_file: device.key_file.clone(),
+                mine: BTreeSet::new(),
+                name: name.to_string(),
+                next_alert: 1,
+                notices: Vec::new(),
+                status: Status::Active,
+                store: spec.locator.clone(),
+                store_auth: spec.auth.clone(),
+                unsynced: false,
+                v: 1,
+                vault: vault.to_string(),
+                wifi: Default::default(),
+            },
+            device,
+            profile: self.profile,
+            ephemeral: true,
+            deferred_upload: false,
+            upload_error: None,
+        }
+    }
+
+    /// Join a vault and approve the request as `acting`. No code is compared, because both
+    /// sides are this device.
+    fn join_through(&mut self, acting: &mut Session, spec: &StoreSpec, device_name: &str, master_password: &[u8]) -> Result<Session> {
+        let (mut new, _) = self.begin_join(spec, device_name)?;
         let request = new.state.join.as_ref().map(|j| Hash::of(&j.request)).ok_or_else(|| Error::invalid("no join request"))?;
-        if let Err(e) = acting.approve_request(&request, link.password.as_bytes()) {
+        if let Err(e) = acting.approve_request(&request, master_password) {
             let _ = self.remove_vault(&new.local_id.clone());
             return Err(e);
         }
         new.sync()?;
         Ok(new)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Paper backups (design.md §16)
+
+/// A vault seen through a paper backup: read, but nothing written yet.
+pub struct PaperAccess {
+    acting: Session,
+    spec: StoreSpec,
+}
+
+/// A paper backup of a vault, for the device list.
+#[derive(Clone, Debug)]
+pub struct PaperStatus {
+    pub device: Hash,
+    pub name: String,
+    /// When it was made (Unix ms), and by which device.
+    pub added: u64,
+    pub by: String,
+    pub info: model::PaperInfo,
+    /// Why to print a new one; empty when it is up to date as far as this device knows.
+    pub hints: Vec<String>,
+}
+
+impl PaperAccess {
+    pub fn vault_name(&self) -> &str {
+        self.acting.name()
+    }
+
+    pub fn store(&self) -> &StoreSpec {
+        &self.spec
+    }
+
+    /// Entries, without the trash.
+    pub fn items(&self) -> usize {
+        self.acting.state().map_or(0, |s| s.items.values().filter(|i| !i.is_trashed()).count())
+    }
+
+    /// When the vault was last changed (Unix ms) and by which device. A manipulated store
+    /// can hide newer changes from a sheet of paper, so the apps show this before anything
+    /// is taken over.
+    pub fn last_change(&self) -> Option<(u64, String)> {
+        let st = self.acting.state()?;
+        let author = Hash::from_hex(&st.author).ok()?;
+        let name = self.acting.chain_history().into_iter().rev().filter_map(|(_, _, m)| m).find_map(|m| m.member(&author).map(|x| x.name.clone()));
+        Some((st.hlc.millis(), name.unwrap_or_else(|| "a removed device".into())))
+    }
+
+    /// [`PaperAccess::last_change`] as a line of text.
+    pub fn last_change_text(&self) -> String {
+        self.last_change().map_or_else(String::new, |(at, by)| format!("Last change {} by {by:?}", crate::audit::date(at)))
+    }
+
+    /// Why no device can be added right now (a security alert); the entries can still be
+    /// copied into a new vault.
+    pub fn problem(&self) -> Option<String> {
+        if self.acting.needs_update() {
+            return Some("This vault was changed by a newer version of Rootvault. Update Rootvault to restore it.".into());
+        }
+        self.acting.alerts().iter().find(|a| a.blocks_writes()).map(|a| a.message.clone())
+    }
+
+    /// Check the current master password of the vault (slow).
+    pub fn verify_master_password(&self, password: &[u8]) -> Result<()> {
+        self.acting.verify_master_password(password)
+    }
+}
+
+impl App {
+    /// Go to the vault store with an opened paper backup. Nothing is written.
+    pub fn open_paper(&self, paper: &PaperSecret, store: impl IntoStoreSpec) -> Result<PaperAccess> {
+        let spec = store.into_spec()?;
+        let opened = Store::open(&spec)?;
+        let foreign = || Error::invalid("this store holds another vault than the paper backup, or an older copy of it from before the backup was made");
+        let (height, hash) = opened.block_names()?.into_iter().find(|(_, h)| h.0.starts_with(&paper.anchor)).ok_or_else(foreign)?;
+        let bytes = opened.read_block(height, &hash)?.map_err(|r| Error::Security(format!("{}: {}", r.file, r.reason)))?;
+        let block = chain::parse_block(&bytes)?;
+        if paper.vault.as_ref().is_some_and(|v| *v != block.vault) || block.height != height {
+            return Err(foreign());
+        }
+        let device = match &paper.device {
+            Some(d) => DeviceKeys::open(d.secret.clone(), &d.key_file)?,
+            // The typed code holds only the secret; one of the key files opens with it.
+            None => {
+                let mut found = None;
+                for id in opened.key_ids()? {
+                    if let Ok(bytes) = opened.read_key(&id)?
+                        && let Ok(d) = DeviceKeys::open(paper.secret.clone(), &bytes)
+                    {
+                        found = Some(d);
+                        break;
+                    }
+                }
+                found.ok_or_else(paper_removed)?
+            }
+        };
+        let secret = chain::open_wrap(&block, device.kem())?.ok_or_else(foreign)?;
+        let anchor = KnownBlock { bytes, hash, height, secret: Some(secret) };
+        let name = anchor.meta()?.ok_or(Error::Decrypt)?.name;
+        let mut acting = self.acting_session(device, anchor, &block.vault, &name, &spec);
+        acting.sync()?;
+        if acting.status() != Status::Active {
+            return Err(paper_removed());
+        }
+        if acting.state().is_none() {
+            return Err(Error::invalid("the vault store holds no data this paper backup can read; if the store is still being copied, wait until it is complete"));
+        }
+        Ok(PaperAccess { acting, spec })
+    }
+
+    /// Add this device to the vault of a paper backup. Needs the vault's current master
+    /// password. The backup stays valid.
+    pub fn join_with_paper(&mut self, access: &mut PaperAccess, device_name: &str, master_password: &[u8]) -> Result<Session> {
+        check_name(device_name)?;
+        if let Some(p) = access.problem() {
+            return Err(Error::Security(p));
+        }
+        // Before a request is written that a wrong password would leave behind.
+        access.verify_master_password(master_password)?;
+        let spec = access.spec.clone();
+        self.join_through(&mut access.acting, &spec, device_name, master_password)
+    }
+
+    /// Copy everything a paper backup can read into a new vault with its own master
+    /// password: the way back when the current master password is lost. The old vault stays
+    /// as it is.
+    pub fn copy_with_paper(&mut self, access: &PaperAccess, store: impl IntoStoreSpec, vault_name: &str, device_name: &str, master_password: &[u8]) -> Result<Session> {
+        if access.acting.needs_update() {
+            return Err(Error::NeedsUpdate(access.acting.state().map_or(0, |s| s.v)));
+        }
+        let mut old = access.acting.state().cloned().ok_or_else(|| Error::invalid("the paper backup shows no data"))?;
+        // Those devices are not members of the new vault.
+        old.papers.clear();
+        old.seen.clear();
+        let mut new = self.create_vault(store, vault_name, device_name, master_password)?;
+        new.edit(|st, clock| {
+            clock.observe(old.max_hlc());
+            *st = VaultState::merge(st, &old);
+            Ok(())
+        })?;
+        Ok(new)
+    }
+}
+
+fn paper_removed() -> Error {
+    Error::invalid("this paper backup was removed from the vault and no longer opens it")
+}
+
+fn store_digest(spec: &StoreSpec) -> Result<Hash> {
+    let auth = match &spec.auth {
+        Some(a) => Zeroizing::new(encoding::to_canonical(a)?),
+        None => Zeroizing::new(Vec::new()),
+    };
+    Ok(Hash::of(&Zeroizing::new([b"rootvault-paper-store\0", spec.locator.as_bytes(), b"\0", &auth].concat())))
+}
+
+impl Session {
+    /// Make a paper backup: a new device of the vault whose secret exists only on the
+    /// result. Needs the master password (one block is written) and the vault store.
+    pub fn create_paper(&mut self, options: &PaperOptions, master_password: &[u8]) -> Result<PaperBackup> {
+        check_name(&options.name)?;
+        options.check()?;
+        let device = DeviceKeys::generate()?;
+        let request = Request {
+            block: self.latest_block(),
+            kdf: self.profile.pairing.with_new_salt(),
+            key: device.key_file.clone(),
+            name: options.name.trim().to_string(),
+            v: 1,
+        };
+        let anchor = self.locked(|s| {
+            let store = s.prepare_membership_change()?;
+            s.add_member(&store, &request, master_password, None)
+        })?;
+        let store = self.store_spec();
+        let made = PaperBackup::make(
+            options,
+            Making {
+                device: &device,
+                anchor,
+                height: self.height().unwrap_or(0),
+                vault: self.vault_id(),
+                vault_name: self.name(),
+                store: &store,
+                created: hlc::now_millis(),
+                master_password,
+                cost: self.profile.travel,
+            },
+        );
+        let made = match made {
+            Ok(m) => m,
+            Err(e) => {
+                let _ = self.revoke(&device.id, master_password);
+                return Err(e);
+            }
+        };
+        let info = model::PaperInfo {
+            key: options.key,
+            protected: options.protect,
+            salt: self.master_salt().unwrap_or_default(),
+            split: options.split,
+            store: store_digest(&store)?,
+        };
+        // Only a note for the device list: the backup works without it.
+        let _ = self.edit(|st, c| {
+            st.papers.insert(device.id.to_hex(), model::Reg::new(model::Opt::Some(info), c.tick()));
+            Ok(())
+        });
+        Ok(made)
+    }
+
+    /// The paper backups that are members of the vault, oldest first.
+    pub fn papers(&self) -> Result<Vec<PaperStatus>> {
+        let Some(st) = self.state() else { return Ok(Vec::new()) };
+        let members = self.members()?;
+        let mut out = Vec::new();
+        for m in &members {
+            let Some(info) = st.papers.get(&m.id.to_hex()).and_then(|r| r.val.as_ref()) else { continue };
+            let mut hints = Vec::new();
+            if info.protected && self.master_salt().is_some_and(|s| s != info.salt) {
+                hints.push("It still asks for the old master password. Print a new one if you may forget that.".into());
+            }
+            let maker = members.iter().find(|x| x.id == m.by);
+            // Every device has its own address and login, so only the maker can compare.
+            if m.by == self.device.id && store_digest(&self.store_spec())? != info.store {
+                hints.push("The vault store or its login changed since it was made. Print a new one.".into());
+            } else if maker.is_none() {
+                hints.push("The device that made it was removed. If its login to the vault store was withdrawn too, print a new one.".into());
+            }
+            out.push(PaperStatus {
+                device: m.id,
+                name: m.name.clone(),
+                added: m.added,
+                by: maker.map_or_else(|| "a removed device".into(), |x| x.name.clone()),
+                info: info.clone(),
+                hints,
+            });
+        }
+        out.sort_by_key(|p| p.added);
+        Ok(out)
+    }
+
+    /// A free name for the next paper backup: "Paper backup", "Paper backup 2", …
+    pub fn next_paper_name(&self) -> String {
+        let taken: Vec<String> = self.members().unwrap_or_default().into_iter().map(|m| m.name).collect();
+        (1..)
+            .map(|n| if n == 1 { paper::DEFAULT_NAME.to_string() } else { format!("{} {n}", paper::DEFAULT_NAME) })
+            .find(|n| !taken.iter().any(|t| eq_fold(t, n)))
+            .unwrap_or_default()
     }
 }
 

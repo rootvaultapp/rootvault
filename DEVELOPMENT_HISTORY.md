@@ -13,7 +13,7 @@ Development continues in this repository. Build numbers continue from the privat
 
 ## Who wrote it
 
-The maintainer set the goals, made product decisions and tested builds with made-up data. AI agents wrote the code, the tests and nearly all of the documentation. Most commits name Claude Opus 5.5 as co-author. Codex and Gemini agents also contributed, mainly to reviews, fixes and documentation.
+The maintainer set the goals, made product decisions and tested builds with made-up data. AI agents wrote the code, the tests and nearly all of the documentation. Most commits before 25 December name Claude Opus 5.5 as co-author, later ones Claude Opus 5.6. Codex and Gemini agents also contributed, mainly to reviews, fixes and documentation.
 
 ## Timeline
 
@@ -29,6 +29,7 @@ The maintainer set the goals, made product decisions and tested builds with made
 | 7 December | Functional review of all clients by AI agents, and fixes |
 | 13–19 December | Item history with restore, feature parity on Android, Wi-Fi networks, item type switches |
 | 20–24 December | Warnings, contributor documentation, preparation of this repository |
+| 25 December | Wi-Fi networks for the Android system, Wi-Fi QR codes and paper backups in all apps |
 
 ## Decisions that shaped the design
 

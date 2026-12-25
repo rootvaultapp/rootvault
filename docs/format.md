@@ -162,6 +162,7 @@ A fork **branch** is the block at the fork height and the blocks that follow it,
   "hlc": "<hlc>",
   "items": {"<item id>": {"...": "..."}},
   "links": {"<link id>": "<register of link or deleted>"},
+  "papers": {"<device id>": "<register of {key, protected, salt, split?, store} or deleted>"},
   "prefs": "<register of {catch_all: domain or \"\", emails: [...]}>",
   "presets": {"<preset id>": "<register of {name, spec: {password: {...}} or {passphrase: {...}}, default?: true} or deleted>"},
   "purged": {"<item id>": "<trash hlc>"},
@@ -179,6 +180,7 @@ A fork **branch** is the block at the fork height and the blocks that follow it,
 * **Templates** (custom item types): field keys are the slug of the label (`_2`, `_3`, … on collisions); built-in template names cannot be reused.
 * **Password checks** (`type_checks`, omitted when empty; design.md §12): `false` leaves the passwords of items of this custom item type out of the health audit; a type without an entry is checked. Readers that do not know the key keep it (§7.4) and check every type.
 * **Sub-vault links** (`links`, omitted when empty; design.md §6): `{"anchor":"<hex block hash>","anchor_height":3,"device_key":"<b64 key file of the link device>","device_secret":"<b64 32 bytes>","name":"<sub-vault name>","password":"<sub-vault master password>","store":"<locator>","store_auth":{...},"vault":"<hex vault id>"}`; `store_auth` as in §8, omitted when there is none. Link ids are 32 hex characters.
+* **Paper backups** (`papers`, omitted when empty; §12, design.md §16): what the device list shows about a paper backup, by the id of its device: `{"key":"sheet|separate|none","protected":true,"salt":"<hex>","split":{"need":2,"of":3},"store":"<hex>"}`. `salt` is the master password salt at that time (another one now means that the password changed), `split` is omitted for a single sheet, and `store` is `H("rootvault-paper-store" ‖ 0x00 ‖ locator ‖ 0x00 ‖ canonical JSON of the login, or nothing)`. It is display information only: the backup works without it, and an entry whose device is no longer a member is ignored.
 * **Purged items** (`purged`, omitted when empty): items deleted from the trash for good, with the hlc of the `trash` register that was purged. Merge: per id the maximum; after merging, an item is dropped when it is in the trash and its `trash` hlc is at or below its `purged` entry.
 * **Seen** (`seen`, omitted when empty): for each device that wrote a snapshot whose content the state includes, the highest such snapshot hlc (the state's own `hlc` is always in it), one entry per HLC node, sorted by node. Merge: per node the maximum. A snapshot written at hlc `t` is covered by a state whose `seen` holds an entry with the same node and an hlc ≥ `t`.
 * **Generator presets:** a password spec holds `length`, `lower`, `upper`, `digits`, `symbols`, `min_each`, `avoid_ambiguous` and, only when used, `exact: {lower?, upper?, digits?, symbols?}` (the count of an enabled set that must appear exactly that often). `default: true` marks the preset the generator starts with; it is left out when false. Setting a default rewrites the presets whose flag changes; if two devices pick different defaults concurrently, the preset whose register is newest wins. Both fields are omitted when unused, so presets without them keep the form older builds read.
@@ -287,7 +289,7 @@ Located in `$ROOTVAULT_HOME`, else `$XDG_DATA_HOME/rootvault`.
   ```
 
   At most 16 heads (the newest). A slot that does not open under the given password counts as empty. After a successful return it is refilled with random bytes.
-* `vaults/<local id>.box`: `Seal(cache key, 'rootvault-local-vault', state)` holding the store locator (`store`) and its credentials (`store_auth`, omitted when there are none), vault id and name, device id and key file, known blocks with their Block Secrets, accepted snapshots with their parents (and, from 2026-11-15, the writer's `hlc` and the snapshot's `seen` list), last seen heads, own snapshots, the HLC, the cached merged state, alerts and notifications. `"unsynced":true` (omitted when false) marks a cache with edits that have not reached the store yet; `gc_at` (Unix ms, omitted when 0) is the last garbage collection of this device; `head_hlcs` (omitted when empty) holds the hlcs of heads restored from the Travel Mode slot until the first sync has checked them. `wifi` (omitted while unused) holds this device's Wi-Fi sync for the vault (design.md §9): `{"export":true,"ignored":["<system id>"],"import":true,"links":{"<item id>":{"id":"<NetworkManager UUID>","rev":"<hlc>","sys":"<hex BLAKE3 digest>"}},"skipped":["<item id>"]}`; `false` values and empty lists are omitted. `sys` is the digest of the system network as last synced: `BLAKE3("rootvault-wifi-v1" ‖ for each of name, SSID, security label, password, hidden byte: u64 LE length ‖ bytes)`.
+* `vaults/<local id>.box`: `Seal(cache key, 'rootvault-local-vault', state)` holding the store locator (`store`) and its credentials (`store_auth`, omitted when there are none), vault id and name, device id and key file, known blocks with their Block Secrets, accepted snapshots with their parents (and, from 2026-11-15, the writer's `hlc` and the snapshot's `seen` list), last seen heads, own snapshots, the HLC, the cached merged state, alerts and notifications. `"unsynced":true` (omitted when false) marks a cache with edits that have not reached the store yet; `gc_at` (Unix ms, omitted when 0) is the last garbage collection of this device; `head_hlcs` (omitted when empty) holds the hlcs of heads restored from the Travel Mode slot until the first sync has checked them. `wifi` (omitted while unused) holds this device's Wi-Fi sync for the vault (design.md §9): `{"export":true,"ignored":["<system id>"],"import":true,"links":{"<item id>":{"id":"<NetworkManager UUID>","rev":"<hlc>","sys":"<hex BLAKE3 digest>"}},"phone":{…},"skipped":["<item id>"]}`; `false` values, empty lists and an empty `phone` are omitted. `sys` is the digest of the system network as last synced: `BLAKE3("rootvault-wifi-v1" ‖ for each of name, SSID, security label, password, hidden byte: u64 LE length ‖ bytes)`. `phone` (Android only) is `{"asked":{"<item id>":"<digest>"},"saved":{"<item id>":"<digest>"},"saved_ssids":["<SSID>"],"suggest_off":true,"suggested":[["<SSID>","<security label>"]]}`, with the same omissions; its digests are computed like `sys` with an empty name.
 
 ## 9. Pairing
 
@@ -324,7 +326,7 @@ Readers enforce these bounds on untrusted input:
 | Input | Limit |
 | :--- | :--- |
 | Any file read from the store | 64 MiB |
-| Argon2id parameters in blocks and local files | `m` ≤ 4 GiB, `t` ≤ 64, `1 ≤ p ≤ 16` |
+| Argon2id parameters in blocks, local files and paper backups | `m` ≤ 4 GiB, `t` ≤ 64, `1 ≤ p ≤ 16` |
 | Argon2id parameters in pairing requests (unauthenticated) | `m` ≤ 256 MiB, `t` ≤ 10, `p` ≤ 4, 16-byte salt |
 | Device and vault names | 1 to 64 bytes |
 | HLC adopted from other devices | at most 24 hours ahead of the local clock |
@@ -354,3 +356,60 @@ Item types are shared as plain, unencrypted JSON (UTF-8, a leading BOM is ignore
 * A type may hold `"check_passwords": false` (§7.1 Password checks). It is left out when the passwords are checked, so readers from before 2026-12-19 reject only files that use it. The types of a Rootvault JSON export hold the same optional key.
 * Readers also accept a single type object (`{"name": …, "fields": […]}`) as the whole file, for files written by hand.
 * Import adds each type as a custom template (§7.1, keys derived from the labels). A type whose name matches an existing one (built-in or custom, case-insensitive) with the same labels and kinds in the same order is skipped; a different type with a taken name is added as `Name (2)`, `Name (3)`, … (shortened to fit the 64-character name limit). The same validation as for templates created in the apps applies; one invalid type fails the whole import and changes nothing.
+
+## 12. Paper Backups
+
+A paper backup (design.md §16) is a member of the chain whose key file is in the vault store like any other. The sheet carries its Device Secret twice: in a QR code and, without the store's address, in a code to type.
+
+### 12.1 Characters
+
+* **Base32** is Crockford's: the digits are `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, most significant bit first, without padding; unused trailing bits are zero and are rejected otherwise. Readers ignore case, whitespace, `-`, `–`, `—`, `.`, `_` and `·`, and read `O` as `0`, `I` and `L` as `1` and `U` as `V`.
+* **Check character.** Digits are elements of GF(32) = GF(2)[x] / (x^5 + x^2 + 1), bit *i* being the coefficient of x^i. Starting with `c = s`, each digit `d` sets `c = c·x + d`; the check digit is `c·x`. `s` is given below. It detects every single wrong character and every swap of two different characters in a line.
+* **Line of the typed code:** 15 bytes as 24 digits and the check digit with `s` = number of the line within its block, starting at 1. Printed as five groups of five.
+* **One-time key:** 19 random digits (95 bits) and the check digit with `s = 0`, printed as `XXXX-XXXX-XXXX-XXXX-XXXX`. Its value in §12.2 is the 20 characters in uppercase, without separators.
+
+### 12.2 Header and Keys
+
+`head` is 20 bytes: `type ‖ flags ‖ log2(m) ‖ t ‖ salt`, with `type = 1`, a random 16-byte `salt`, the Argon2id memory `m` in KiB and passes `t`. Flags: 1 = protected with the master password, 2 = with a one-time key, 4 = split. Readers reject other types and flags.
+
+```
+base     = Argon2id(one-time key ‖ master password, salt, m, t, 1)
+base     = HKDF-Extract(salt, "rootvault-paper-open")     if flags 1 and 2 are both unset (m and t bytes are 0)
+ikm      = base                                           or base ‖ share secret (32 bytes) if flag 4 is set
+qr key   = HKDF(ikm, "rootvault-paper-qr")
+text key = HKDF(ikm, "rootvault-paper-text")
+```
+
+A part that its flag leaves out is empty. The master password is the one valid when the sheet was made. The associated data is the HKDF label, a zero byte and `head`.
+
+### 12.3 QR Code and Typed Code
+
+**QR code:** the text `RVP1:<base32 of head ‖ Seal(qr key, aad, contents)>`, for a split backup followed by `:<base32 of the share block>`. All characters are in the alphanumeric mode of QR codes. `contents` is canonical JSON:
+
+```json
+{"anchor":"<hex block hash>","auth":{"...":"..."},"ds":"<b64 32 bytes>","height":3,"seed":"<b64 encrypted device seed>","store":"<locator>","v":1,"vault":"<hex vault id>"}
+```
+
+`anchor` and `height` name the block that added the backup, `ds` is its Device Secret, `seed` the encrypted device seed of its key file (§5). `auth` is the store login as in §8, omitted when there is none or when the code would get too long with it.
+
+**Typed code:** one block of 90 bytes in 6 lines:
+
+```
+head ‖ XChaCha20-Poly1305(text key, nonce = 0, aad, Device Secret (32) ‖ first 22 bytes of the anchor hash)
+```
+
+The nonce is constant because the text key, which depends on the random salt, encrypts only this one message. The reader finds the anchor block by the start of its hash and the key file by trying the Device Secret.
+
+**PDF:** Rootvault writes the text of every QR code into the PDF as a comment line starting with `%RVP1:` as well, so that its own files can be read without rendering them. Printing or converting the file may drop these lines.
+
+### 12.4 Split Backups
+
+The share secret is 32 random bytes, split with Shamir's scheme over GF(2^8) with the polynomial x^8 + x^4 + x^3 + x + 1. Every byte has its own random polynomial of degree `need − 1` with the secret byte at x = 0. Sheet number `x` (1 to `of`) gets the values at `x`. The QR code's first part and the first 6 typed lines are the same on all sheets of a set.
+
+**Share block**, 45 bytes, in the QR code and as 3 more typed lines (printed as lines 7 to 9, counted from 1 again for the check character):
+
+```
+type = 2 ‖ need ‖ of ‖ x ‖ set id (8) ‖ share (32) ‖ 0x00
+```
+
+The set id is the first 8 bytes of `H("rootvault-paper-set" ‖ salt)`. It tells sheets of different sets apart. Readers require 2 ≤ `need` ≤ `of` and 1 ≤ `x` ≤ `of`. From the second sheet on, the share block is enough. A wrong share is not recognized by itself; the decryption then fails.

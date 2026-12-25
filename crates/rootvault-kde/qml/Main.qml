@@ -128,6 +128,20 @@ Kirigami.ApplicationWindow {
             showPage("VaultPage.qml")
             if (o.msg)
                 toast(o.msg)
+            // Rootvault locked over an unfinished paper backup: its key once more.
+            const unfinished = JSON.parse(Controller.query("paperReminder", "{}"))
+            if (unfinished !== "")
+                confirm("Finish your paper backup", unfinished, "I wrote it down", false, function(yes) {
+                    if (yes)
+                        Controller.query("paperReminder", JSON.stringify({ done: true }))
+                })
+            if (o.created)
+                confirm("Print a paper backup?",
+                    "If you lose all devices of this vault, only a paper backup gets you back in. It takes a printer and a pen. You can also do it later under Devices.",
+                    "Make a paper backup…", false, function(yes) {
+                        if (yes)
+                            pageStack.layers.push(Qt.resolvedUrl("PaperPage.qml"))
+                    })
         } else if (o.kind === "joining") {
             showPage("JoiningPage.qml", { joining: o })
         } else if (o.kind === "copy") {

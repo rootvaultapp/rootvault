@@ -25,6 +25,10 @@ use crate::widgets;
 #[allow(clippy::large_enum_variant)]
 enum Opened {
     Vault(Option<View>, String),
+    /// A vault that was just created: offer a paper backup.
+    Created(Option<View>, String),
+    /// Go on with the paper backup.
+    Paper,
     Joining(Joining),
     /// The picked folder is another copy of a vault this device holds: ask which one to
     /// use (`flows::FoundStore::Copy`).
@@ -88,7 +92,7 @@ fn tpm_access(ui: &Ui) -> Access {
 }
 
 /// A header bar with the window title and the app menu.
-fn header(title: &str, subtitle: &str) -> adw::HeaderBar {
+pub fn header(title: &str, subtitle: &str) -> adw::HeaderBar {
     let h = adw::HeaderBar::new();
     h.set_title_widget(Some(&adw::WindowTitle::new(title, subtitle)));
     let menu = gio::Menu::new();
@@ -330,6 +334,18 @@ pub fn show_picker(ui: &Rc<Ui>) {
     });
 }
 
+/// Leave a page in between: the picker, or the form when there is no vault yet.
+pub fn show_add_or_picker(ui: &Rc<Ui>) {
+    let ui = ui.clone();
+    Ui::spawn(async move {
+        match ui.call(|c| c.app.as_ref().and_then(|a| a.vaults().ok())).await {
+            Some(Some(v)) if !v.is_empty() => show_vaults(&ui, v),
+            Some(_) => show_add(&ui, false, false),
+            None => {}
+        }
+    });
+}
+
 fn show_vaults(ui: &Rc<Ui>, vaults: Vec<VaultSummary>) {
     let page = adw::PreferencesPage::new();
     let group = adw::PreferencesGroup::builder().title("Vaults on this device").build();
@@ -433,6 +449,13 @@ fn opened(ui: &Rc<Ui>, o: Opened) {
                 ui.toast(&msg);
             }
         }
+        Opened::Created(view, msg) => {
+            opened(ui, Opened::Vault(view, msg));
+            let ui = ui.clone();
+            Ui::spawn(async move { crate::paper::offer(&ui).await });
+        }
+        // Handled by the form, which knows the device's name.
+        Opened::Paper => {}
         Opened::Joining(j) => show_joining(ui, j),
         Opened::Copy(v, spec) => {
             let ui = ui.clone();
@@ -496,16 +519,22 @@ async fn choose_copy(ui: &Rc<Ui>, v: VaultSummary, spec: StoreSpec) {
 
 // ---- setup and adding a vault
 
-const ACTIONS: [&str; 4] = ["Create a new vault", "Join through a shared folder", "Join with QR codes or a file", "Return from Travel Mode"];
+const ACTIONS: [&str; 5] = ["Create a new vault", "Join through a shared folder", "Join with QR codes or a file", "Use a paper backup", "Return from Travel Mode"];
+/// Get into a vault with a printed sheet (`crate::paper`).
+const PAPER: u32 = 3;
 /// Reconnect a vault that was taken off this device for Travel Mode (not offered at
 /// setup: there is no keystore, so no slot, yet).
-const RETURN: u32 = 3;
+const RETURN: u32 = 4;
+
+/// What the store field takes.
+const STORES: &str = "A folder (also one a sync tool keeps up to date), or an address: https://… for WebDAV such as Nextcloud (use an app password), s3://bucket/… for S3, sftp://host/path for SFTP with your SSH keys.";
 
 struct AddForm {
     setup: std::cell::Cell<bool>,
     link_pending: std::cell::Cell<bool>,
     title: adw::WindowTitle,
     action: adw::ComboRow,
+    vault: adw::PreferencesGroup,
     store: adw::EntryRow,
     store_user: adw::EntryRow,
     store_secret: adw::PasswordEntryRow,
@@ -562,8 +591,10 @@ impl AddForm {
         let tpm = self.tpm.as_ref().is_some_and(|t| t.is_active());
         self.action.set_visible(!held);
         self.store.set_title(if action == 0 && !held { "New vault folder or address (empty)" } else { "Vault folder or address" });
-        self.store.set_visible(action != 2);
-        let login = if action == 2 { None } else { flows::store_login_labels(self.store.text().trim()) };
+        let stored = action != 2 && action != PAPER;
+        self.store.set_visible(stored);
+        self.vault.set_description(stored.then_some(STORES));
+        let login = if stored { flows::store_login_labels(self.store.text().trim()) } else { None };
         self.store_user.set_visible(login.is_some());
         self.store_secret.set_visible(login.is_some());
         if let Some((user, secret)) = login {
@@ -578,6 +609,8 @@ impl AddForm {
             "Every device of this vault uses it to approve new devices. It cannot be recovered."
         } else if action == RETURN {
             "The master password of the vault this device left for Travel Mode. It opens the hidden sign-in."
+        } else if action == PAPER {
+            "The vault's current master password. It becomes this device's unlock secret. If it is lost, choose a separate passphrase below."
         } else {
             "The master password of the vault you join. It becomes this device's unlock secret."
         }));
@@ -595,6 +628,7 @@ impl AddForm {
             _ if held => "Open vault",
             0 => "Create vault",
             RETURN => "Reconnect",
+            PAPER => "Continue",
             _ => "Join vault",
         });
     }
@@ -604,7 +638,7 @@ impl AddForm {
         let setup = self.setup.get();
         if self.device.is_visible() && self.device.text().trim().is_empty() {
             Some("Enter a name for this device.")
-        } else if action != 2 && self.store.text().trim().is_empty() {
+        } else if self.store.is_visible() && self.store.text().trim().is_empty() {
             Some("Enter the vault folder or address.")
         } else if self.store_user.is_visible() && (self.store_user.text().trim().is_empty() || self.store_secret.text().is_empty()) {
             Some("Enter the login for the vault store.")
@@ -708,9 +742,9 @@ fn show_add(ui: &Rc<Ui>, setup: bool, back: bool) {
 
     let intro = adw::PreferencesGroup::new();
     let mut text = String::from(if setup {
-        "Welcome to Rootvault. Create a vault, or join one you already use on another device."
+        "Welcome to Rootvault. Create a vault, join one you already use on another device, or restore one from a paper backup."
     } else {
-        "Create another vault, or join one you use on another device."
+        "Create another vault, join one you use on another device, or restore one from a paper backup."
     });
     if setup {
         text.push_str("\n\n");
@@ -744,7 +778,6 @@ fn show_add(ui: &Rc<Ui>, setup: bool, back: bool) {
     ] {
         vault.add(r);
     }
-    vault.set_description(Some("A folder (also one a sync tool keeps up to date), or an address: https://… for WebDAV such as Nextcloud (use an app password), s3://bucket/… for S3, sftp://host/path for SFTP with your SSH keys."));
     page.add(&vault);
     let hint_group = adw::PreferencesGroup::new();
     let hint = label("", &[]);
@@ -814,6 +847,7 @@ fn show_add(ui: &Rc<Ui>, setup: bool, back: bool) {
         link_pending: std::cell::Cell::new(false),
         title,
         action,
+        vault,
         store,
         store_user,
         store_secret,
@@ -922,6 +956,7 @@ fn submit_add(ui: &Rc<Ui>, f: &Rc<AddForm>) {
     let use_master = f.unlock.selected() == 0;
     let secret = Zeroizing::new(f.secret.text().to_string());
     let tpm = f.tpm.as_ref().is_some_and(|t| t.is_active());
+    let (paper_device, paper_password) = (device.clone(), master.clone());
     f.button.set_sensitive(false);
     f.spinner.set_visible(true);
     f.error.set_visible(false);
@@ -962,6 +997,9 @@ fn submit_add(ui: &Rc<Ui>, f: &Rc<AddForm>) {
                     set_up = true;
                 }
                 let app = c.app.as_mut().ok_or_else(|| ("locked".to_string(), set_up))?;
+                if action == PAPER {
+                    return Ok(Opened::Paper);
+                }
                 let spec = if action == 2 {
                     None
                 } else {
@@ -990,7 +1028,7 @@ fn submit_add(ui: &Rc<Ui>, f: &Rc<AddForm>) {
                 match flows::add_vault(app, what, &device, master.as_bytes()).map_err(|e| (e.to_string(), set_up))? {
                     Added::Created(s, msg) => {
                         c.session = Some(s);
-                        Ok(Opened::Vault(c.view(), msg))
+                        Ok(Opened::Created(c.view(), msg))
                     }
                     Added::Joining { session, .. } => {
                         let j = Joining::of(&session);
@@ -1007,6 +1045,11 @@ fn submit_add(ui: &Rc<Ui>, f: &Rc<AddForm>) {
         match r {
             None => {}
             Some(Ok(o @ Opened::Copy(..))) => opened(&ui, o),
+            Some(Ok(Opened::Paper)) => {
+                f.clear_secrets();
+                ui.set_unlocked();
+                crate::paper::restore(&ui, paper_device, paper_password);
+            }
             Some(Ok(o)) => {
                 f.clear_secrets();
                 ui.set_unlocked();

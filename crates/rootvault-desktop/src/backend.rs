@@ -12,7 +12,8 @@ use std::thread;
 use rootvault_core::chain::BlockMeta;
 use rootvault_core::crypto::{Hash, KdfProfile};
 use rootvault_core::model::{GenEntry, VaultState};
-use rootvault_core::vault::{Alert, PendingRequest, PendingSignin, Status, UnlockLink, VaultSummary};
+use rootvault_core::flows::{PaperRestore, PaperStep};
+use rootvault_core::vault::{Alert, PaperStatus, PendingRequest, PendingSignin, Status, UnlockLink, VaultSummary};
 use rootvault_core::{App, Home, Session};
 use zeroize::Zeroizing;
 
@@ -29,19 +30,30 @@ pub struct Core {
     pub unlock: Option<Zeroizing<String>>,
     /// A file-based sign-in waiting for the user to compare the second code.
     pub signin: Option<PendingSignin>,
+    /// A paper backup being restored.
+    pub paper: rootvault_core::flows::PaperRestore,
     /// Wi-Fi sync runs (crate::wifi).
     pub wifi: crate::wifi::Runtime,
 }
 
+/// An error for the user: what is wrong with the input, without "invalid input:" before it.
+pub fn plain(e: rootvault_core::Error) -> String {
+    match e {
+        rootvault_core::Error::Invalid(m) => m,
+        e => e.to_string(),
+    }
+}
+
 impl Core {
     pub fn new(home: Home, profile: KdfProfile, use_tpm: bool) -> Self {
-        Core { home, profile, use_tpm, app: None, session: None, unlock: None, signin: None, wifi: Default::default() }
+        Core { home, profile, use_tpm, app: None, session: None, unlock: None, signin: None, paper: Default::default(), wifi: Default::default() }
     }
 
     /// Drop every key: the vault session, the opened keystore and the unlock secret
     /// (all zeroized on drop).
     pub fn lock(&mut self) {
         self.signin = None;
+        self.paper = Default::default();
         self.session = None;
         self.wifi = Default::default();
         self.app = None;
@@ -50,6 +62,24 @@ impl Core {
 
     pub fn is_unlocked(&self) -> bool {
         self.app.is_some()
+    }
+
+    /// One step of restoring a paper backup, before the vault is joined or copied.
+    pub fn paper_step(&mut self, step: impl FnOnce(&mut PaperRestore, &App) -> rootvault_core::Result<PaperStep>) -> Result<PaperStep, String> {
+        let app = self.app.as_ref().ok_or("Rootvault is locked")?;
+        step(&mut self.paper, app).map_err(plain)
+    }
+
+    /// Join or copy the vault of the paper backup and make it the open one; the job gets
+    /// the unlock secret. Returns a message for the user.
+    pub fn paper_finish(&mut self, job: impl FnOnce(&mut PaperRestore, &mut App, &[u8]) -> rootvault_core::Result<(Session, String)>) -> Result<String, String> {
+        let app = self.app.as_mut().ok_or("Rootvault is locked")?;
+        let unlock = self.unlock.clone().unwrap_or_default();
+        let (session, msg) = job(&mut self.paper, app, unlock.as_bytes()).map_err(plain)?;
+        self.paper = Default::default();
+        self.signin = None;
+        self.session = Some(session);
+        Ok(msg)
     }
 
     /// A copy of what the vault view shows, taken after every job that may change it.
@@ -78,6 +108,7 @@ impl Core {
             requests,
             requests_error,
             members: meta.map(|m| m.members.into_iter().map(|m| MemberView { id: m.id, name: m.name, added: m.added, by: m.by }).collect()).unwrap_or_default(),
+            papers: s.papers().unwrap_or_default(),
             chain: s.chain_history(),
             gen_history: s.generator_history().to_vec(),
             tpm_bound: app.is_some_and(App::is_tpm_bound),
@@ -116,6 +147,8 @@ pub struct View {
     /// Why `requests` could not be read from the store (then it is empty).
     pub requests_error: Option<String>,
     pub members: Vec<MemberView>,
+    /// The members that are paper backups.
+    pub papers: Vec<PaperStatus>,
     pub chain: Vec<(u64, Hash, Option<BlockMeta>)>,
     pub gen_history: Vec<GenEntry>,
     pub tpm_bound: bool,

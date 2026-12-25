@@ -9,13 +9,15 @@ license.workspace = true
 async-channel = "2.5.0"
 futures-lite = "2.6.1"
 ksni = { version = "0.3.7", default-features = false, features = ["blocking", "async-io"] }
-rootvault-core = { version = "0.1.0", path = "../rootvault-core" }
+rootvault-core = { version = "0.1.0", path = "../rootvault-core", features = ["qr"] }
 serde = { version = "1.0.229", features = ["derive"] }
 wl-clipboard-rs = "0.9.5"
 zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
 zeroize = "1.9.1"
 
 [dev-dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+qrcode = { version = "0.15.0", default-features = false }
 tempfile = "3.27.0"
 # The stand-in NetworkManager of the Wi-Fi tests talks over a socket pair.
 zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api", "p2p"] }

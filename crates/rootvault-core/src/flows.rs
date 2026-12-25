@@ -12,8 +12,9 @@ use crate::hlc::Clock;
 use crate::model::{FieldKind, VaultState};
 use crate::ops::title_from_url;
 use crate::pairing::Code;
+use crate::paper::{PaperInput, PaperSecret};
 use crate::store::{Store, StoreSpec};
-use crate::vault::{Status, UnlockLink, VaultSummary};
+use crate::vault::{PaperAccess, Status, UnlockLink, VaultSummary};
 use crate::{App, Home, Session};
 
 /// What unlocks this device (design.md §7).
@@ -321,7 +322,116 @@ pub fn store_login_user(spec: &StoreSpec) -> String {
 /// link the unlock secret when setup chose the master password. `unlock_secret` is the
 /// secret the keystore was opened with. Returns a message for the user.
 pub fn finish_join(app: &mut App, session: &Session, unlock_secret: &[u8]) -> String {
-    let mut msg = format!("Joined {:?}.", session.name());
+    settle_unlock(app, session, unlock_secret, format!("Joined {:?}.", session.name()))
+}
+
+/// Restore a paper backup: add this device to its vault. `master` is the vault's current
+/// master password, `unlock_secret` as in [`finish_join`].
+pub fn join_with_paper(app: &mut App, access: &mut PaperAccess, device: &str, master: &[u8], unlock_secret: &[u8]) -> Result<(Session, String)> {
+    if let Ok(Some(v)) = app.held_vault(access.store()) {
+        return Err(Error::invalid(format!("this device already has the vault {} of this backup; just open it", quoted(&v.name))));
+    }
+    let s = app.join_with_paper(access, device, master)?;
+    let msg = finish_join(app, &s, unlock_secret);
+    Ok((s, msg))
+}
+
+/// Restore a paper backup when the vault's current master password is lost: copy the
+/// entries into a new vault with the new password `master`.
+pub fn copy_with_paper(app: &mut App, access: &PaperAccess, store: &StoreSpec, name: &str, device: &str, master: &[u8], unlock_secret: &[u8]) -> Result<(Session, String)> {
+    if master.is_empty() {
+        return Err(Error::invalid("the master password must not be empty"));
+    }
+    let s = app.copy_with_paper(access, store, name, device, master)?;
+    let start = format!("Copied {} into the new vault {name:?}. The old vault is unchanged.", entries(access.items()));
+    let msg = settle_unlock(app, &s, unlock_secret, start);
+    Ok((s, msg))
+}
+
+/// "1 entry", "2 entries".
+pub fn entries(n: usize) -> String {
+    if n == 1 { "1 entry".into() } else { format!("{n} entries") }
+}
+
+/// What a restore from paper asks for next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PaperStep {
+    /// Read a sheet. `status` says how far it is; empty at the start.
+    Sheets { status: String },
+    /// Enter the handwritten key and/or the master password from the day of printing.
+    Unlock { key: bool, password: bool },
+    /// The sheet does not say where the vault is, or it cannot be read there (`error`).
+    /// `hint` is the address on the sheet.
+    Store { hint: String, error: Option<String> },
+    /// The vault was found: join it or copy it.
+    Found { name: String, items: usize, last_change: String, problem: Option<String> },
+}
+
+/// The way into a vault with a paper backup, step by step; every app draws its own forms
+/// around it (design.md §16). It holds secrets: drop it when the app locks.
+#[derive(Default)]
+pub struct PaperRestore {
+    pub input: PaperInput,
+    secret: Option<PaperSecret>,
+    access: Option<PaperAccess>,
+}
+
+impl PaperRestore {
+    /// After something was added to [`PaperRestore::input`] (slow when no secret is
+    /// needed: the vault is read at once).
+    pub fn next(&mut self, app: &App) -> Result<PaperStep> {
+        let (key, password) = (self.input.needs_key(), self.input.needs_password());
+        if !self.input.is_complete() {
+            let started = self.input.progress().0 > 0;
+            return Ok(PaperStep::Sheets { status: if started { self.input.status() } else { String::new() } });
+        }
+        if key || password {
+            return Ok(PaperStep::Unlock { key, password });
+        }
+        self.unlock(app, "", b"")
+    }
+
+    /// Open the sheet and go to the vault with the address on it (slow).
+    pub fn unlock(&mut self, app: &App, key: &str, password: &[u8]) -> Result<PaperStep> {
+        let secret = self.secret.insert(self.input.open(key, password)?);
+        let hint = secret.store_hint().to_string();
+        let error = match secret.usable_store().cloned() {
+            Some(spec) => match self.reach(app, &spec) {
+                Ok(step) => return Ok(step),
+                Err(e) => Some(e.to_string()),
+            },
+            None => None,
+        };
+        Ok(PaperStep::Store { hint, error })
+    }
+
+    /// Go to the vault in a store the user entered.
+    pub fn reach(&mut self, app: &App, store: &StoreSpec) -> Result<PaperStep> {
+        let secret = self.secret.as_ref().ok_or_else(|| Error::invalid("read the paper backup first"))?;
+        let a = self.access.insert(app.open_paper(secret, store)?);
+        Ok(PaperStep::Found { name: a.vault_name().to_string(), items: a.items(), last_change: a.last_change_text(), problem: a.problem() })
+    }
+
+    /// Add this device to the vault. `master` is the current master password; nothing is
+    /// written when it is wrong.
+    pub fn join(&mut self, app: &mut App, device: &str, master: &[u8], unlock_secret: &[u8]) -> Result<(Session, String)> {
+        let access = self.access.as_mut().ok_or_else(|| Error::invalid("open the paper backup first"))?;
+        join_with_paper(app, access, device, master, unlock_secret).map_err(|e| match e {
+            Error::WrongPassword => Error::invalid(PAPER_WRONG_MASTER),
+            e => e,
+        })
+    }
+
+    /// Copy the entries into a new vault.
+    pub fn copy(&mut self, app: &mut App, store: &StoreSpec, name: &str, device: &str, master: &[u8], unlock_secret: &[u8]) -> Result<(Session, String)> {
+        let access = self.access.as_ref().ok_or_else(|| Error::invalid("open the paper backup first"))?;
+        copy_with_paper(app, access, store, name, device, master, unlock_secret)
+    }
+}
+
+const PAPER_WRONG_MASTER: &str = "This is not the vault's current master password. If it is lost, copy the entries into a new vault instead.";
+
+fn settle_unlock(app: &mut App, session: &Session, unlock_secret: &[u8], mut msg: String) -> String {
     if app.unlock_link().ok() == Some(UnlockLink::Pending) {
         match app.link_unlock(session, unlock_secret, true) {
             Ok(()) => msg.push_str(" This device unlocks with the vault's master password."),
