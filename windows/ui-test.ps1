@@ -509,6 +509,56 @@ try {
     Go-To 'ItemsItem'
     [void](Wait-For { @(Get-Rows 'Items').Count -gt 5 } 'all items' 5)
 
+    Write-Host 'ssh keys'
+    Press 'NewButton'
+    Press-Name 'SSH Key'
+    Set-Text (Wait-For { Find-Id 'ItemName' } 'the form' 5) 'Server key'
+    Press 'NewKey'
+    [void](Wait-For { (Get-Value (Find-Box 'Public key')) -like 'ssh-ed25519 * Server key' } 'the key' 10)
+    Set-Text (Find-Box 'Passphrase') 'never asked for'
+    Press 'SaveButton'
+    Check ([bool](Wait-For { (Find-Id 'Question') -and (Find-Name 'This key has no passphrase') } 'the question' 10)) 'a passphrase for a key that is not encrypted: the app asks before it saves'
+    Save-Shot 'ssh-not-encrypted'
+    Answer 'Cancel'
+    Check ([bool](Wait-For { (Find-Id 'SaveButton').Current.IsEnabled -and (Find-Box 'Passphrase').Current.HasKeyboardFocus } 'the form' 5) -and (Get-Value (Find-Id 'ItemName')) -eq 'Server key') 'Cancel leads back to the form, to the passphrase'
+    $public = Get-Value (Find-Box 'Public key')
+    Set-Text (Find-Box 'Passphrase') 'the right one'
+    Press 'NewKey'
+    Answer 'Replace'
+    [void](Wait-For { $v = Get-Value (Find-Box 'Public key'); $v -and $v -ne $public } 'another key' 10)
+    Save-Shot 'ssh-form'
+    Press 'SaveButton'
+    Check ([bool](Wait-For { if (Find-Id 'Question') { throw 'the app asks' }; (Get-Name 'ItemTitle') -eq 'Server key' } 'the item' 10)) 'a key made with the passphrase in the form is saved without a question'
+    Press 'EditButton'
+    Set-Text (Wait-For { Find-Box 'Passphrase' } 'the form' 5) 'a wrong one'
+    Press 'SaveButton'
+    Check ([bool](Wait-For { (Find-Id 'Question') -and (Find-Name 'The passphrase does not fit the key') } 'the question' 10)) 'a wrong passphrase is noticed'
+    Save-Shot 'ssh-wrong'
+    Answer 'Cancel'
+    Set-Text (Wait-For { $b = Find-Box 'Passphrase'; if ($b.Current.IsEnabled) { $b } } 'the form' 5) ''
+    Press 'SaveButton'
+    Check ([bool](Wait-For { (Find-Id 'Question') -and (Find-Name 'The passphrase is missing') } 'the question' 10)) 'and a missing one'
+    Save-Shot 'ssh-missing'
+    Send-Keys '^l'
+    [void](Wait-For { Test-Locked } 'the lock' 5)
+    Open-Vault
+    Open-Item 'Server key'
+    Press-Name 'Show Passphrase'
+    Check ([bool](Wait-For { Find-Name 'the right one' } 'the passphrase' 5)) 'a lock during the question saves nothing'
+    Press 'EditButton'
+    Set-Text (Wait-For { Find-Box 'Passphrase' } 'the form' 5) 'a wrong one'
+    Press 'SaveButton'
+    Answer 'Save anyway' 10
+    [void](Wait-For { Find-Id 'EditButton' } 'the item' 5)
+    Press-Name 'Show Passphrase'
+    Check ([bool](Wait-For { Find-Name 'a wrong one' } 'the passphrase' 5)) 'Save anyway saves it'
+    Press 'EditButton'
+    Set-Text (Wait-For { Find-Id 'ItemName' } 'the form' 5) 'Old server key'
+    Press 'SaveButton'
+    Check ([bool](Wait-For { if (Find-Id 'Question') { throw 'the app asks' }; (Get-Name 'ItemTitle') -eq 'Old server key' } 'the item' 10)) 'a change of something else does not ask again'
+    Search-Items ''
+    [void](Wait-For { @(Get-Rows 'Items').Count -gt 5 } 'all items' 5)
+
     Write-Host 'slow store'
     # A sync needs the lock of the home folder. While the test holds it, the sync waits like for a slow store.
     Wait-Synced 'the sync before'

@@ -25,6 +25,7 @@ internal sealed partial class ItemEditor : UserControl
     private readonly List<string> removed = [];
     private readonly string title;
     private bool busy;
+    private bool gone; // Left or locked: a call that was still running must not go on.
 
     /// <summary>The item was saved (its id).</summary>
     internal event Action<string>? Saved;
@@ -73,6 +74,7 @@ internal sealed partial class ItemEditor : UserControl
     /// <summary>For the lock and for leaving the form: empty everything.</summary>
     internal void Forget()
     {
+        gone = true;
         CloseGenerator();
         foreach (var field in fields) field.Forget();
         fields.Clear();
@@ -209,7 +211,27 @@ internal sealed partial class ItemEditor : UserControl
         if (targets.Values.Any(f => !f.IsEmpty)
             && await dialogs.Ask("Replace the key?", "The private key, the public key and the fingerprint in this form are replaced. A key that was saved before stays in the item's history.", "Replace", danger: true) != true) return;
         var comment = ItemName.Text.Trim() is { Length: > 0 } name ? name : "rootvault";
-        if (await Try(engine => engine.GenerateSshKey(comment)) is not { } key) return;
+        if (busy || gone) return;
+        var passphrase = fields.Find(f => f.Key == "passphrase")?.Read() ?? "";
+        SshKey? key;
+        SetBusy(true);
+        try
+        {
+            // Next to the other calls: encrypting takes a moment, and a lock must not wait for it.
+            key = await Try(engine => engine.GenerateSshKey(comment, passphrase), aside: true);
+        }
+        finally
+        {
+            SecretText.Wipe(passphrase);
+            SetBusy(false);
+        }
+        if (key == null) return;
+        if (gone)
+        {
+            SecretText.Wipe(key.PrivateKey);
+            return;
+        }
+        NewKey.Focus(FocusState.Programmatic);
         foreach (var (field, value) in KeyFields.Zip([key.PrivateKey, key.PublicKey, key.Fingerprint]))
         {
             if (targets.TryGetValue(field, out var target)) target.Set(value);
@@ -410,7 +432,9 @@ internal sealed partial class ItemEditor : UserControl
                 return false;
             }
             var picked = Choices.Where(t => t.Picked).ToList();
-            var id = await worker.Run(Job(values, picked));
+            var (draft, save) = Job(values, picked);
+            if (form.TypeId == "ssh_key" && !await MaySaveKey(draft)) return false;
+            var id = await worker.Run(save);
             Saved?.Invoke(id);
             return true;
         }
@@ -430,7 +454,22 @@ internal sealed partial class ItemEditor : UserControl
         }
     }
 
-    private Func<Engine, string> Job(DraftField[] values, List<TagChoice> picked)
+    /// <summary>A private key and a passphrase that do not fit together: ask first.</summary>
+    private async Task<bool> MaySaveKey(Draft draft)
+    {
+        // Next to the other calls: trying the passphrase takes a moment, and a lock must not wait for it.
+        var warning = await worker.Aside(engine => engine.KeyWarning(draft));
+        if (gone) return false;
+        if (warning == null) return true;
+        var yes = await dialogs.Ask(warning.Title, warning.Message, "Save anyway", danger: true) == true;
+        if (gone) return false;
+        if (yes) return true;
+        SetBusy(false);
+        fields.Find(f => f.Key == "passphrase")?.Focus();
+        return false;
+    }
+
+    private (Draft Draft, Func<Engine, string> Save) Job(DraftField[] values, List<TagChoice> picked)
     {
         // Tags go by name, except known tags of a known item.
         string[] Names(IEnumerable<TagChoice> tags) => [.. tags.Select(t => t.TagName)];
@@ -439,13 +478,13 @@ internal sealed partial class ItemEditor : UserControl
         if (form.Item == null)
         {
             var created = new Draft(null, form.TypeId, ItemName.Text, values, Names(picked));
-            return engine => engine.SaveForm(created, null, made);
+            return (created, engine => engine.SaveForm(created, null, made));
         }
         // Only what the user changed, so that a change another device made meanwhile stays.
         var original = form.Opening!.Title;
         var draft = new Draft(form.Item, form.TypeId, ItemName.Text == title ? original : ItemName.Text, values, Names(picked.Where(t => t.Id == null)));
         var changes = new DraftChanges(original, [.. removed], Ids(picked.Where(t => t.Changed)), Ids(Choices.Where(t => !t.Picked && t.Changed)));
-        return engine => engine.SaveForm(draft, changes, made);
+        return (draft, engine => engine.SaveForm(draft, changes, made));
     }
 
     private void SetBusy(bool on)
@@ -460,11 +499,11 @@ internal sealed partial class ItemEditor : UserControl
         else Fail("Another program is using the clipboard. Try again.");
     }
 
-    private async Task<T?> Try<T>(Func<Engine, T> job) where T : class
+    private async Task<T?> Try<T>(Func<Engine, T> job, bool aside = false) where T : class
     {
         try
         {
-            return await worker.Run(job);
+            return await (aside ? worker.Aside(job) : worker.Run(job));
         }
         catch (OperationCanceledException)
         {

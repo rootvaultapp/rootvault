@@ -22,8 +22,9 @@ internal sealed class VaultWorker(string home)
     public BrowserLink NewBrowserLink(BrowserWindow window) => new(engine, window);
 
     /// <summary>
-    /// For a call that needs nothing of an unlocked app, such as looking at a server: it does not
-    /// wait for the others, and the user can go on without waiting for its end.
+    /// For a call that is slow but hardly needs the vault, such as looking at a server or trying
+    /// the passphrase of a key: it does not wait for the others, and neither they nor a lock wait
+    /// for its end.
     /// </summary>
     public Task<T> Aside<T>(Func<Engine, T> job) => UnlessLocked(epoch, Task.Run(() => job(engine)));
 

@@ -27,6 +27,7 @@ internal static class WriteCheck
         Devices.Join(first, second, store, Master, "Laptop");
         Items(first);
         Form(first);
+        SshKeys(first);
         Sync(first, second);
         Trash(first, second);
         Offline(first, second, store);
@@ -46,6 +47,26 @@ internal static class WriteCheck
         {
             return e;
         }
+    }
+
+    private static void SshKeys(Engine engine)
+    {
+        Console.WriteLine("ssh keys");
+        var clock = Stopwatch.StartNew();
+        var key = engine.GenerateSshKey("server", "the right one");
+        check(true, $"a key with a passphrase (made in {clock.ElapsedMilliseconds} ms)");
+        Draft Form(string? item, params (string Name, string Value)[] values) => new(item, "ssh_key", "Server key", [.. values.Select(v => new DraftField(v.Name, v.Value, null))], []);
+        clock.Restart();
+        check(engine.KeyWarning(Form(null, ("private_key", key.PrivateKey), ("passphrase", "the right one"))) == null, $"fits it (tried in {clock.ElapsedMilliseconds} ms)");
+        // The form writes line breaks another way.
+        check(engine.KeyWarning(Form(null, ("private_key", key.PrivateKey.Replace("\n", "\r\n")), ("passphrase", "the right one"))) == null, "also with the line breaks of Windows");
+        var id = engine.SaveForm(Form(null, ("private_key", key.PrivateKey), ("passphrase", "the right one")), null, []);
+        check(engine.KeyWarning(Form(id, ("passphrase", "a wrong one")))?.Title == "The passphrase does not fit the key", "a wrong one is noticed, with only the changed field given");
+        check(engine.KeyWarning(Form(id, ("passphrase", "")))?.Title == "The passphrase is missing", "a missing one too");
+        check(engine.KeyWarning(Form(id, ("private_key", engine.GenerateSshKey("server", "").PrivateKey)))?.Title == "This key has no passphrase", "and one for a key that is not encrypted");
+        check(engine.KeyWarning(Form(id, ("notes", "x"))) == null, "nothing is asked when neither changes");
+        engine.DeleteItem(id);
+        engine.PurgeItem(id);
     }
 
     private static void Text()
