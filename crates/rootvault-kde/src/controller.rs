@@ -146,7 +146,8 @@ pub mod qobject {
 
         /// Read a QR code with camera `index`: `purpose` "request" (a new device's
         /// request, kept for approving it), "answer" (the answer for this joining
-        /// device) or "wifi" (a Wi-Fi network for the item form). Ends with `scanDone`.
+        /// device), "paper" (a paper backup, kept for restoring it) or "wifi" (a Wi-Fi
+        /// network for the item form). Ends with `scanDone`.
         #[qinvokable]
         fn scan_start(self: Pin<&mut Controller>, purpose: &QString, index: i32);
 
@@ -159,10 +160,19 @@ pub mod qobject {
         #[qsignal]
         fn scan_problem(self: Pin<&mut Controller>, text: QString);
 
-        /// `json`: for a request `{name, code}`, for an answer `{}`, for a Wi-Fi network
+        /// `json`: for a request `{name, code}`, for an answer or a paper backup `{}`, for a Wi-Fi network
         /// its item fields; an error text when not `ok`.
         #[qsignal]
         fn scan_done(self: Pin<&mut Controller>, ok: bool, json: QString);
+
+        /// Print the paper backup on screen with the system's print dialog; ends with
+        /// `paperPrinted`.
+        #[qinvokable]
+        fn print_paper(self: Pin<&mut Controller>);
+
+        /// `printed` is false when the user cancelled or there was an `error`.
+        #[qsignal]
+        fn paper_printed(self: Pin<&mut Controller>, printed: bool, error: QString);
 
         /// The window is being closed: lock. True when Rootvault keeps running in the
         /// tray (QML then hides the window instead of quitting).
@@ -256,7 +266,9 @@ impl cxx_qt::Initialize for qobject::Controller {
     fn initialize(mut self: Pin<&mut Self>) {
         // Not first thing in `main`: a process that is not dumpable owns its /proc entries
         // as root, and xdg-desktop-portal then cannot identify it and refuses every call.
-        // QApplication has talked to the portal by now. No secret is in memory yet.
+        // QApplication has talked to the portal by now, and printing (paper backups) has a
+        // connection of its own. No secret is in memory yet.
+        rootvault_desktop::print::connect();
         let hardened = rootvault_core::harden::disable_core_dumps();
         self.as_mut().set_hardened(hardened);
         self.as_mut().set_version(qs(env!("CARGO_PKG_VERSION")));
@@ -885,10 +897,14 @@ impl qobject::Controller {
     }
 
     pub fn scan_start(self: Pin<&mut Self>, purpose: &QString, index: i32) {
-        use rootvault_desktop::qr::{payload_reader, wifi_reader};
+        use rootvault_desktop::qr::{paper_reader, payload_reader, wifi_reader};
         match purpose.to_string().as_str() {
             "wifi" => self.scan_for(index, wifi_reader(), |n| Ok(ops::wifi::fields_json(&n).to_string())),
             "request" => self.scan_for(index, payload_reader(), |p| ops::take_request(p).map(|v| v.to_string())),
+            "paper" => self.scan_for(index, paper_reader(), |t| {
+                ops::paper::keep_scan(t);
+                Ok("{}".to_string())
+            }),
             _ => self.scan_for(index, payload_reader(), |p| {
                 ops::keep_answer(p);
                 Ok("{}".to_string())
@@ -931,6 +947,25 @@ impl qobject::Controller {
         let mut r = self.as_mut().rust_mut();
         r.scan_gen += 1;
         r.camera = None;
+    }
+
+    pub fn print_paper(mut self: Pin<&mut Self>) {
+        let (pdf, size) = match ops::paper::pdf() {
+            Ok(p) => p,
+            Err(e) => return self.as_mut().paper_printed(false, qs(&e)),
+        };
+        let epoch = self.rust().epoch;
+        let thread = self.qt_thread();
+        // The dialog can stay open for a while: not on the worker.
+        std::thread::spawn(move || {
+            let r = rootvault_desktop::print::print_pdf("Print the paper backup", pdf, size);
+            let _ = thread.queue(move |mut c| {
+                if c.rust().epoch == epoch {
+                    let error = r.as_ref().err().map(|e| ops::sentence(e)).unwrap_or_default();
+                    c.as_mut().paper_printed(r == Ok(true), qs(&error));
+                }
+            });
+        });
     }
 
     pub fn answer_pairing(mut self: Pin<&mut Self>, allow: bool) {

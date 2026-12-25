@@ -205,19 +205,37 @@ ReadablePage {
             RowLayout {
                 id: member
                 required property var modelData
+                readonly property var paper: modelData.paper
                 Layout.fillWidth: true
+                Kirigami.Icon {
+                    visible: member.paper !== null
+                    source: member.paper && member.paper.hints.length > 0 ? "dialog-warning" : "document-print"
+                    implicitWidth: Kirigami.Units.iconSizes.smallMedium
+                    implicitHeight: implicitWidth
+                }
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 0
-                    QQC2.Label { text: member.modelData.name + (member.modelData.me ? " (this device)" : ""); textFormat: Text.PlainText }
-                    QQC2.Label { text: "Added " + page.time(member.modelData.added) + " by " + member.modelData.by; opacity: 0.7; font: Kirigami.Theme.smallFont; textFormat: Text.PlainText }
+                    QQC2.Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: member.modelData.name + (member.modelData.me ? " (this device)" : ""); textFormat: Text.PlainText }
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: member.paper
+                            ? ["Paper backup from " + page.time(member.modelData.added) + " by " + member.modelData.by + ", " + member.paper.summary].concat(member.paper.hints).join("\n")
+                            : "Added " + page.time(member.modelData.added) + " by " + member.modelData.by
+                        opacity: 0.7
+                        font: Kirigami.Theme.smallFont
+                        textFormat: Text.PlainText
+                    }
                 }
                 QQC2.Button {
                     visible: !member.modelData.me && !page.info.readOnly
                     text: "Revoke…"
                     flat: true
                     onClicked: page.withMaster("Revoke “" + member.modelData.name + "”",
-                        "The device loses access to everything saved from now on. It may still hold a copy of what it has seen: change the passwords it knew if it was lost or stolen.",
+                        member.paper
+                            ? "The sheet no longer opens the vault. Someone who already used it may still hold a copy of the entries: change the passwords if it was stolen."
+                            : "The device loses access to everything saved from now on. It may still hold a copy of what it has seen: change the passwords it knew if it was lost or stolen.",
                         "Revoke", true, "revoke", { id: member.modelData.id }, function(msg) { page.win().toast(msg) })
                 }
             }
@@ -230,6 +248,22 @@ ReadablePage {
             opacity: 0.7
             visible: !page.info.readOnly
             text: "For a device that does not use the vault folder yet. On it choose “Join with QR codes or a file”: scan the code it shows with this computer's camera (“Scan a new device's QR code” above), or bring its request file here and take the sign-in file back."
+        }
+
+        Kirigami.ListSectionHeader { Layout.fillWidth: true; text: "Paper backup"; visible: !page.info.readOnly }
+        QQC2.Label {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            opacity: 0.7
+            visible: !page.info.readOnly
+            text: "If you lose all devices of this vault, only a paper backup gets you back in: a printed sheet that can add a new device."
+        }
+        QQC2.Button {
+            Layout.alignment: Qt.AlignHCenter
+            visible: !page.info.readOnly
+            text: "Make a paper backup…"
+            icon.name: "document-print"
+            onClicked: page.win().pageStack.layers.push(Qt.resolvedUrl("PaperPage.qml"))
         }
 
         Kirigami.ListSectionHeader { Layout.fillWidth: true; text: "History" }

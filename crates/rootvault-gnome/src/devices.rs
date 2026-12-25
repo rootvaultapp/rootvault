@@ -115,12 +115,24 @@ fn build(p: &Rc<Panel>, ui: &Rc<Ui>) -> adw::PreferencesPage {
     for m in &view.members {
         let me = m.id == view.device;
         let title = if me { format!("{} (this device)", m.name) } else { m.name.clone() };
-        let row = widgets::row(&title, &format!("Added {} by {}", widgets::fmt_time(m.added), name_of(&m.by)));
+        let mut about = format!("Added {} by {}", widgets::fmt_time(m.added), name_of(&m.by));
+        let paper = view.papers.iter().find(|p| p.device == m.id);
+        if let Some(p) = paper {
+            about = format!("Paper backup from {} by {}, {}", widgets::fmt_time(m.added), p.by, p.info.summary());
+            for h in &p.hints {
+                about.push('\n');
+                about.push_str(h);
+            }
+        }
+        let row = widgets::row(&title, &about);
+        if let Some(p) = paper {
+            row.add_prefix(&gtk::Image::from_icon_name(if p.hints.is_empty() { "printer-symbolic" } else { "dialog-warning-symbolic" }));
+        }
         if !me && !ro {
             let b = gtk::Button::builder().label("Revoke…").valign(gtk::Align::Center).build();
             b.add_css_class("flat");
             b.add_css_class("destructive-action");
-            let (w, id, name) = (Rc::downgrade(p), m.id, m.name.clone());
+            let (w, id, name, on_paper) = (Rc::downgrade(p), m.id, m.name.clone(), paper.is_some());
             b.connect_clicked(move |_| {
                 let Some(p) = w.upgrade() else { return };
                 let Some(ui) = p.ui.upgrade() else { return };
@@ -128,7 +140,11 @@ fn build(p: &Rc<Panel>, ui: &Rc<Ui>) -> adw::PreferencesPage {
                 widgets::secret_dialog(
                     &ui,
                     &format!("Revoke “{name}”"),
-                    "The device loses access to everything saved from now on. It may still hold a copy of what it has seen: change the passwords it knew if it was lost or stolen.",
+                    if on_paper {
+                        "The sheet no longer opens the vault. Someone who already used it may still hold a copy of the entries: change the passwords if it was stolen."
+                    } else {
+                        "The device loses access to everything saved from now on. It may still hold a copy of what it has seen: change the passwords it knew if it was lost or stolen."
+                    },
                     &["Master password"],
                     "Revoke",
                     true,
@@ -155,6 +171,25 @@ fn build(p: &Rc<Panel>, ui: &Rc<Ui>) -> adw::PreferencesPage {
     page.add(&g);
 
     if !ro {
+        let g = adw::PreferencesGroup::builder()
+            .title("Paper backup")
+            .description("If you lose all devices of this vault, only a paper backup gets you back in: a printed sheet that can add a new device.")
+            .build();
+        let b = adw::ButtonRow::builder().title("Make a paper backup…").start_icon_name("printer-symbolic").build();
+        let w = Rc::downgrade(p);
+        b.connect_activated(move |_| {
+            let Some(p) = w.upgrade() else { return };
+            let Some(ui) = p.ui.upgrade() else { return };
+            let w = Rc::downgrade(&p);
+            crate::paper::create(&ui, move || {
+                if let Some(p) = w.upgrade() {
+                    p.refresh();
+                }
+            });
+        });
+        g.add(&b);
+        page.add(&g);
+
         let g = adw::PreferencesGroup::builder()
             .title("Add a device with QR codes or a file")
             .description("For a device that does not use the vault folder yet. On it choose “Join with QR codes or a file”: scan the code it shows with this computer's camera, or bring its request file here and take the sign-in file back.")

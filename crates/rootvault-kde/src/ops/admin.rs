@@ -37,7 +37,10 @@ pub fn devices(v: &View) -> Value {
     let members: Vec<Value> = v
         .members
         .iter()
-        .map(|m| json!({ "id": m.id.to_hex(), "name": m.name, "me": m.id == v.device, "added": m.added, "by": name_of(&m.by) }))
+        .map(|m| {
+            let paper = v.papers.iter().find(|p| p.device == m.id).map(|p| json!({ "summary": p.info.summary(), "hints": p.hints }));
+            json!({ "id": m.id.to_hex(), "name": m.name, "me": m.id == v.device, "added": m.added, "by": name_of(&m.by), "paper": paper })
+        })
         .collect();
     let chain: Vec<Value> = v
         .chain

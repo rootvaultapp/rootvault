@@ -18,8 +18,10 @@ use super::{OpResult, Reply, b, code_json, n, s, secret, sentence};
 const CREATE: i64 = 0;
 const JOIN_STORE: i64 = 1;
 const JOIN_FILE: i64 = 2;
+/// Get into a vault with a printed sheet (`super::paper`).
+const PAPER: i64 = 3;
 /// Reconnect a vault that was taken off this device for Travel Mode.
-const RETURN: i64 = 3;
+const RETURN: i64 = 4;
 
 thread_local! {
     /// The other copy of a held vault the add form found, until the user chose which copy
@@ -329,6 +331,10 @@ fn add_vault_inner(c: &mut Core, a: &Value) -> Result<Reply, (String, bool)> {
         c.unlock = Some(secret);
         set_up = true;
     }
+    if action == PAPER {
+        // The page for the sheet goes on from here.
+        return Ok(Reply::data(json!({ "kind": "paper" })).unlocked());
+    }
     let app = c.app.as_mut().ok_or_else(|| ("locked".to_string(), set_up))?;
     let spec = if action == JOIN_FILE {
         None
@@ -357,7 +363,7 @@ fn add_vault_inner(c: &mut Core, a: &Value) -> Result<Reply, (String, bool)> {
     let r = match flows::add_vault(app, what, &device, master.as_bytes()).map_err(|e| (e.to_string(), set_up))? {
         Added::Created(s, msg) => {
             c.session = Some(s);
-            Reply::data(json!({ "kind": "vault", "msg": msg })).view()
+            Reply::data(json!({ "kind": "vault", "msg": msg, "created": true })).view()
         }
         Added::Joining { session, .. } => {
             let j = joining_json(&session);

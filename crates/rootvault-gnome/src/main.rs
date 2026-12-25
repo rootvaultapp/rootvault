@@ -18,6 +18,7 @@ mod generator;
 mod launcher;
 mod links;
 mod manage;
+mod paper;
 mod prefs;
 mod qr;
 mod security;

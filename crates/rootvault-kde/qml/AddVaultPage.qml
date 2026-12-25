@@ -27,8 +27,9 @@ ReadablePage {
     readonly property bool held: foundNow !== null && (foundNow.kind === "held" || foundNow.kind === "copy")
     readonly property bool useMaster: setup && unlockBox.currentIndex === 0
     readonly property bool tpm: tpmSwitch.visible && tpmSwitch.checked
-    readonly property var login: action === 2 ? null : storeLogin(storeField.text.trim())
-    readonly property bool needsMaster: (action === 0 || useMaster || linkPending || action === 3) && !held
+    readonly property bool stored: action !== 2 && action !== 3
+    readonly property var login: !stored ? null : storeLogin(storeField.text.trim())
+    readonly property bool needsMaster: (action === 0 || useMaster || linkPending || action === 4) && !held
 
     function storeLogin(t) {
         const l = Controller.storeLoginLabels(t)
@@ -38,7 +39,7 @@ ReadablePage {
     function validate() {
         if (deviceField.visible && deviceField.text.trim() === "")
             return "Enter a name for this device."
-        if (action !== 2 && storeField.text.trim() === "")
+        if (stored && storeField.text.trim() === "")
             return "Enter the vault folder or address."
         if (login && (userField.text.trim() === "" || storeSecretField.text === ""))
             return "Enter the login for the vault store."
@@ -87,6 +88,11 @@ ReadablePage {
                 linkPending = wasSetup && args.useMaster
                 error.text = o.error
                 error.visible = true
+                return
+            }
+            if (o.kind === "paper") {
+                // The password was typed here already: offer it as the current one.
+                applicationWindow().showPage("PaperRestorePage.qml", { device: args.device, password: args.master })
                 return
             }
             if (o.kind !== "copy")
@@ -155,8 +161,8 @@ ReadablePage {
             Layout.maximumWidth: Kirigami.Units.gridUnit * 36
             Layout.alignment: Qt.AlignHCenter
             wrapMode: Text.Wrap
-            text: (page.setup ? "Welcome to Rootvault. Create a vault, or join one you already use on another device."
-                              : "Create another vault, or join one you use on another device.")
+            text: (page.setup ? "Welcome to Rootvault. Create a vault, join one you already use on another device, or restore one from a paper backup."
+                              : "Create another vault, join one you use on another device, or restore one from a paper backup.")
                   + (page.setup && applicationWindow().startInfo.intro ? "\n\n" + applicationWindow().startInfo.intro : "")
         }
 
@@ -168,13 +174,13 @@ ReadablePage {
                 id: actionBox
                 Kirigami.FormData.label: "Action:"
                 visible: !page.held
-                model: page.setup ? ["Create a new vault", "Join through a shared folder", "Join with QR codes or a file"]
-                                  : ["Create a new vault", "Join through a shared folder", "Join with QR codes or a file", "Return from Travel Mode"]
+                model: page.setup ? ["Create a new vault", "Join through a shared folder", "Join with QR codes or a file", "Restore from a paper backup"]
+                                  : ["Create a new vault", "Join through a shared folder", "Join with QR codes or a file", "Restore from a paper backup", "Return from Travel Mode"]
                 onCurrentIndexChanged: inspectTimer.restart()
             }
             RowLayout {
                 Kirigami.FormData.label: page.action === 0 && !page.held ? "New vault folder or address (empty):" : "Vault folder or address:"
-                visible: page.action !== 2
+                visible: page.stored
                 QQC2.TextField {
                     id: storeField
                     Layout.minimumWidth: Kirigami.Units.gridUnit * 16
@@ -209,14 +215,14 @@ ReadablePage {
             QQC2.TextField {
                 id: deviceField
                 Kirigami.FormData.label: "This device's name:"
-                visible: page.action !== 3 && !page.held
+                visible: page.action !== 4 && !page.held
                 text: applicationWindow().startInfo.hostname || ""
             }
             QQC2.Label {
                 Layout.maximumWidth: Kirigami.Units.gridUnit * 24
                 wrapMode: Text.Wrap
                 opacity: 0.7
-                visible: page.action !== 2
+                visible: page.stored
                 text: "A folder (also one a sync tool keeps up to date), or an address: https://… for WebDAV such as Nextcloud (use an app password), s3://bucket/… for S3, sftp://host/path for SFTP with your SSH keys."
             }
 
@@ -227,7 +233,8 @@ ReadablePage {
                 wrapMode: Text.Wrap
                 opacity: 0.7
                 text: page.action === 0 ? "Every device of this vault uses it to approve new devices. It cannot be recovered."
-                    : page.action === 3 ? "The master password of the vault this device left for Travel Mode. It opens the hidden sign-in."
+                    : page.action === 3 ? "The vault's current master password. It becomes this device's unlock secret. If it is lost, choose a separate passphrase below."
+                    : page.action === 4 ? "The master password of the vault this device left for Travel Mode. It opens the hidden sign-in."
                     : "The master password of the vault you join. It becomes this device's unlock secret."
             }
             Kirigami.PasswordField {
@@ -298,7 +305,8 @@ ReadablePage {
                 text: page.foundNow && page.foundNow.kind === "copy" ? "Continue"
                     : page.held ? "Open vault"
                     : page.action === 0 ? "Create vault"
-                    : page.action === 3 ? "Reconnect"
+                    : page.action === 3 ? "Continue"
+                    : page.action === 4 ? "Reconnect"
                     : "Join vault"
                 onClicked: page.submit()
             }

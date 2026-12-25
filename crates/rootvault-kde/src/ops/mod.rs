@@ -4,6 +4,7 @@
 
 mod admin;
 mod launcher;
+pub mod paper;
 mod transfer;
 mod vault;
 pub mod wifi;
@@ -15,6 +16,7 @@ pub use launcher::keep_answer;
 pub fn forget_pending() {
     admin::forget_pending();
     launcher::forget_answer();
+    paper::locked();
 }
 pub use vault::sync;
 
@@ -92,6 +94,13 @@ pub fn run(c: &mut Core, op: &str, a: &Value) -> OpResult {
         "approveRequestFile" => admin::approve_request_file(c, a),
         "saveSignin" => admin::save_signin(c, a),
         "approveRequestQr" => admin::approve_request_qr(c, a),
+        "paperDefaults" => paper::defaults(c),
+        "paperCreate" => paper::create(c, a),
+        "paperSave" => paper::save(a),
+        "paperDiscard" => paper::discard(c),
+        "paperDone" => paper::done(),
+        "paperRestore" => paper::restore(c, a),
+        "paperFinish" => paper::finish(c, a),
         "securityInfo" => admin::security_info(c),
         "securityCheck" => admin::security_check(c, a),
         "securityApply" => admin::security_apply(c, a),

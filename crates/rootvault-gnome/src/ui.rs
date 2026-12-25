@@ -42,6 +42,8 @@ pub struct Ui {
     unlocked: Cell<bool>,
     unlocking: Cell<bool>,
     last_input: Cell<Instant>,
+    /// Keeps the pages of a restore from paper alive while they are shown.
+    pub restore: RefCell<Option<Rc<crate::paper::Restore>>>,
     dialogs: RefCell<Vec<glib::WeakRef<adw::Dialog>>>,
     /// The clipboard content Rootvault set last, and its generation.
     clip: RefCell<Option<(clipboard::Copied, u64)>>,
@@ -58,6 +60,8 @@ pub struct Ui {
     /// The vault's Wi-Fi items as last seen (`rootvault_core::wifi::vault_mark`): a change
     /// runs the Wi-Fi sync.
     wifi_mark: Cell<Option<rootvault_core::crypto::Hash>>,
+    /// The key of a paper backup that is not finished; outlives a lock (`paper::remind`).
+    pub paper_reminder: RefCell<Option<zeroize::Zeroizing<String>>>,
 }
 
 impl Ui {
@@ -91,6 +95,7 @@ impl Ui {
             unlocked: Cell::new(false),
             unlocking: Cell::new(false),
             last_input: Cell::new(Instant::now()),
+            restore: RefCell::new(None),
             dialogs: RefCell::new(Vec::new()),
             clip: RefCell::new(None),
             clip_gen: Cell::new(0),
@@ -103,6 +108,7 @@ impl Ui {
             hold: RefCell::new(None),
             browser: RefCell::new(None),
             wifi_mark: Cell::new(None),
+            paper_reminder: RefCell::new(None),
         });
         ui.install_actions();
         ui.track_input();
@@ -134,8 +140,11 @@ impl Ui {
             self.stack.add_named(widget, Some(name));
         }
         self.stack.set_visible_child_name(name);
+        if name != "paper" {
+            self.restore.take();
+        }
         // Pages that are not shown hold no data worth keeping.
-        for other in ["setup", "unlock", "vaults", "joining", "vault"] {
+        for other in ["setup", "unlock", "vaults", "joining", "paper", "vault"] {
             if other != name
                 && let Some(w) = self.stack.child_by_name(other)
             {
@@ -290,6 +299,7 @@ impl Ui {
                 p.update(&view);
                 // A vault opened: the browsers can list its logins now.
                 self.notify_browsers("unlocked");
+                crate::paper::remind(self);
             }
         }
     }
