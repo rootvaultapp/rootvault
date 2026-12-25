@@ -36,6 +36,13 @@ import io.github.rootvaultapp.rootvault.core.ExportResult
 import io.github.rootvaultapp.rootvault.core.TemplateView
 import io.github.rootvaultapp.rootvault.core.VaultStatus
 import io.github.rootvaultapp.rootvault.core.VaultInfo
+import io.github.rootvaultapp.rootvault.core.WifiLogin
+import io.github.rootvaultapp.rootvault.core.WifiMark
+import io.github.rootvaultapp.rootvault.core.WifiNetwork
+import io.github.rootvaultapp.rootvault.core.WifiSaved
+import io.github.rootvaultapp.rootvault.core.WifiView
+import io.github.rootvaultapp.rootvault.ui.WIFI_TYPE
+import io.github.rootvaultapp.rootvault.ui.networkCount
 import io.github.rootvaultapp.rootvault.core.VaultView
 import io.github.rootvaultapp.rootvault.security.FolderProblem
 import io.github.rootvaultapp.rootvault.security.QuickUnlock
@@ -47,6 +54,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** What the app shows. */
@@ -60,7 +69,8 @@ sealed interface Screen {
     data class Joining(val code: PairingCode?, val file: Boolean = false) : Screen
     data object Vault : Screen
     data class Item(val id: String) : Screen
-    data class Edit(val item: ItemDetail?, val template: TemplateView) : Screen
+    /** [scan]: a new Wi-Fi network, with the QR scanner open. */
+    data class Edit(val item: ItemDetail?, val template: TemplateView, val scan: Boolean = false) : Screen
     data object Vaults : Screen
     data object Devices : Screen
     data object Settings : Screen
@@ -74,6 +84,7 @@ sealed interface Screen {
     data object Archive : Screen
     data object Tags : Screen
     data object Types : Screen
+    data object Wifi : Screen
     data class TypeEditor(val id: String?) : Screen
     data class History(val id: String) : Screen
     data class Fork(val fork: ForkView) : Screen
@@ -110,6 +121,7 @@ class Controller(
     val engine: Engine,
     val quick: QuickUnlock,
     val clipboard: Clipboard,
+    val wifiNetworks: WifiNetworks,
     private val prefs: SharedPreferences,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -122,8 +134,13 @@ class Controller(
         private set
     private val back = ArrayDeque<Screen>()
 
-    var view by mutableStateOf<VaultView?>(null)
-        private set
+    private var viewState by mutableStateOf<VaultView?>(null)
+    var view: VaultView?
+        get() = viewState
+        private set(v) {
+            viewState = v
+            wifiFollows(v)
+        }
     var vaults by mutableStateOf<List<VaultInfo>>(emptyList())
         private set
     var busy by mutableStateOf<String?>(null)
@@ -880,6 +897,7 @@ class Controller(
     fun enterTravel(master: String, new: String, repeat: String, forget: (String) -> Unit) =
         run("Taking the vault off this phone, this can take a minute…") {
             val location = storeLocation()
+            val suggested = runCatching { io { engine.wifiSuggested() } }.getOrDefault(emptyList())
             val name = view?.name ?: "The vault"
             io { engine.enterTravel(master, new, repeat) }
             // The fingerprint key opened the old unlock secret; Travel Mode deletes it (§14).
@@ -888,6 +906,7 @@ class Controller(
             quick.notePasswordUnlock()
             poller?.cancel()
             view = null
+            runCatching { io { wifiNetworks.withdraw(suggested) } }
             prefs.edit().remove("last_vault").apply()
             location?.let(forget)
             afterUnlock()
@@ -1047,6 +1066,138 @@ class Controller(
                 if (generation == lockGeneration) error = e.userMessage()
             }
         }
+    }
+
+    // ---------------------------------------------------------------- Wi-Fi networks
+
+    /** The open vault's Wi-Fi networks and what this phone did with them. */
+    var wifi by mutableStateOf<WifiView?>(null)
+        private set
+    /** Why Android does not take the suggestions, or null. */
+    var wifiProblem by mutableStateOf<String?>(null)
+        private set
+
+    /** The networks Android's dialog is asked to save; [shown] once it was opened. */
+    class WifiBatch(val logins: List<WifiLogin>) {
+        var shown = false
+    }
+
+    var wifiBatch by mutableStateOf<WifiBatch?>(null)
+        private set
+    private var wifiWaiting: List<WifiBatch> = emptyList()
+    private var wifiSavedNow = 0
+    private var wifiLeftNow = 0
+    private var wifiFollowed: Pair<String, String>? = null
+    private val wifiLock = Mutex()
+
+    /** Called with every view: a changed Wi-Fi item brings the phone up to date. */
+    private fun wifiFollows(v: VaultView?) {
+        val now = v?.let { it.localId to it.wifiMark }
+        if (now == wifiFollowed) return
+        if (now?.first != wifiFollowed?.first) {
+            wifi = null
+            wifiProblem = null
+            wifiBatch = null
+            wifiWaiting = emptyList()
+        }
+        wifiFollowed = now
+        if (now != null) scope.launch { updateWifi() }
+    }
+
+    /** Read the networks again and make Android's suggestions match them. */
+    private suspend fun updateWifi() = wifiLock.withLock {
+        val vault = wifiFollowed?.first ?: return@withLock
+        try {
+            val w = io { engine.wifi() }
+            if (wifiFollowed?.first != vault) return@withLock
+            wifi = w
+            val problem = io {
+                val wanted = if (w.suggest) engine.wifiLogins(w.networks.filter { usable(it) }.map { it.id }) else emptyList()
+                wifiNetworks.suggest(wanted, engine.wifiSuggested()) { engine.wifiSetSuggested(it) }
+            }
+            if (wifiFollowed?.first == vault) wifiProblem = problem
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (wifiFollowed?.first == vault) wifiProblem = e.userMessage()
+        }
+    }
+
+    private fun usable(n: WifiNetwork) = n.problem == null && wifiNetworks.unsupported(n.security) == null
+
+    /** The networks that could be saved on the phone and are not, or not with these values. */
+    fun wifiUnsaved(w: WifiView) = w.networks.filter { usable(it) && it.saved != WifiSaved.YES }
+
+    private fun changeWifi(f: () -> Unit) {
+        scope.launch {
+            try {
+                io(f)
+                updateWifi()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.userMessage()
+            }
+        }
+    }
+
+    /** Try the suggestions again: the user may have allowed them in Android's settings. */
+    fun retryWifi() {
+        if (wifiProblem != null) scope.launch { updateWifi() }
+    }
+
+    fun suggestWifi(on: Boolean) = changeWifi { engine.wifiSetSuggest(on) }
+
+    /** The user answered the question about these networks. */
+    fun wifiAsked(ids: List<String>) {
+        // At once, so the question does not flash up again behind the next screen.
+        wifi = wifi?.let { w -> w.copy(networks = w.networks.map { if (it.id in ids) it.copy(ask = false) else it }) }
+        changeWifi { engine.wifiAsked(ids) }
+    }
+
+    fun newWifi(scan: Boolean) = run("Opening…") {
+        templates().firstOrNull { it.id == WIFI_TYPE }?.let { navigate(Screen.Edit(null, it, scan)) }
+    }
+
+    /** Hand networks to Android's dialog, a few at a time (`WifiHost` shows it). */
+    fun saveWifi(ids: List<String>) = run("Opening…") {
+        val logins = io { engine.wifiLogins(ids) }.filter { wifiNetworks.unsupported(it.security) == null }
+        wifiWaiting = logins.chunked(WifiNetworks.DIALOG_MAX).map(::WifiBatch)
+        wifiSavedNow = 0
+        wifiLeftNow = 0
+        nextWifiBatch()
+    }
+
+    private fun nextWifiBatch() {
+        wifiBatch = wifiWaiting.firstOrNull()
+        wifiWaiting = wifiWaiting.drop(1)
+    }
+
+    /**
+     * Android's dialog closed: whether each network of the batch is saved now, empty when
+     * the user cancelled (the remaining batches are dropped then), null when there is no
+     * such dialog on this phone.
+     */
+    fun wifiBatchDone(saved: List<Boolean>?) {
+        // Null after a lock while the dialog was open.
+        val batch = wifiBatch ?: return
+        if (saved.isNullOrEmpty()) {
+            wifiBatch = null
+            wifiWaiting = emptyList()
+            if (saved == null) error = "This phone has no system dialog for saving Wi-Fi networks." else wifiToast()
+            return
+        }
+        val done = batch.logins.zip(saved).filter { it.second }.map { WifiMark(it.first.id, it.first.mark, it.first.ssid) }
+        wifiSavedNow += done.size
+        wifiLeftNow += batch.logins.size - done.size
+        changeWifi { engine.wifiSaved(done) }
+        nextWifiBatch()
+        if (wifiBatch == null) wifiToast()
+    }
+
+    private fun wifiToast() {
+        if (wifiSavedNow == 0 && wifiLeftNow == 0) return
+        toast = "${networkCount(wifiSavedNow)} saved on this phone" + if (wifiLeftNow > 0) ", $wifiLeftNow not saved." else "."
     }
 
     // ---------------------------------------------------------------- devices

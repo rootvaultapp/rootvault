@@ -1,7 +1,11 @@
 package io.github.rootvaultapp.rootvault.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -29,18 +33,59 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.scale
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import java.util.concurrent.Executors
 
+/**
+ * The text of the QR code in a picture (a screenshot or photo), or null. Tried at full and
+ * smaller sizes, and with light and dark swapped (codes drawn for a dark theme).
+ */
+fun readQrPicture(ctx: Context, uri: Uri): String? {
+    val source = ImageDecoder.createSource(ctx.contentResolver, uri)
+    val full = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        // Enough for any code, and small enough for the memory of any phone.
+        val longest = maxOf(info.size.width, info.size.height)
+        if (longest > 4096) decoder.setTargetSampleSize((longest + 4095) / 4096)
+    }
+    return try {
+        readQr(full)
+    } finally {
+        full.recycle()
+    }
+}
+
+private fun readQr(full: Bitmap): String? {
+    val hints = mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE), DecodeHintType.TRY_HARDER to true)
+    for (scale in listOf(1, 2, 4)) {
+        val w = full.width / scale
+        val h = full.height / scale
+        if (w < 21 || h < 21) break
+        val b = if (scale == 1) full else full.scale(w, h)
+        val pixels = IntArray(w * h).also { b.getPixels(it, 0, w, 0, 0, w, h) }
+        if (b !== full) b.recycle()
+        val light = RGBLuminanceSource(w, h, pixels)
+        for (source in listOf(light, light.invert())) {
+            for (binarizer in listOf(HybridBinarizer(source), GlobalHistogramBinarizer(source))) {
+                runCatching { QRCodeReader().decode(BinaryBitmap(binarizer), hints).text }.getOrNull()?.let { return it }
+            }
+        }
+    }
+    return null
+}
+
 /** A dialog with the camera preview; returns the first QR code it reads. */
 @Composable
-fun QrScanDialog(onResult: (String) -> Unit, onDismiss: () -> Unit) {
+fun QrScanDialog(text: String, onResult: (String) -> Unit, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     var granted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
@@ -55,7 +100,7 @@ fun QrScanDialog(onResult: (String) -> Unit, onDismiss: () -> Unit) {
         title = { Text("Scan the QR code") },
         text = {
             Column {
-                Text("Point the camera at the QR code the website shows for the authenticator app.")
+                Text(text)
                 if (granted) {
                     Box(Modifier.fillMaxWidth().height(320.dp).padding(top = 12.dp)) { CameraQr { t -> ContextCompat.getMainExecutor(ctx).execute { onResult(t) }; true } }
                 }

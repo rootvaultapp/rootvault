@@ -18,6 +18,8 @@ use crate::hlc::{Clock, Hlc};
 use crate::model::{Item, VaultState};
 use crate::{Result, Session};
 
+pub mod phone;
+
 /// Template id of Wi-Fi network items.
 pub const TEMPLATE: &str = "wifi";
 
@@ -268,6 +270,13 @@ pub struct WifiSync {
     /// off: not brought into the vault again.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub ignored: BTreeSet<String>,
+    /// What a phone did with the vault's networks (never set on a computer).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub phone: phone::Phone,
+}
+
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
 }
 
 impl WifiSync {

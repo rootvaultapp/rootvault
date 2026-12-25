@@ -43,6 +43,7 @@ fun RootvaultUi(c: Controller, activity: FragmentActivity) {
         Screen.Archive -> ArchiveScreen(c)
         Screen.Tags -> TagsScreen(c)
         Screen.Types -> TypesScreen(c)
+        Screen.Wifi -> WifiScreen(c)
         is Screen.TypeEditor -> TypeEditorScreen(c, s.id)
         is Screen.History -> HistoryScreen(c, s.id)
         is Screen.Fork -> ForkScreen(c, s.fork)
@@ -72,6 +73,10 @@ fun RootvaultUi(c: Controller, activity: FragmentActivity) {
             dismissButton = { TextButton(onClick = { c.syncFailure = null }) { Text("OK") } },
         )
     }
+    WifiHost(
+        c,
+        mayAsk = (s == Screen.Vault || s is Screen.Item) && !c.offerQuickUnlock && c.notice == null && c.syncFailure == null && c.copyChoice == null,
+    )
     if (c.offerQuickUnlock && c.notice == null && (s == Screen.Vault || s == Screen.Settings)) {
         AlertDialog(
             onDismissRequest = { c.declineQuickUnlock() },

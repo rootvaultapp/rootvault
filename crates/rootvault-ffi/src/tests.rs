@@ -1003,3 +1003,43 @@ fn item_types_edit_share_import() {
     assert!(e.import_item_types(file.json.into_bytes()).unwrap().starts_with("Added “Wi-Fi router”"));
     assert!(e.import_item_types(b"{\"nope\":1}".to_vec()).is_err());
 }
+
+#[test]
+fn wifi_networks_on_the_phone() {
+    use crate::wifi::*;
+    let dir = tempfile::tempdir().unwrap();
+    let e = engine(dir.path());
+    e.setup(true, "pw".into()).unwrap();
+    let store = dir.path().join("store");
+    std::fs::create_dir_all(&store).unwrap();
+    e.create_vault(store.display().to_string(), String::new(), String::new(), "Main".into(), "Phone".into(), "pw".into()).unwrap();
+    let before = e.view().unwrap().wifi_mark;
+
+    // A scanned code fills the form.
+    let qr = parse_wifi_qr("WIFI:T:WPA;S:home;P:12345678;H:true;;".into()).unwrap();
+    assert!(matches!(parse_wifi_qr("https://example.org".into()), Err(RvError::Invalid { .. })));
+    let f = |n: &str, v: &str| DraftField { name: n.into(), value: v.into(), kind: None };
+    let fields = vec![f("ssid", &qr.ssid), f("password", &qr.password), f("security", &qr.security), f("hidden", if qr.hidden { "yes" } else { "no" })];
+    let id = e.save_item(Draft { item: None, template: "wifi".into(), title: "Home".into(), fields, tags: vec![] }).unwrap();
+    assert_ne!(e.view().unwrap().wifi_mark, before);
+
+    let w = e.wifi().unwrap();
+    assert!(w.suggest, "suggestions are on by default");
+    assert_eq!((w.networks.len(), w.networks[0].ask, w.networks[0].saved), (1, true, WifiSaved::No));
+    let l = e.wifi_logins(vec![id.clone()]).unwrap().remove(0);
+    assert_eq!((l.ssid.as_str(), l.password.as_str(), l.security, l.hidden), ("home", "12345678", WifiSecurity::Wpa, true));
+    e.wifi_asked(vec![id.clone()]).unwrap();
+    e.wifi_saved(vec![WifiMark { id: id.clone(), mark: l.mark, ssid: l.ssid.clone() }]).unwrap();
+    let w = e.wifi().unwrap();
+    assert_eq!((w.networks[0].ask, w.networks[0].saved, w.saved_ssids), (false, WifiSaved::Yes, vec!["home".to_string()]));
+    assert!(e.wifi_saved(vec![WifiMark { id: id.clone(), mark: "zz".into(), ssid: String::new() }]).is_err());
+
+    let key = WifiKey { ssid: "home".into(), security: WifiSecurity::Wpa };
+    e.wifi_set_suggested(vec![key.clone()]).unwrap();
+    e.wifi_set_suggest(false).unwrap();
+    assert_eq!(e.wifi_suggested().unwrap(), [key]);
+    // A sync (which runs with a second session) keeps all of it.
+    e.sync().unwrap();
+    let w = e.wifi().unwrap();
+    assert_eq!((w.suggest, w.networks[0].saved), (false, WifiSaved::Yes));
+}

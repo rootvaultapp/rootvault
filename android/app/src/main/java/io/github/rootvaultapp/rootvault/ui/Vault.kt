@@ -116,6 +116,7 @@ fun VaultScreen(c: Controller) {
                 DropdownMenuItem(text = { Text("Trash") }, onClick = { menu = false; c.navigate(Screen.Trash) })
                 DropdownMenuItem(text = { Text("Tags") }, onClick = { menu = false; c.navigate(Screen.Tags) })
                 DropdownMenuItem(text = { Text("Item types") }, onClick = { menu = false; c.navigate(Screen.Types) })
+                DropdownMenuItem(text = { Text("Wi-Fi networks") }, onClick = { menu = false; c.navigate(Screen.Wifi) })
                 DropdownMenuItem(text = { Text("Import") }, enabled = c.view?.readOnly == false, onClick = { menu = false; import() })
                 DropdownMenuItem(text = { Text("Export") }, onClick = { menu = false; c.navigate(Screen.Export) })
                 DropdownMenuItem(text = { Text("Sub-vaults") }, onClick = { menu = false; c.navigate(Screen.Links) })

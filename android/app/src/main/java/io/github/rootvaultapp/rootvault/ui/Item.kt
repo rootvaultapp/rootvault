@@ -18,6 +18,9 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -169,7 +172,8 @@ fun ItemScreen(c: Controller, id: String) {
             }
         }
         d.fields.forEach { f -> FieldRow(c, d.id, f, rev) }
-        if (d.autofillApps.isNotEmpty() || d.fields.any { it.key == "password" || it.key == "url" }) {
+        if (d.template == WIFI_TYPE && d.trashNote == null && !d.archived) WifiItemSection(c, d.id)
+        if (d.autofillApps.isNotEmpty() || d.template != WIFI_TYPE && d.fields.any { it.key == "password" || it.key == "url" }) {
             AutofillSection(c, d, writable && d.trashNote == null, onChanged = { rev++ })
         }
     }
@@ -216,7 +220,7 @@ private fun FieldRow(c: Controller, itemId: String, f: FieldView, rev: Int) {
     val shown = when {
         f.kind == FieldType.TOTP -> totp?.let { "${it.code.chunked(3).joinToString(" ")}   (${it.secondsLeft} s)" } ?: "…"
         f.sensitive -> revealed ?: "••••••••"
-        f.kind == FieldType.BOOL -> if ((f.value ?: "").trim().lowercase() in setOf("yes", "true", "1", "on")) "Yes" else "No"
+        f.kind == FieldType.BOOL -> if (isYes(f.value)) "Yes" else "No"
         else -> f.value ?: ""
     }
     ListItem(
@@ -252,6 +256,8 @@ private fun FieldRow(c: Controller, itemId: String, f: FieldView, rev: Int) {
     )
     HorizontalDivider()
 }
+
+private fun isYes(v: String?) = (v ?: "").trim().lowercase() in setOf("yes", "true", "1", "on")
 
 /** Kinds a new custom field can have, with the names the form shows. */
 private val customKinds = listOf(
@@ -343,6 +349,16 @@ fun EditScreen(c: Controller, s: Screen.Edit) {
             return@Page
         }
         Field(title, { editedTitle = it.takeUnless { value -> value == baseline?.title.orEmpty() } }, "Title", supporting = if (order.any { it.key == "url" }) "Leave empty to use the website's name" else null)
+        if (s.template.id == WIFI_TYPE) {
+            WifiQrButtons(c, scanNow = s.scan) { qr ->
+                values["ssid"] = qr.ssid
+                values["password"] = qr.password
+                values["security"] = qr.security
+                values["hidden"] = if (qr.hidden) "yes" else "no"
+                if (title.isBlank()) editedTitle = qr.ssid
+                c.toast = "Read from the QR code. Save to keep it."
+            }
+        }
         val site = order.firstOrNull { it.key == "url" || it.kind == FieldType.URL }?.let { values[it.key] }?.let { siteLabel(it) }
         val known = listOf(title, values["username"] ?: "", values["email"] ?: "")
         order.forEach { f -> key(f.key) {
@@ -392,6 +408,16 @@ fun EditScreen(c: Controller, s: Screen.Edit) {
                             remove?.invoke()
                         }
                     },
+                )
+                FieldType.BOOL -> ListItem(
+                    headlineContent = { Text(label) },
+                    trailingContent = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Switch(checked = isYes(v), onCheckedChange = null)
+                            remove?.invoke()
+                        }
+                    },
+                    modifier = Modifier.toggleable(value = isYes(v), role = Role.Switch) { values[key] = if (it) "yes" else "no" },
                 )
                 else -> if (key == "username") {
                     Field(
@@ -503,6 +529,7 @@ fun EditScreen(c: Controller, s: Screen.Edit) {
         }
         scanFor?.let { key ->
             QrScanDialog(
+                "Point the camera at the QR code the website shows for the authenticator app.",
                 onResult = { text ->
                     scanFor = null
                     if (text.startsWith("otpauth://", ignoreCase = true)) {

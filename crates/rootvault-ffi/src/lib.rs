@@ -21,6 +21,7 @@ use rootvault_core::{App, Error, Home, Session};
 use zeroize::Zeroizing;
 
 mod generator;
+mod wifi;
 mod tls;
 
 uniffi::setup_scaffolding!();
@@ -406,6 +407,8 @@ pub struct VaultView {
     pub pending_requests: u32,
     /// Live items (not in the trash), sorted by title.
     pub items: Vec<ItemSummary>,
+    /// Changes whenever a Wi-Fi item does ([`Engine::wifi`]).
+    pub wifi_mark: String,
 }
 
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -1144,6 +1147,7 @@ impl Core {
             alerts: s.alerts().iter().map(AlertView::from).collect(),
             pending_requests: if requests { s.pending_requests().map(|r| r.len() as u32).unwrap_or(0) } else { 0 },
             items,
+            wifi_mark: s.state().map(|st| rootvault_core::wifi::vault_mark(st).to_hex()).unwrap_or_default(),
         })
     }
 
