@@ -93,7 +93,7 @@ async function pair(name: string): Promise<StatusView> {
 
 async function status(): Promise<StatusView> {
   if (pairing) return { state: "pairing", code: pairing.code };
-  let st: { running: boolean; unlocked: boolean; vault: string | null; app?: "desktop" | "terminal" };
+  let st: { running: boolean; unlocked: boolean; vault: string | null; paired?: boolean; app?: "desktop" | "terminal" };
   try {
     st = await native.request("status");
   } catch (e) {
@@ -102,17 +102,22 @@ async function status(): Promise<StatusView> {
     return { state: "error", message: err.message };
   }
   if (!st.running) return { state: "not_running" };
-  try {
-    await ensureHello();
-  } catch (e) {
-    const err = e as RvError;
-    if (err.code === "not_paired") {
-      // Kept until the next attempt: the popup may ask twice at once and show the second answer.
-      return { state: "not_paired", message: pairingError ?? undefined };
+  for (let again = false; ; again = true) {
+    try {
+      await ensureHello();
+    } catch (e) {
+      const err = e as RvError;
+      if (err.code === "not_paired") {
+        // Kept until the next attempt: the popup may ask twice at once and show the second answer.
+        return { state: "not_paired", message: pairingError ?? undefined };
+      }
+      return { state: "error", message: err.message };
     }
-    return { state: "error", message: err.message };
+    st = await native.request("status");
+    if (st.paired !== false || again) break;
+    // The browser was removed in the app after it said hello: say it again to find out.
+    native.hello = false;
   }
-  st = await native.request("status");
   const app = st.app === "terminal" ? "terminal" : "desktop";
   if (!st.unlocked) return { state: "locked", app };
   if (!st.vault) return { state: "no_vault", app };
