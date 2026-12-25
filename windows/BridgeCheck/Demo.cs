@@ -42,6 +42,67 @@ internal static class Demo
         if (other.Sync().SyncError is { } error) throw new InvalidOperationException(error);
     }
 
+    /// <summary>
+    /// A fork in the vault "Personal": each device approves another new one without seeing what
+    /// the other did. Only while the app does not run.
+    /// </summary>
+    public static void Fork(string folder, string password)
+    {
+        using var first = Open(folder, "home", password);
+        using var second = Open(folder, "other", password);
+        MakeFork(first, second, Path.Combine(folder, "store-Personal"), Path.Combine(folder, "fork"), password, false);
+    }
+
+    public static void MakeFork(Engine first, Engine second, string store, string folder, string master, bool fast)
+    {
+        using var tablet = new Engine(Path.Combine(folder, "tablet"), fast);
+        using var phone = new Engine(Path.Combine(folder, "phone"), fast);
+        foreach (var (engine, name) in new[] { (tablet, "Tablet"), (phone, "Phone") })
+        {
+            engine.Setup(false, "x");
+            engine.JoinVault(store, "", "", name);
+        }
+        second.Sync();
+        var (before, one) = (Path.Combine(folder, "before"), Path.Combine(folder, "one"));
+        Devices.Copy(store, before);
+        first.Sync();
+        first.ApproveRequest(first.PendingRequests().Single(r => r.Name == "Tablet").Id, master);
+        Directory.Move(store, one);
+        Directory.Move(before, store);
+        second.ApproveRequest(second.PendingRequests().Single(r => r.Name == "Phone").Id, master);
+        Devices.Copy(one, store);
+    }
+
+    /// <summary>A new device asks to join a vault. Prints its code, as its screen would show it.</summary>
+    public static void Ask(string home, string store, string name)
+    {
+        using var engine = new Engine(home, false);
+        engine.Setup(false, "x");
+        Console.WriteLine(((Opened.Joining)engine.JoinVault(store, "", "", name)).Code!.Letters);
+    }
+
+    /// <summary>The device with this home approves whoever asks to join its vault. Prints the codes.</summary>
+    public static void Approve(string home, string password)
+    {
+        using var engine = new Engine(home, false);
+        engine.Unlock(password);
+        engine.OpenVault(engine.Vaults().First().LocalId);
+        engine.Sync();
+        foreach (var request in engine.PendingRequests())
+        {
+            engine.ApproveRequest(request.Id, password);
+            Console.WriteLine(request.Code.Letters);
+        }
+    }
+
+    private static Engine Open(string folder, string home, string password)
+    {
+        var engine = new Engine(Path.Combine(folder, home), false);
+        engine.Unlock(password);
+        engine.OpenVault(engine.Vaults().Single(v => v.Name == "Personal").LocalId);
+        return engine;
+    }
+
     private static void Vault(Engine engine, string folder, string name, string password)
     {
         var store = Directory.CreateDirectory(Path.Combine(folder, "store-" + name)).FullName;

@@ -7,6 +7,12 @@
 //                                     derivation has the normal cost, as in real use
 //   bridge-check change <folder> <pw> <item> <field> <value>
 //                                     let that second device change an item and sync
+//   bridge-check fork <folder> <pw>  let the first two devices of the vault disagree about its devices
+//   bridge-check ask <home> <store> <name>
+//                                     a new device asks to join the vault in a folder; prints its code
+//   bridge-check approve <home> <pw>  a device lets in whoever asks to join its vault
+//   bridge-check serve <folder>       be a Nextcloud server on this computer until the input ends;
+//                                     prints its address (user alice, app password apppw)
 //   bridge-check scan <pid> <text>    how often a running program has the text in its memory
 
 using System.Diagnostics;
@@ -33,6 +39,28 @@ internal static class Program
             Demo.Change(installation, master, title, field, value);
             return 0;
         }
+        if (args is ["fork", var forked, var forkMaster])
+        {
+            Demo.Fork(forked, forkMaster);
+            return 0;
+        }
+        if (args is ["ask", var newHome, var newStore, var newName])
+        {
+            Demo.Ask(newHome, newStore, newName);
+            return 0;
+        }
+        if (args is ["approve", var memberHome, var memberMaster])
+        {
+            Demo.Approve(memberHome, memberMaster);
+            return 0;
+        }
+        if (args is ["serve", var files])
+        {
+            using var server = new CloudServer(files);
+            Console.WriteLine(server.Address);
+            while (Console.ReadLine() != null) { }
+            return 0;
+        }
         if (args is ["scan", var process, var text])
         {
             Console.WriteLine(Scan.Count(int.Parse(process), text));
@@ -50,6 +78,7 @@ internal static class Program
             Memory(temp);
             ManyThreads(temp);
             WriteCheck.Run(temp, Check);
+            SetupCheck.Run(temp, Check);
             // Last: the sealer stays installed until the process ends.
             Callbacks(temp);
         }
