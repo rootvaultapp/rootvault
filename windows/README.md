@@ -6,7 +6,10 @@ What it does:
 
 * **Set up.** Creates the first vault or joins one, and more vaults later. Storage: a folder, Nextcloud (login in the browser or an app password), WebDAV, S3 and SFTP, where you compare the key of the server first.
 * **Pair.** Joins through the storage or through files, with the emoji and the letters to compare on both devices.
-* **Items.** Shows, copies, adds and changes items of all types with their own fields and tags. It has the archive, the trash, the history of earlier values, filters, one-time codes and the generator.
+* **Items.** Shows, copies, adds and changes items of all types with their own fields. It has the archive, the trash, the history of earlier values, filters, one-time codes and the generator.
+* **Tags.** Chips in the color of the tag: in the list, below the title of an item, in the form and in the filter. A page of their own adds, renames, recolors and deletes them, with a palette or any other color, and shows the items of a tag.
+* **SSH keys.** Makes a key pair, encrypted with the passphrase in the form if there is one. It asks before it saves a key and a passphrase that do not fit together.
+* **Browser extension** (design.md §15). Switched on in the settings, it fills and saves logins from the open vault. You allow each browser once, after comparing a code, and can remove it again. While the terminal app serves the browsers, this one waits and takes over within about 5 seconds after that one is closed.
 * **Devices.** The list and its history, requests to approve or to reject, removing a device.
 * **Security.** Alerts, settling a fork, the master password and the unlock secret of this computer.
 * **The vault.** Its storage and the login for it, linked vaults, import, export, and removing the vault from this computer.
@@ -18,12 +21,6 @@ Not there yet; use `rootvault-tui` or `rootvault` for it:
 * pairing with a QR code. Use the storage or the files instead
 * TPM and Windows Hello
 * the tray icon, Wi-Fi sync
-
-Built, but not tried in the window yet, only underneath it (`bridge-check` and the Rust tests):
-
-* **Tags** as chips in their color, in the list, the item, the form and the filter, and a page to add, rename, color and delete them.
-* **The browser extension** (design.md §15): on and off in the settings, allowing a browser after comparing the code, and the list of allowed browsers.
-* **SSH keys:** a new key pair is encrypted with the passphrase in the form, and the app asks before it saves a key and a passphrase that do not fit together.
 
 ## Keys
 
@@ -83,6 +80,8 @@ powershell -ExecutionPolicy Bypass -File windows\ui-test-setup.ps1
 
 `bridge-check memory` prints how much memory the core and `VaultWorker` keep, with the key derivation at its normal cost. Measured on 2026-12-25: 18 MiB before the first unlock, 274 MiB at most while it runs, then 17, 12 after five minutes and 11 after 20 more locks and unlocks. Making a vault takes 1 GiB for a moment. The window is not part of this.
 
+With the window, measured on the same day: 42 MiB after the start, 57 MiB unlocked (299 MiB peak commit), 58 MiB after 5 minutes, 64 MiB after 20 locks and unlocks, 157 MiB after 100 changes of the page and 151 MiB locked after that (private bytes).
+
 `ui-test.ps1` drives the finished app through UI Automation and real key presses, with a made-up vault in a temporary folder and a second device that changes it. Four minutes of it are waiting for the idle lock (`-NoIdle` leaves that out).
 
 * `-Shots FOLDER` saves pictures of the window.
@@ -94,7 +93,7 @@ It leaves out `--uninstall` when the app is already in use in your account, and 
 
 `ui-test-setup.ps1` drives setting up, pairing, devices, security, storage, import and export, in the same way and with the same `-Shots`; `-Looks` takes each picture in dark too. It answers Windows' dialogs for files and folders as well. The browser login is left out, because it would open your browser. For its pictures it gives the temporary folder a drive letter for a moment, so that they do not show your user name. Both scripts share `ui-common.ps1`.
 
-`node tools/browser-test/run.mjs desktop` tries the browser extension with the finished app, in headless browsers with new profiles; what it needs is described at its top.
+`node tools/browser-test/run.mjs desktop` tries the browser extension with the finished app, in browsers with new profiles; what it needs is described at its top. With `ROOTVAULT_TEST_VISIBLE=1` the browsers have windows, and it prints what is in front before and after "Unlock" in the extension: the app came to the front in both Firefox and Chrome.
 
 ## Layout
 
