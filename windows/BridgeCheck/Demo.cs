@@ -26,6 +26,8 @@ internal static class Demo
         }
         Vault(engine, folder, "Travel", password);
         Item(engine, "login", "Hotel", [], ("username", "alice"), ("password", "room 12"));
+        // The vault used last, which opens after unlocking.
+        engine.OpenVault(engine.Vaults().Single(v => v.Name == "Personal").LocalId);
         engine.Lock();
         Console.WriteLine(home);
     }

@@ -115,6 +115,7 @@ internal static class Program
             ManyThreads(temp);
             WriteCheck.Run(temp, Check);
             SetupCheck.Run(temp, Check);
+            HelloCheck.Run(temp, Check);
             // Last: the sealer stays installed until the process ends.
             Callbacks(temp);
         }

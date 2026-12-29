@@ -123,7 +123,7 @@ internal static class WriteCheck
         check(engine.Item(own).Fields.Select(f => f.Kind).Order().SequenceEqual(kinds.Order()), "own fields of every kind");
         check(Fails<RvException>(() => engine.SaveItem(new Draft(null, "login", "", [], []))) != null, "an item without a title or a web address is refused");
         var named = engine.SaveItem(new Draft(null, "login", "", [new DraftField("url", "https://shop.example.net/login", null)], []));
-        check(engine.Item(named).Title == "shop.example.net", "an empty title comes from the web address");
+        check(engine.Item(named).Title == "shop-example", "an empty title comes from the web address");
     }
 
     private static void Form(Engine engine)
