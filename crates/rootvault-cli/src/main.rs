@@ -778,7 +778,11 @@ fn run(cli: Cli) -> Result<()> {
                     return Ok(());
                 }
                 app.set_tpm(current.as_bytes(), tpm)?;
-                println!("{}", if tpm { "The keystore is now bound to this device's TPM." } else { "The keystore is no longer bound to the TPM." });
+                if tpm {
+                    println!("The keystore is now bound to this device's TPM.\n{}", tpm::WAY_BACK);
+                } else {
+                    println!("The keystore is no longer bound to the TPM.");
+                }
                 return Ok(());
             }
             if master {
@@ -829,7 +833,9 @@ fn setup() -> Result<()> {
             Access::Ready => {
                 println!(
                     "This device has a TPM. Bound to it, the keystore file is useless on another machine,\n\
-                     and the TPM blocks repeated wrong unlock secrets (dictionary-attack lockout)."
+                     and the TPM blocks repeated wrong unlock secrets (dictionary-attack lockout).\n\
+                     {}",
+                    tpm::WAY_BACK
                 );
                 use_tpm = term::confirm("Bind the keystore to the TPM?")?;
                 home.update_settings(|s| s.tpm_bind_asked = true)?;
@@ -1944,7 +1950,6 @@ fn status(app: &App, s: &Session) -> Result<()> {
             Access::Ready => "not bound (a TPM is available: rootvault unlock --tpm)".into(),
             Access::NoPermission { group, .. } => format!("not bound (a TPM exists; join the group {group:?} to use it)"),
             Access::NotBuilt => "not bound (this build has no TPM support)".into(),
-            Access::Absent if cfg!(windows) => "not bound (Rootvault cannot use the TPM on Windows yet)".into(),
             Access::Absent => "not bound (no TPM on this device)".into(),
             Access::Error(e) => format!("not bound (TPM error: {e})"),
         }

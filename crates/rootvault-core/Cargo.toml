@@ -49,6 +49,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_Diagnostics_Debug",
@@ -58,6 +59,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Pipes",
     "Win32_System_Registry",
     "Win32_System_Threading",
+    "Win32_System_TpmBaseServices",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
@@ -66,7 +68,7 @@ default = []
 # Read QR codes from camera frames and picture files.
 qr = ["dep:image", "dep:rxing"]
 # TPM 2.0 keystore binding; needs the tpm2-tss system libraries (libtss2-esys, -tctildr).
-# Has an effect on Linux only.
+# Has an effect on Linux only: on Windows the TPM needs no library and is always built in.
 tpm = ["dep:tss-esapi"]
 
 [dev-dependencies]

@@ -16,6 +16,9 @@ use crate::crypto::Key;
 use crate::encoding::b64_bytes;
 use crate::error::Result;
 
+/// What a user who binds the keystore has to know.
+pub const WAY_BACK: &str = "If the TPM breaks or is cleared, only pairing this device again from another one, or a paper backup, brings the vaults back.";
+
 /// The kernel's TPM resource manager device.
 pub const DEVICE: &str = "/dev/tpmrm0";
 
@@ -29,7 +32,7 @@ pub struct TpmBlob {
     pub public: Vec<u8>,
 }
 
-/// Seals and unseals 32-byte secrets. Implemented by the TPM device (feature `tpm`) and by
+/// Seals and unseals 32-byte secrets. Implemented by the TPM (on Linux with the feature `tpm`) and by
 /// a software stand-in in tests. `Send`, so an [`crate::App`] can live on a worker thread
 /// (the desktop app keeps every slow call off its UI thread).
 pub trait Sealer: Send {
@@ -41,7 +44,7 @@ pub trait Sealer: Send {
 /// Whether this process can use the TPM.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Access {
-    /// No TPM resource manager device.
+    /// This device has no TPM 2.0.
     Absent,
     /// The device is usable.
     Ready,
@@ -70,16 +73,15 @@ fn safe_name(s: &str) -> bool {
     !s.is_empty() && !s.starts_with('-') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
 }
 
-/// Check whether the TPM can be used by this process. Windows has no such device file; its
-/// TPM is not supported yet.
+/// Check whether the TPM can be used by this process.
 pub fn probe() -> Access {
     #[cfg(unix)]
     {
         probe_device(Path::new(DEVICE))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        Access::Absent
+        windows::probe()
     }
 }
 
@@ -158,7 +160,6 @@ pub fn run_command(cmd: &[String]) -> Result<bool> {
     Ok(Command::new(prog).args(args).status()?.success())
 }
 
-/// Open the TPM device.
 /// Opens the platform's sealer. Set once at startup by apps whose hardware sealer is not
 /// the TPM (the Android Keystore, design.md §14); [`open_device`] then uses it.
 pub type SealerFactory = Box<dyn Fn() -> Result<Box<dyn Sealer>> + Send + Sync>;
@@ -184,11 +185,18 @@ pub fn open_device() -> Result<Box<dyn Sealer>> {
     {
         Ok(Box::new(device::Device::open()?))
     }
-    #[cfg(not(all(feature = "tpm", target_os = "linux")))]
+    #[cfg(windows)]
+    {
+        Ok(Box::new(windows::Platform))
+    }
+    #[cfg(not(any(windows, all(feature = "tpm", target_os = "linux"))))]
     {
         Err(crate::error::Error::Tpm("this build of Rootvault has no TPM support (cargo feature `tpm`)".into()))
     }
 }
+
+#[cfg(windows)]
+mod windows;
 
 #[cfg(all(feature = "tpm", target_os = "linux"))]
 mod device {

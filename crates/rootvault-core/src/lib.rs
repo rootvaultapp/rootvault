@@ -21,6 +21,8 @@ pub mod harden;
 pub mod hlc;
 pub mod keystore;
 pub mod model;
+#[cfg(windows)]
+mod ncrypt;
 pub mod ops;
 pub mod pairing;
 pub mod paper;

@@ -8,7 +8,7 @@ use ratatui::{
     text::{Line, Span, Text},
 };
 use rootvault_core::Error;
-use rootvault_core::tpm::Access;
+use rootvault_core::tpm::{self, Access};
 use rootvault_core::vault::UnlockLink;
 use zeroize::Zeroizing;
 
@@ -142,6 +142,10 @@ impl Tui {
                     .yellow(),
             ));
         }
+        if !bound && self.tpm == Access::Ready {
+            lines.push(Line::from(""));
+            lines.push(Line::from(format!("Bound to the TPM, the keystore file is useless elsewhere and wrong guesses are throttled. {}", tpm::WAY_BACK).dim()));
+        }
         if !bound {
             lines.push(Line::from(""));
             lines.push(Line::from(
@@ -179,7 +183,6 @@ impl Tui {
 pub(super) fn tpm_text(a: &Access) -> String {
     match a {
         Access::Ready => "a TPM is available".into(),
-        Access::Absent if cfg!(windows) => "Rootvault cannot use the TPM on Windows yet".into(),
         Access::Absent => "this device has no TPM".into(),
         Access::NotBuilt => "this build has no TPM support".into(),
         Access::NoPermission { group, listed: true, .. } => format!("you are in the group {group:?}; log out and in again to use the TPM"),

@@ -225,7 +225,7 @@ impl Launcher {
         ));
         if setup {
             intro.push(Line::from(match &access {
-                Access::Ready => "This device has a TPM: bound to it, the keystore file is useless elsewhere and wrong guesses are throttled.".to_string(),
+                Access::Ready => format!("This device has a TPM: bound to it, the keystore file is useless elsewhere and wrong guesses are throttled. {}", tpm::WAY_BACK),
                 Access::NoPermission { group, listed: true, .. } => format!("This device has a TPM. You are in the group {group:?}; log out and in again to use it."),
                 Access::NoPermission { .. } => "This device has a TPM, but this user may not use it yet.".to_string(),
                 Access::NotBuilt => "This device has a TPM, but this build has no TPM support.".to_string(),

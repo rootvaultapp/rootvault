@@ -190,9 +190,11 @@ impl TpmOffer {
                  but this user may not use it yet: that needs membership in the group that owns {}.",
                 tpm::DEVICE
             ),
-            TpmOffer::Bind => "The TPM of this device is usable now. Bound to it, the keystore file is useless on\n\
-                 another machine, and the TPM blocks repeated wrong unlock secrets."
-                .into(),
+            TpmOffer::Bind => format!(
+                "The TPM of this device is usable now. Bound to it, the keystore file is useless on\n\
+                 another machine, and the TPM blocks repeated wrong unlock secrets.\n{}",
+                tpm::WAY_BACK
+            ),
         }
     }
 

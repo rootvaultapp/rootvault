@@ -2506,7 +2506,7 @@ mod tests {
         if std::env::var_os("RV_PRINT").is_some() {
             eprintln!("{pop}");
         }
-        let no_tpm = if cfg!(windows) { "cannot use the TPM on Windows yet" } else { "this device has no TPM" };
+        let no_tpm = "this device has no TPM";
         assert!(pop.contains("a separate unlock secret") && pop.contains(no_tpm), "{pop}");
         assert!(pop.contains("> Bind the keystore to the TPM") && pop.contains("↑/↓ select"), "{pop}");
         // The selection stops at both ends.
@@ -2579,10 +2579,14 @@ mod tests {
         t.inst.verify_unlock_secret(b"pw3").unwrap();
     }
 
-    /// Needs a real TPM: `echo 'cargo test -p rootvault-tui -- --ignored tpm_' | newgrp tss`
+    /// Needs a real TPM (on Windows also `ROOTVAULT_TEST_TPM=1`):
+    /// `echo 'cargo test -p rootvault-tui -- --ignored tpm_' | newgrp tss`
     #[test]
     #[ignore]
     fn tpm_toggle_in_security_popup() {
+        if cfg!(windows) && std::env::var_os("ROOTVAULT_TEST_TPM").is_none() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let mut inst = Installation::setup(&Home::new(dir.path().join("home")), b"u", KdfProfile::insecure_test()).unwrap();
         let s = inst.create_vault(&dir.path().join("store"), "Personal", "Laptop", b"pw").unwrap();
