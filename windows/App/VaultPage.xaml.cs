@@ -49,6 +49,7 @@ internal sealed partial class VaultPage : UserControl, IPage
     private bool filling;
     private bool opening;
     private bool asked; // The user waits for this sync.
+    private bool jumping; // Another page chose the item.
 
     internal string VaultName => sync.View.Name;
 
@@ -80,6 +81,11 @@ internal sealed partial class VaultPage : UserControl, IPage
             if (Layer.Content == null) Search.Focus(FocusState.Programmatic);
             await Find();
             await Renew();
+            if (!jumping) return;
+            jumping = false;
+            if (Items.SelectedItem is not { } row) return;
+            Items.ScrollIntoView(row);
+            FocusItem();
         };
         Unloaded += (_, _) => HideSecrets();
     }
@@ -288,6 +294,16 @@ internal sealed partial class VaultPage : UserControl, IPage
     {
         Search.Text = "";
         filter = Active with { Archived = true, Tags = [id] };
+    }
+
+    /// <summary>One item, for the pages that lead to it. The page goes on screen right after this.</summary>
+    internal void ShowItem(string id, bool archived)
+    {
+        ClearItem();
+        (shown, mark, jumping) = (id, null, true);
+        Message.IsOpen = false;
+        Search.Text = "";
+        filter = Active with { Archived = archived };
     }
 
     private Task SetFilter(ItemFilterSpec changed)
