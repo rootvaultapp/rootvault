@@ -45,6 +45,9 @@ public static IntPtr FileNameBox(IntPtr dialog) {
 }
 [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")] static extern IntPtr ReadInto(IntPtr window, uint message, IntPtr size, System.Text.StringBuilder text);
 public static string TextOf(IntPtr box) { System.Text.StringBuilder text = new System.Text.StringBuilder(1024); ReadInto(box, 0xD, (IntPtr)1024, text); return text.ToString(); }
+[StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size; public uint Time; }
+[DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
+public static uint InputTime() { LastInput i = new LastInput(); i.Size = 8; GetLastInputInfo(ref i); return i.Time; }
 public struct Rect { public int Left, Top, Right, Bottom; }
 [StructLayout(LayoutKind.Sequential)] struct HighContrast { public int Size; public uint Flags; public IntPtr Scheme; }
 public static bool Contrast(bool? on) {
@@ -64,6 +67,31 @@ public static string ReadText() {
 }
 '@
 [void][Test.Win]::SetProcessDPIAware()
+
+# Somebody who comes back to the computer goes first: the test ends and closes its windows. Input
+# is noticed by its time alone, never what it was. The test's own is left out; Windows may count a
+# single event for something else the test does, a person makes many.
+$ownInput = [Test.Win]::InputTime()
+$otherInput = @()
+$ending = $false # Cleaning up is not interrupted.
+$leave = 'Somebody uses the computer; the test stops.'
+function Set-OwnInput { Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds 40; $script:ownInput = [Test.Win]::InputTime() }
+function Assert-Alone {
+    $now = [Test.Win]::InputTime()
+    if ($script:ending -or $now -eq $script:ownInput) { return }
+    $script:ownInput = $now
+    $script:otherInput = @($script:otherInput | Where-Object { [Math]::Abs([long]$now - $_) -lt 3000 }) + $now
+    if ($script:otherInput.Count -ge 4) { throw $leave }
+}
+# In place of the command of the same name: looks for a person meanwhile.
+function Start-Sleep([double]$Seconds, [int]$Milliseconds) {
+    $rest = [Diagnostics.Stopwatch]::StartNew()
+    $all = $Seconds * 1000 + $Milliseconds
+    do {
+        Assert-Alone
+        Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds ([int][Math]::Max(0, [Math]::Min(100, $all - $rest.Elapsed.TotalMilliseconds)))
+    } while ($rest.Elapsed.TotalMilliseconds -lt $all)
+}
 
 $failures = 0
 function Check([bool]$Ok, [string]$What) {
@@ -123,6 +151,7 @@ function Search-Items([string]$Text) {
 function Send-Keys([string]$Keys) {
     if ([Test.Win]::GetForegroundWindow() -ne $window) { throw "the app is not in front" }
     [System.Windows.Forms.SendKeys]::SendWait($Keys)
+    Set-OwnInput
 }
 # A text box by its name, for the fields of a form.
 function Find-Box([string]$Name) {
@@ -202,8 +231,9 @@ function Use-Mouse([scriptblock]$Do) {
     try {
         if ([Test.Win]::GetAncestor([Test.Win]::WindowFromPoint($spot), 2) -ne $window) { throw 'something else is over the app' }
         & $Do
+        Set-OwnInput
         Start-Sleep -Milliseconds 200
-    } finally { [System.Windows.Forms.Cursor]::Position = $before }
+    } finally { [System.Windows.Forms.Cursor]::Position = $before; Set-OwnInput }
 }
 function Test-Locked { [bool]((Find-Id 'UnlockButton') -and -not (Find-Id 'Items')) }
 function Save-Shot([string]$Name) {
@@ -244,13 +274,13 @@ function Get-Tags([string]$Part) {
 # there, nor take away one that is registered.
 $hostKeys = 'Mozilla', 'Google\Chrome', 'Chromium', 'Microsoft\Edge' | ForEach-Object { "HKCU:\Software\$_\NativeMessagingHosts\io.github.rootvaultapp.rootvault" }
 $hostFiles = Join-Path $env:LOCALAPPDATA 'rootvault\native-messaging'
-function Assert-NoHost {
-    if (@($hostKeys | Where-Object { Test-Path $_ }).Count -or (Test-Path $hostFiles)) {
-        throw 'The browser extension is registered for this user. Switch it off in Rootvault while the test runs.'
-    }
+# Somebody uses the browser extension here: its registration stays, and the test does without.
+$hostInUse = @($hostKeys | Where-Object { Test-Path $_ }).Count -or (Test-Path $hostFiles)
+function Save-Host {
     $script:hostParents = @($hostKeys | ForEach-Object { Split-Path $_; Split-Path (Split-Path $_) } | Where-Object { -not (Test-Path $_) })
 }
 function Remove-Host {
+    if ($hostInUse) { return }
     $hostKeys | Where-Object { Test-Path $_ } | Remove-Item
     # What the registration made on the way, unless something else is in it by now.
     $script:hostParents | Where-Object { (Test-Path $_) -and -not (Get-ChildItem $_) -and -not (Get-Item $_).Property } | Remove-Item

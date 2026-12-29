@@ -106,12 +106,14 @@ $password = 'kettle orbit ' + [char]0xE4 + [char]0xDF + ' velvet moss'
 $theme = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
 $light = $null
 $process = $null
+$stopped = $false
 $server = $null
 $drive = $null
 $oldHome = $env:ROOTVAULT_HOME
 if ($Shots) {
     New-Item -ItemType Directory -Force $Shots | Out-Null
     [Test.Win]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); [Test.Win]::mouse_event(1, -1, 0, 0, [IntPtr]::Zero)
+    Set-OwnInput
     [void][Test.Win]::SetThreadExecutionState([uint32]2147483650)
     Start-Sleep -Seconds 3
 }
@@ -502,6 +504,8 @@ try {
     Check ((Wait-For { Find-Id 'NewButton' } 'the list').Current.IsEnabled) 'and the vault can be changed again'
     Check (Close-App) 'the app closes'
 } catch {
+    $ending = $true
+    if ($_.Exception.Message -eq $leave) { $stopped = $true }
     $failures++
     Write-Host "  FAIL $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
     Write-Host "       $($_.ScriptStackTrace -replace "`r?`n", ' | ')"
@@ -510,6 +514,7 @@ try {
         try { Save-Shot 'failure' } catch { }
     }
 } finally {
+    $ending = $true
     $env:ROOTVAULT_HOME = $oldHome
     if ($null -ne $light) { Set-ItemProperty $theme AppsUseLightTheme $before; Send-ThemeChange }
     if ($process -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
@@ -517,5 +522,6 @@ try {
     if ($drive) { & subst.exe $drive /d; $temp = $real }
     Remove-Item -Recurse -Force $temp -ErrorAction SilentlyContinue
 }
+if ($stopped) { Write-Host $leave; exit 3 }
 if ($failures) { Write-Host "$failures check(s) failed"; exit 1 }
 Write-Host 'all checks passed'

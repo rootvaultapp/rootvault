@@ -83,7 +83,7 @@ powershell -ExecutionPolicy Bypass -File windows\ui-test-setup.ps1
 
 With the window, measured on the same day: 42 MiB after the start, 57 MiB unlocked (299 MiB peak commit), 58 MiB after 5 minutes, 64 MiB after 20 locks and unlocks, 157 MiB after 100 changes of the page and 151 MiB locked after that (private bytes).
 
-`ui-test.ps1` drives the finished app through UI Automation and real key presses, with a made-up vault in a temporary folder and a second device that changes it. Four minutes of it are waiting for the idle lock (`-NoIdle` leaves that out).
+`ui-test.ps1` drives the finished app through UI Automation and real key presses, with a made-up vault in a temporary folder and a second device that changes it. Four minutes of it are waiting for the idle lock (`-NoIdle` leaves that out). Both scripts stop and close their windows when somebody uses the mouse or the keyboard. If the browser extension is registered in your account, its part is left out and the registration stays.
 
 * `-Shots FOLDER` saves pictures of the window.
 * `-ClipboardText TEXT`: the clipboard part is skipped when something is in the clipboard. With this, it runs if that is exactly this text, and replaces it.
