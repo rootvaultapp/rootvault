@@ -34,13 +34,13 @@ internal sealed partial class VaultPicker : UserControl, IPage
     private bool gone;
 
     /// <param name="open">The vault that is open now; opening it again only shows it.</param>
-    /// <param name="only">Open the vault right away when there is just one.</param>
+    /// <param name="failed">The notice is about something that did not work.</param>
     /// <param name="removed">Gets the local id of a vault that is not on this computer any more.</param>
-    internal VaultPicker(VaultWorker worker, Dialogs dialogs, string? open, bool only, string? notice, Action<Opened> opened, Action<string> removed, Action add)
+    internal VaultPicker(VaultWorker worker, Dialogs dialogs, string? open, string? notice, bool failed, Action<Opened> opened, Action<string> removed, Action add)
     {
         (this.worker, this.dialogs, this.open, this.opened, this.removed, this.add) = (worker, dialogs, open, opened, removed, add);
         InitializeComponent();
-        if (notice != null) Show(InfoBarSeverity.Success, notice);
+        if (notice != null) Show(failed ? InfoBarSeverity.Error : InfoBarSeverity.Success, notice);
         Loaded += async (_, _) =>
         {
             // Read anew each time: joining, linking and removing change the list.
@@ -49,7 +49,6 @@ internal sealed partial class VaultPicker : UserControl, IPage
             // An empty list takes no focus, and a filled one only once its rows are there.
             List.UpdateLayout();
             (vaults.Length > 0 ? (Control)List : AddButton).Focus(FocusState.Programmatic);
-            if (vaults is [{ Status: VaultStatus.Active, Error: null } vault] && only) await Open(vault.LocalId);
         };
     }
 

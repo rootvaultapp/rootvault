@@ -15,10 +15,11 @@ public static partial class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        // For the uninstaller: remove what the app leaves in the user's registry.
+        // For the uninstaller: remove what the app leaves in the user's registry, and its key at Windows Hello.
         if (args is ["--uninstall"])
         {
             Bridge.UnregisterBrowsers(Bridge.DesktopHome());
+            Bridge.HelloForget(Bridge.DesktopHome());
             return Bridge.RemoveRegistryEntries() ? 0 : 1;
         }
         Bridge.HardenProcess();

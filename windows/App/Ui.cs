@@ -102,3 +102,11 @@ internal static class Naming
         return element;
     }
 }
+
+/// <summary>What the user has to know about the two ways to protect and open this computer.</summary>
+internal static class Protection
+{
+    public const string Tpm = "The TPM is a chip of this computer. Bound to it, a copy of Rootvault's data is useless on another computer, and the chip blocks trying one unlock secret after another. What you unlock with stays the same.";
+    public const string WayBack = "If the TPM breaks or is cleared, this computer cannot open its vaults any more. Then pair it again from another device, or use a paper backup.";
+    public const string Hello = "The Windows PIN, your face or your finger then opens Rootvault on this computer. Anyone who knows the Windows PIN can open it too.";
+}

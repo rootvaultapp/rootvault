@@ -12,12 +12,16 @@ internal sealed partial class SecurityPage : Sheet
     /// <summary>One card for each way to unlock or protect this computer.</summary>
     private readonly StackPanel unlocking = Ui.Column(4);
     private readonly Button changeMaster;
+    private readonly HelloUnlock hello;
+    private readonly Action<bool> helloAsked;
+    private bool bound;
     private string shown = "";
     private int load;
 
-    internal SecurityPage(VaultWorker worker, VaultSync sync, Dialogs dialogs) : base(worker, dialogs, "Security")
+    /// <param name="helloAsked">Whether to keep quiet about Windows Hello from now on.</param>
+    internal SecurityPage(VaultWorker worker, VaultSync sync, Dialogs dialogs, HelloUnlock hello, Action<bool> helloAsked) : base(worker, dialogs, "Security")
     {
-        this.sync = sync;
+        (this.sync, this.hello, this.helloAsked) = (sync, hello, helloAsked);
         changeMaster = Ui.Button("ChangeMaster", "Change…", ChangeMaster, spoken: "Change the master password");
         Body.Children.Add(Ui.Section("Security alerts"));
         Body.Children.Add(alerts);
@@ -41,14 +45,20 @@ internal sealed partial class SecurityPage : Sheet
     {
         var current = ++load;
         var view = sync.View;
-        if (await Try(engine => Tuple.Create(engine.UnlockInfo(), engine.UnlocksWithThisVault(), engine.UnlockIsMaster(), view.Alerts.Any(a => a.Kind == AlertKind.Fork) ? engine.Fork() : null)) is not { } known || current != load) return;
-        var (info, here, master, fork) = known;
-        var now = $"{view.ReadOnly} {info} {here} {master} {string.Join(' ', view.Alerts.Select(a => a.Id))} {fork?.Height} {string.Join(' ', (fork?.Branches ?? []).Select(b => b.Blocks))}";
+        if (await Try(engine => Tuple.Create(engine.UnlockInfo(), engine.UnlocksWithThisVault(), engine.UnlockIsMaster(), view.Alerts.Any(a => a.Kind == AlertKind.Fork) ? engine.Fork() : null, engine.IsTpmBound())) is not { } known) return;
+        var (info, here, master, fork, tpmBound) = known;
+        var access = await Task.Run(Bridge.TpmAccess);
+        await hello.Refresh();
+        var set = await hello.IsSetUp();
+        if (Gone || current != load) return;
+        bound = tpmBound;
+        var now = $"{view.ReadOnly} {info} {here} {master} {string.Join(' ', view.Alerts.Select(a => a.Id))} {fork?.Height} {string.Join(' ', (fork?.Branches ?? []).Select(b => b.Blocks))} {bound} {access} {hello.Ready} {set}";
         if (now == shown) return;
         shown = now;
         changeMaster.IsEnabled = !view.ReadOnly;
         ShowAlerts(view, fork);
         ShowUnlocking(info, here, master, view);
+        ShowProtection(access, set);
     }
 
     // ---- alerts
@@ -154,7 +164,7 @@ internal sealed partial class SecurityPage : Sheet
 
     private void ChangeUnlock() => Change(
         SecurityChange.NewUnlock, "Change the unlock secret", "It unlocks Rootvault on this computer only. The master password stays the same.",
-        ["What unlocks Rootvault now", "New unlock secret", "Repeat the new unlock secret"], "The unlock secret is changed.", Passwords.HomeCopy);
+        ["What unlocks Rootvault now", "New unlock secret", "Repeat the new unlock secret"], "The unlock secret is changed.", bound ? "" : Passwords.HomeCopy);
 
     private void LinkMaster() => Change(
         SecurityChange.LinkMaster, "Unlock with the master password", $"Rootvault on this computer then unlocks with the master password of “{sync.View.Name}”.",
@@ -167,14 +177,68 @@ internal sealed partial class SecurityPage : Sheet
     private async void Change(SecurityChange what, string title, string text, string[] labels, string success, string target)
     {
         var renewed = labels.Length > 1;
+        var had = hello.Ready;
         var message = "";
         var done = await Dialogs.AskSecrets(title, text, labels, "Change",
             values => Attempt(engine => message = engine.ChangeSecurity(what, values[0], renewed ? values[1] : "", renewed ? values[2] : "")),
             rated: renewed ? 1 : -1, target: target);
         if (!done || Gone) return;
-        Tell(success.Length > 0 ? success : message);
+        await Changed(had, success.Length > 0 ? success : message);
+        sync.Start();
+    }
+
+    /// <summary>A new key of the keystore turns Windows Hello off.</summary>
+    private async Task Changed(bool had, string text)
+    {
         shown = "";
         await Load();
-        sync.Start();
+        Tell(had && !hello.Ready ? $"{text} Windows Hello is off now, because it knew only the old key; turn it on again if you want." : text);
+    }
+
+    // ---- TPM and Windows Hello
+
+    private void ShowProtection(TpmAccess access, bool helloSet)
+    {
+        var tpm = bound ? Ui.Card("Bound to this computer's TPM", $"A copy of Rootvault's data is useless on another computer, and the TPM blocks trying one unlock secret after another. {Protection.WayBack}", Ui.Button("ReleaseTpm", "Release…", () => SetTpm(false), spoken: "Release Rootvault from the TPM"))
+            : access switch
+            {
+                TpmAccess.Ready => Ui.Card("Not bound to this computer's TPM", $"{Protection.Tpm} {Protection.WayBack}", Ui.Button("BindTpm", "Bind…", () => SetTpm(true), spoken: "Bind Rootvault to the TPM")),
+                TpmAccess.Failed x => Ui.Card("The TPM of this computer does not work", $"{x.Msg}. The unlock secret alone protects Rootvault's data here."),
+                _ => Ui.Card("No TPM", "This computer has no TPM 2.0. The unlock secret alone protects Rootvault's data here."),
+            };
+        unlocking.Children.Add(tpm);
+        var toggle = new ToggleSwitch { Name = "UseHello", IsOn = hello.Ready, IsEnabled = helloSet || hello.Ready, MinWidth = 0 }.Named("Unlock with Windows Hello");
+        toggle.Toggled += (_, _) => SetHello(toggle);
+        unlocking.Children.Add(Ui.Card("Unlock with Windows Hello", helloSet ? Protection.Hello
+            : "Windows Hello is not set up. Add a PIN in Windows' settings, under Accounts → Sign-in options, and come back here.", toggle));
+    }
+
+    private async void SetTpm(bool bind)
+    {
+        var had = hello.Ready;
+        var done = await Dialogs.AskSecrets(
+            bind ? "Bind Rootvault to the TPM" : "Release Rootvault from the TPM",
+            bind ? Protection.WayBack : "Then the unlock secret alone protects Rootvault's data on this computer. Do this before the computer gets another TPM or mainboard.",
+            ["What unlocks Rootvault now"], bind ? "Bind" : "Release",
+            values => Attempt(engine => engine.SetTpm(bind, values[0])));
+        if (done && !Gone) await Changed(had, bind ? "Rootvault is bound to this computer's TPM." : "Rootvault is not bound to the TPM any more.");
+    }
+
+    private async void SetHello(ToggleSwitch toggle)
+    {
+        var on = toggle.IsOn;
+        if (on == hello.Ready) return; // Put back below.
+        toggle.IsEnabled = false;
+        Quiet();
+        string? problem = null;
+        if (on) problem = await hello.On();
+        else await hello.Off();
+        // Off by hand: do not offer it. On: offer it again when it stops working one day.
+        if (problem == null) helloAsked(!on);
+        if (Gone) return;
+        toggle.IsOn = hello.Ready;
+        toggle.IsEnabled = true;
+        if (problem == null) Tell(on ? "Windows Hello unlocks Rootvault now." : "Windows Hello does not unlock Rootvault any more.");
+        else if (problem.Length > 0) Fail(problem);
     }
 }

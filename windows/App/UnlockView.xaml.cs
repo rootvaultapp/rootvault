@@ -9,19 +9,22 @@ namespace Rootvault.App;
 internal sealed partial class UnlockView : UserControl, IPage
 {
     private readonly VaultWorker worker;
-    private readonly Action unlocked;
-    private bool busy;
+    private readonly Action<Start> unlocked;
+    private bool busy, waiting;
 
-    internal UnlockView(VaultWorker worker, Action unlocked, string? notice)
+    /// <param name="hello">Ask Windows Hello; true when the user pressed the button for it.</param>
+    internal UnlockView(VaultWorker worker, Action<Start> unlocked, Action<bool> hello, string? notice)
     {
         this.worker = worker;
         this.unlocked = unlocked;
         InitializeComponent();
+        HelloButton.Click += (_, _) => hello(true);
         if (notice != null) Show(InfoBarSeverity.Warning, notice);
         Password.Header = "Unlock secret";
         Loaded += async (_, _) =>
         {
             Password.Focus(FocusState.Programmatic);
+            hello(false);
             try
             {
                 if (await worker.Run(e => e.UnlockIsMaster())) Password.Header = "Master password";
@@ -39,6 +42,29 @@ internal sealed partial class UnlockView : UserControl, IPage
     {
         Password.Password = "";
         SetBusy(false);
+    }
+
+    /// <summary>Windows Hello may ask now: nobody is unlocking or typing.</summary>
+    internal bool MayAsk(bool pressed) => !busy && (pressed || !HasPassword());
+
+    internal void ShowHello(bool ready, string? problem)
+    {
+        HelloButton.Visibility = Ui.Shown(ready);
+        if (problem == null || (Message.IsOpen && Message.Message.Contains(problem, StringComparison.Ordinal))) return;
+        // The reason for a lock stays readable.
+        Show(InfoBarSeverity.Warning, Message.IsOpen ? $"{Message.Message}\n{problem}" : problem);
+    }
+
+    /// <summary>
+    /// The user answers Windows, or the answer unlocks. The box works all the same: Windows keeps
+    /// the window from being used while it asks, and if it ever does not, nobody is stuck.
+    /// </summary>
+    internal void WaitForHello(bool on)
+    {
+        waiting = on;
+        if (on) Message.IsOpen = false;
+        ShowState();
+        if (!on) Password.Focus(FocusState.Programmatic);
     }
 
     private void OnPasswordChanged(object sender, RoutedEventArgs e) => UnlockButton.IsEnabled = !busy && HasPassword();
@@ -67,11 +93,10 @@ internal sealed partial class UnlockView : UserControl, IPage
         SetBusy(true);
         try
         {
-            var job = Start(Password.Password);
+            var job = Unlock(Password.Password);
             // The box must not keep the password while the key derivation runs.
             Password.Password = "";
-            await job;
-            unlocked();
+            unlocked(await job);
         }
         catch (OperationCanceledException)
         {
@@ -85,14 +110,14 @@ internal sealed partial class UnlockView : UserControl, IPage
         }
     }
 
-    private async Task Start(string password)
+    private async Task<Start> Unlock(string password)
     {
         try
         {
-            await worker.Run(engine =>
+            return await worker.Run(engine =>
             {
                 engine.Unlock(password);
-                return true;
+                return Start.Now(engine);
             });
         }
         finally
@@ -104,10 +129,16 @@ internal sealed partial class UnlockView : UserControl, IPage
     private void SetBusy(bool on)
     {
         busy = on;
+        ShowState();
+    }
+
+    private void ShowState()
+    {
         // The button stays enabled for the keyboard focus only when there is something to do.
-        Password.IsEnabled = !on;
-        UnlockButton.IsEnabled = !on && HasPassword();
-        Progress.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        Password.IsEnabled = !busy;
+        UnlockButton.IsEnabled = !busy && HasPassword();
+        HelloButton.IsEnabled = !busy && !waiting;
+        Progress.Visibility = Ui.Shown(busy || waiting);
     }
 
     private void Show(InfoBarSeverity severity, string text)

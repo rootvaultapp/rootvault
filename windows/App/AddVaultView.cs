@@ -27,6 +27,8 @@ internal sealed partial class AddVaultView : Sheet
     private readonly RadioButtons unlock = new() { Name = "UnlockWith", Header = "Unlock Rootvault on this computer with" };
     private readonly PasswordBox secret1 = new() { Name = "UnlockSecret", Header = "Unlock secret" };
     private readonly PasswordBox secret2 = new() { Name = "UnlockSecretRepeat", Header = "Repeat the unlock secret" };
+    private readonly CheckBox tpm = new() { Name = "UseTpm", Content = "Bind Rootvault to this computer's TPM (recommended)", IsChecked = true };
+    private readonly StackPanel protection;
     private readonly Button go, cancel;
     private readonly StackPanel form;
     private int attempt; // Another number means the user stopped waiting for a check.
@@ -49,6 +51,8 @@ internal sealed partial class AddVaultView : Sheet
         unlock.Items.Add("A separate unlock secret");
         secrets = Ui.Column(12, secret1, secretRating, secret2);
         master = Ui.Column(12, Ui.Section("Master password"), masterNote, master1, masterRating, master2);
+        protection = Ui.Column(4, tpm, Ui.Note($"{Protection.Tpm} {Protection.WayBack}"));
+        protection.Visibility = Visibility.Collapsed;
         go = Ui.Button("Go", "", Submit, accent: true);
         cancel = Ui.Button("CancelButton", "Cancel", () =>
         {
@@ -64,6 +68,7 @@ internal sealed partial class AddVaultView : Sheet
             form.Children.Add(Ui.Note("With the master password there is one secret to remember. A separate one keeps the master password off this computer's daily use: someone who learns it here can read the vault, but cannot approve new devices."));
             form.Children.Add(unlock);
             form.Children.Add(secrets);
+            form.Children.Add(protection);
         }
         Body.Children.Add(form);
         var buttons = Ui.Row(go, cancel);
@@ -71,7 +76,8 @@ internal sealed partial class AddVaultView : Sheet
         Body.Children.Add(buttons);
 
         master1.PasswordChanged += (_, _) => masterRating.Text = Current == Way.Create ? Passwords.Describe(master1) : "";
-        secret1.PasswordChanged += (_, _) => secretRating.Text = Passwords.Describe(secret1);
+        secret1.PasswordChanged += (_, _) => RateSecret();
+        tpm.Click += (_, _) => RateSecret();
         way.SelectionChanged += (_, _) =>
         {
             QuietError();
@@ -82,11 +88,20 @@ internal sealed partial class AddVaultView : Sheet
         way.SelectedIndex = unlock.SelectedIndex = 0;
         ShowParts();
         if (notice != null) Tell(notice, InfoBarSeverity.Warning);
-        Loaded += (_, _) => way.Focus(FocusState.Programmatic);
+        Loaded += async (_, _) =>
+        {
+            way.Focus(FocusState.Programmatic);
+            // Without a usable TPM there is nothing to choose; the page “Security” says why.
+            if (first) protection.Visibility = Ui.Shown(await Task.Run(Bridge.TpmAccess) is TpmAccess.Ready);
+        };
     }
 
     private Way Current => (Way)Math.Max(0, way.SelectedIndex);
     private bool UsesMaster => unlock.SelectedIndex != 1;
+    private bool HasTpm => protection.Visibility == Visibility.Visible;
+    private bool UsesTpm => HasTpm && tpm.IsChecked == true;
+
+    private void RateSecret() => secretRating.Text = Passwords.Describe(secret1, limited: UsesTpm);
 
     public override bool IsDirty => writing || (store.IsDirty || new[] { master1, master2, secret1, secret2 }.Any(StoreForm.IsFilled));
 
@@ -156,6 +171,7 @@ internal sealed partial class AddVaultView : Sheet
         var current = ++attempt;
         var (chosen, vaultName, deviceName) = (Current, name.Text, device.Text);
         var usesMaster = first && UsesMaster;
+        var (asked, usesTpm) = (HasTpm, UsesTpm);
         var (one, two) = (master1.Password, master2.Password);
         var (own, repeated) = (secret1.Password, secret2.Password);
         StorePlace? where = null;
@@ -170,7 +186,7 @@ internal sealed partial class AddVaultView : Sheet
             else if (first && !usesMaster && !SecretText.IsText(own)) Refuse(Passwords.NotText, secret1);
             else if (first && !usesMaster && own != repeated) Refuse("The two unlock secrets differ.", secret2);
             else if (chosen == Way.Create && !await Accept("master password", one, Passwords.VaultCopy)) master1.Focus(FocusState.Programmatic);
-            else if (first && !usesMaster && !await Accept("unlock secret", own, Passwords.HomeCopy)) secret1.Focus(FocusState.Programmatic);
+            else if (first && !usesMaster && !usesTpm && !await Accept("unlock secret", own, Passwords.HomeCopy)) secret1.Focus(FocusState.Programmatic);
             else
             {
                 if (Gone || current != attempt) return;
@@ -191,7 +207,7 @@ internal sealed partial class AddVaultView : Sheet
                 writing = true;
                 ShowButtons();
                 Bridge.RenewHardening();
-                var result = await Worker.Run(engine => Write(engine, chosen, where, vaultName, deviceName, one, usesMaster, usesMaster ? one : own));
+                var result = await Worker.Run(engine => Write(engine, chosen, where, vaultName, deviceName, one, usesMaster, usesMaster ? one : own, usesTpm, asked));
                 writing = false;
                 if (!Gone) opened(result);
             }
@@ -216,9 +232,9 @@ internal sealed partial class AddVaultView : Sheet
     }
 
     /// <summary>One step for the worker, so that a lock comes before or after all of it.</summary>
-    private Opened Write(Engine engine, Way chosen, StorePlace? where, string vaultName, string deviceName, string password, bool usesMaster, string unlockSecret)
+    private Opened Write(Engine engine, Way chosen, StorePlace? where, string vaultName, string deviceName, string password, bool usesMaster, string unlockSecret, bool usesTpm, bool asked)
     {
-        if (first) engine.Setup(usesMaster, unlockSecret);
+        if (first) engine.SetupProtected(usesMaster, unlockSecret, usesTpm, asked);
         try
         {
             switch (chosen)

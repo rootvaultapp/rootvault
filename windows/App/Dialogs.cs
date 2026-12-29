@@ -77,7 +77,7 @@ internal sealed class Dialogs(Func<XamlRoot?> root, Action locked)
             {
                 accepted = false;
                 dialog.PrimaryButtonText = yes;
-                note.Text = Passwords.Describe(boxes[rated]);
+                note.Text = Passwords.Describe(boxes[rated], limited: target.Length == 0);
             };
         }
         void Say(string what)
@@ -270,7 +270,8 @@ internal static class Passwords
     public const string NotText = "This password holds half of a character. Type it again.";
 
     /// <summary>A line about the password in the box while it is typed; empty when the box is.</summary>
-    public static string Describe(PasswordBox box)
+    /// <param name="limited">The TPM lets nobody guess without limit.</param>
+    public static string Describe(PasswordBox box, bool limited = false)
     {
         var password = box.Password;
         try
@@ -278,6 +279,7 @@ internal static class Passwords
             if (password.Length == 0) return "";
             var check = Bridge.MasterPasswordCheck(password);
             var label = string.Concat(check.Label[..1].ToUpperInvariant(), check.Label.AsSpan(1));
+            if (limited) return check.Weak ? "Enough with the TPM, which limits guessing" : label;
             return $"{label} · {(check.Weak ? $"a large GPU cluster guesses it {Time(check)}" : $"{check.Bits:0} bits")}{(check.Warning is { } warning ? $" · {warning}" : "")}";
         }
         finally
@@ -287,8 +289,10 @@ internal static class Passwords
     }
 
     /// <summary>The warning the user has to accept once, null when the password is strong enough.</summary>
+    /// <param name="target">Empty when the TPM limits guessing.</param>
     public static string? Weakness(string password, string target)
     {
+        if (target.Length == 0) return null;
         var check = Bridge.MasterPasswordCheck(password);
         return !check.Weak ? null
             : $"Anyone who gets {target} can try one password after another on it, without limit. A large GPU cluster would guess this one {Time(check)}.{(check.Warning is { } warning ? $" {warning}" : "")} Four or more random words are far harder to guess and still easy to remember.";

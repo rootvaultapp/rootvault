@@ -27,6 +27,7 @@
                         HorizontalAlignment="Stretch"
                         IsEnabled="False"
                         Click="OnUnlock" />
+                    <Button x:Name="HelloButton" Content="Windows Hello" HorizontalAlignment="Stretch" Visibility="Collapsed" AutomationProperties.Name="Unlock with Windows Hello" />
                     <ProgressBar x:Name="Progress" IsIndeterminate="True" Visibility="Collapsed" AutomationProperties.Name="Unlocking" />
                 </StackPanel>
             </StackPanel>

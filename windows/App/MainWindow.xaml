@@ -9,6 +9,7 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <TitleBar x:Name="AppTitleBar" Title="Rootvault" IsPaneToggleButtonVisible="True" PaneToggleRequested="OnTogglePane">
@@ -20,10 +21,15 @@
                 </ImageIconSource>
             </TitleBar.IconSource>
         </TitleBar>
+        <InfoBar x:Name="OfferBar" Grid.Row="1" IsOpen="False" CloseButtonClick="OnOfferClosed">
+            <InfoBar.ActionButton>
+                <Button x:Name="OfferButton" Click="OnOffer" />
+            </InfoBar.ActionButton>
+        </InfoBar>
         <!-- An entry is there only while it leads somewhere; MainWindow.xaml.cs shows and hides them. -->
         <NavigationView
             x:Name="Navigation"
-            Grid.Row="1"
+            Grid.Row="2"
             OpenPaneLength="200"
             CompactModeThresholdWidth="0"
             ExpandedModeThresholdWidth="1100"

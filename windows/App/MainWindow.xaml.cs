@@ -35,10 +35,10 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
     private AddVaultView? setup;
     private int locks;
     private UIElement? next; // For the entry “Vaults”, instead of the list.
-    private bool justUnlocked;
     private VaultPage? vault;
     private VaultSync? sync; // of the vault in `vault`
     private readonly BrowserConnection browser;
+    private readonly HelloUnlock hello;
     private readonly Dialogs dialogs;
     private readonly Files files;
     private NavigationViewItem? page;
@@ -62,6 +62,8 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         AddKey(VirtualKey.G, () => { if (vault != null && !dialogs.IsOpen) Leave(GeneratorItem); });
 
         worker = new VaultWorker(home);
+        hello = new HelloUnlock(worker, new WindowsHello(home, handle));
+        hello.BusyChanged += () => unlock?.WaitForHello(hello.Busy);
         browser = new BrowserConnection(worker, this, idle, DispatcherQueue);
         clipboard = new SecretClipboard(handle);
         clearing = DispatcherQueue.CreateTimer();
@@ -82,10 +84,16 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
             LockIfIdle();
         };
         idleCheck.Start();
-        // Back in front after a while: look for changes right away.
         Activated += (_, args) =>
         {
-            if (args.WindowActivationState != WindowActivationState.Deactivated) sync?.StartAfter(TimeSpan.FromSeconds(5));
+            if (args.WindowActivationState == WindowActivationState.Deactivated)
+            {
+                hello.Left();
+                return;
+            }
+            // Back in front after a while: look for changes right away.
+            sync?.StartAfter(TimeSpan.FromSeconds(5));
+            AskHello(pressed: false);
         };
         AppWindow.Closing += OnClosing;
         Closed += OnClosed;
@@ -104,6 +112,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
     internal void Lock(string? notice = null)
     {
         browser.SetState(false, null);
+        hello.Drop(InFront);
         clipboard.Clear();
         // Unsaved changes in a form go too, as in the other desktop apps (design.md §9).
         dialogs.Close();
@@ -154,6 +163,129 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         return true;
     }
 
+    // ---- Windows Hello and the TPM
+
+    private bool InFront => GetForegroundWindow() == handle;
+
+    private async void AskHello(bool pressed)
+    {
+        if (unlock == null) return;
+        var result = await hello.Unlock(pressed, () => InFront && !dialogs.IsOpen && unlock?.MayAsk(pressed) == true && ReferenceEquals(Navigation.Content, unlock));
+        if (unlock == null) return;
+        if (result.Start is { } start) OnUnlocked(start);
+        else unlock.ShowHello(hello.Ready, result.Problem);
+    }
+
+    private Func<Task>? offer; // What the button of the offer does.
+    private bool offersTpm;
+
+    /// <summary>After unlocking, at most one of the two ways to protect or open this computer better.</summary>
+    private async void ShowOffer()
+    {
+        if (vault == null) return;
+        var current = locks;
+        try
+        {
+            var tpm = await worker.Run(engine => engine.TpmOffer());
+            if (tpm)
+            {
+                Offer(InfoBarSeverity.Informational, "Protect Rootvault with this computer's TPM?", $"{Protection.Tpm} {Protection.WayBack}", "Bind it to the TPM", BindTpm, tpm: true);
+                return;
+            }
+            if (settings.HelloAsked || hello.Ready || !await hello.IsSetUp() || current != locks || Locked) return;
+            SaveHelloAsked(true);
+            Offer(InfoBarSeverity.Informational, "Unlock with Windows Hello?", $"{Protection.Hello} You find it under Security later too.", "Turn it on", TurnHelloOn);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (RvException)
+        {
+            // Only an offer; the page “Security” says what is wrong.
+        }
+    }
+
+    private void Offer(InfoBarSeverity severity, string title, string text, string? button = null, Func<Task>? run = null, bool tpm = false)
+    {
+        OfferBar.IsOpen = false;
+        (OfferBar.Severity, OfferBar.Title, OfferBar.Message) = (severity, title, text);
+        (offer, offersTpm) = (run, tpm);
+        OfferButton.Content = button;
+        OfferButton.IsEnabled = true;
+        OfferButton.Visibility = Shown(button != null);
+        OfferBar.IsOpen = true;
+    }
+
+    private void CloseOffer()
+    {
+        offer = null;
+        OfferBar.IsOpen = false;
+    }
+
+    private async void OnOffer(object sender, RoutedEventArgs e)
+    {
+        if (offer is not { } run) return;
+        offer = null;
+        OfferButton.IsEnabled = false;
+        await run();
+    }
+
+    /// <summary>The cross: a no, once and for all.</summary>
+    private async void OnOfferClosed(InfoBar sender, object args)
+    {
+        var refused = offersTpm && offer != null;
+        offer = null;
+        if (!refused) return;
+        try
+        {
+            await worker.Run(engine =>
+            {
+                engine.AnswerTpmOffer(false);
+                return true;
+            });
+        }
+        catch (Exception x) when (x is OperationCanceledException or RvException)
+        {
+            // It comes once more.
+        }
+    }
+
+    private async Task BindTpm()
+    {
+        try
+        {
+            await worker.Run(engine =>
+            {
+                engine.AnswerTpmOffer(true);
+                return true;
+            });
+            // The keystore has a new key, so the core turned Windows Hello off.
+            await hello.Refresh();
+            if (!Locked) Offer(InfoBarSeverity.Success, "Rootvault is bound to this computer's TPM.", Protection.WayBack);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (RvException e)
+        {
+            Offer(InfoBarSeverity.Error, "The TPM did not work", $"{Errors.Text(e)} Nothing was changed. You can try again under Security.");
+        }
+    }
+
+    private async Task TurnHelloOn()
+    {
+        var problem = await hello.On();
+        // When it stops working one day, it is offered again.
+        if (problem == null) SaveHelloAsked(false);
+        if (Locked) return;
+        if (problem == null)
+        {
+            Offer(InfoBarSeverity.Success, "Windows Hello unlocks Rootvault now.", "Turn it off under Security.");
+        }
+        else if (problem.Length == 0) CloseOffer();
+        else Offer(InfoBarSeverity.Error, "Windows Hello was not turned on", problem);
+    }
+
     // ---- pages
 
     private bool Locked => unlock != null || setup != null;
@@ -161,20 +293,24 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
     private void ShowStart(string? notice)
     {
         CloseVault();
+        CloseOffer();
         unlock?.Forget();
         setup?.Forget();
         (unlock, setup) = (null, null);
-        if (worker.IsSetUp) unlock = new UnlockView(worker, OnUnlocked, notice);
+        if (worker.IsSetUp) unlock = new UnlockView(worker, OnUnlocked, AskHello, notice);
         else setup = new AddVaultView(worker, dialogs, files, first: true, notice, OnOpened, () => { });
         Go(unlock != null ? UnlockItem : SetupItem);
     }
 
-    private void OnUnlocked()
+    private void OnUnlocked(Start start)
     {
+        if (unlock == null) return; // The other way was faster.
+        hello.Drop(InFront);
         unlock = null;
         idle.Input();
-        justUnlocked = true;
-        Go(VaultsItem);
+        if (start.Vault is { } last) OnOpened(last);
+        else ShowVaults(NewPicker(start.Problem, failed: true));
+        ShowOffer();
     }
 
     private void OnOpened(Opened result)
@@ -250,13 +386,8 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         Go(VaultsItem);
     }
 
-    private VaultPicker NewPicker(string? notice)
-    {
-        var only = justUnlocked;
-        justUnlocked = false;
-        return new VaultPicker(worker, dialogs, sync?.View.LocalId, only, notice, OnOpenedAgain, OnRemoved, () =>
-            ShowVaults(new AddVaultView(worker, dialogs, files, first: false, null, OnOpened, () => ShowVaults(NewPicker(null)))));
-    }
+    private VaultPicker NewPicker(string? notice, bool failed = false) => new(worker, dialogs, sync?.View.LocalId, notice, failed, OnOpenedAgain, OnRemoved, () =>
+        ShowVaults(new AddVaultView(worker, dialogs, files, first: false, null, OnOpened, () => ShowVaults(NewPicker(null)))));
 
     /// <summary>Opening what is open already keeps its page.</summary>
     private void OnOpenedAgain(Opened result)
@@ -359,7 +490,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
             _ when item == TagsItem && sync != null => new TagsPage(worker, sync, dialogs, ShowTag),
             _ when item == GeneratorItem => NewGenerator(),
             _ when item == DevicesItem && sync != null => new DevicesPage(worker, sync, dialogs, files),
-            _ when item == SecurityItem && sync != null => new SecurityPage(worker, sync, dialogs),
+            _ when item == SecurityItem && sync != null => new SecurityPage(worker, sync, dialogs, hello, SaveHelloAsked),
             _ when item == VaultItem && sync != null => new VaultSettingsPage(worker, sync, dialogs, files, OnRemoved),
             _ when item == VaultsItem => given ?? NewPicker(null),
             _ when item == SettingsItem => new SettingsPage(settings, Save, browser, dialogs),
@@ -420,9 +551,23 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
     private string? Save(GuiSettings changed)
     {
         var switched = settings.BrowserExtension != changed.BrowserExtension;
-        settings = changed;
+        settings = changed with { HelloAsked = settings.HelloAsked }; // Not on that page.
         if (switched) browser.Switch(settings.BrowserExtension);
         idle.Minutes = settings.IdleLockMinutes;
+        return Write();
+    }
+
+    /// <summary>Whether to keep quiet about Windows Hello from now on.</summary>
+    private void SaveHelloAsked(bool asked)
+    {
+        if (settings.HelloAsked == asked) return;
+        settings = settings with { HelloAsked = asked };
+        // Not kept: then it is offered once more.
+        _ = Write();
+    }
+
+    private string? Write()
+    {
         try
         {
             Bridge.SaveGuiSettings(home, settings);
@@ -514,6 +659,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
     private void OnClosed(object sender, WindowEventArgs args)
     {
         clipboard.Clear();
+        hello.Drop(true);
         SaveSize();
         browser.SetState(false, null);
         CloseVault();
@@ -535,6 +681,9 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
 
     [LibraryImport("user32.dll")]
     private static partial uint GetDpiForWindow(nint window);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint GetForegroundWindow();
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
