@@ -14,14 +14,16 @@ internal sealed partial class SecurityPage : Sheet
     private readonly Button changeMaster;
     private readonly HelloUnlock hello;
     private readonly Action<bool> helloAsked;
+    private readonly Action decided;
     private bool bound;
     private string shown = "";
     private int load;
 
     /// <param name="helloAsked">Whether to keep quiet about Windows Hello from now on.</param>
-    internal SecurityPage(VaultWorker worker, VaultSync sync, Dialogs dialogs, HelloUnlock hello, Action<bool> helloAsked) : base(worker, dialogs, "Security")
+    /// <param name="decided">The user chose here what the offer above the page is about.</param>
+    internal SecurityPage(VaultWorker worker, VaultSync sync, Dialogs dialogs, HelloUnlock hello, Action<bool> helloAsked, Action decided) : base(worker, dialogs, "Security")
     {
-        (this.sync, this.hello, this.helloAsked) = (sync, hello, helloAsked);
+        (this.sync, this.hello, this.helloAsked, this.decided) = (sync, hello, helloAsked, decided);
         changeMaster = Ui.Button("ChangeMaster", "Change…", ChangeMaster, spoken: "Change the master password");
         Body.Children.Add(Ui.Section("Security alerts"));
         Body.Children.Add(alerts);
@@ -221,6 +223,7 @@ internal sealed partial class SecurityPage : Sheet
             bind ? Protection.WayBack : "Then the unlock secret alone protects Rootvault's data on this computer. Do this before the computer gets another TPM or mainboard.",
             ["What unlocks Rootvault now"], bind ? "Bind" : "Release",
             values => Attempt(engine => engine.SetTpm(bind, values[0])));
+        if (done) decided();
         if (done && !Gone) await Changed(had, bind ? "Rootvault is bound to this computer's TPM." : "Rootvault is not bound to the TPM any more.");
     }
 
@@ -234,7 +237,11 @@ internal sealed partial class SecurityPage : Sheet
         if (on) problem = await hello.On();
         else await hello.Off();
         // Off by hand: do not offer it. On: offer it again when it stops working one day.
-        if (problem == null) helloAsked(!on);
+        if (problem == null)
+        {
+            helloAsked(!on);
+            decided();
+        }
         if (Gone) return;
         toggle.IsOn = hello.Ready;
         toggle.IsEnabled = true;

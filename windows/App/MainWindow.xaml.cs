@@ -177,7 +177,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
     }
 
     private Func<Task>? offer; // What the button of the offer does.
-    private bool offersTpm;
+    private Action? refuse; // What closing the offer means.
 
     /// <summary>After unlocking, at most one of the two ways to protect or open this computer better.</summary>
     private async void ShowOffer()
@@ -189,12 +189,11 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
             var tpm = await worker.Run(engine => engine.TpmOffer());
             if (tpm)
             {
-                Offer(InfoBarSeverity.Informational, "Protect Rootvault with this computer's TPM?", $"{Protection.Tpm} {Protection.WayBack}", "Bind it to the TPM", BindTpm, tpm: true);
+                Offer(InfoBarSeverity.Informational, "Protect Rootvault with this computer's TPM?", $"{Protection.Tpm} {Protection.WayBack}", "Bind it to the TPM", BindTpm, RefuseTpm);
                 return;
             }
             if (settings.HelloAsked || hello.Ready || !await hello.IsSetUp() || current != locks || Locked) return;
-            SaveHelloAsked(true);
-            Offer(InfoBarSeverity.Informational, "Unlock with Windows Hello?", $"{Protection.Hello} You find it under Security later too.", "Turn it on", TurnHelloOn);
+            Offer(InfoBarSeverity.Informational, "Unlock with Windows Hello?", $"{Protection.Hello} You find it under Security later too.", "Turn it on", TurnHelloOn, () => SaveHelloAsked(true));
         }
         catch (OperationCanceledException)
         {
@@ -205,11 +204,11 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         }
     }
 
-    private void Offer(InfoBarSeverity severity, string title, string text, string? button = null, Func<Task>? run = null, bool tpm = false)
+    private void Offer(InfoBarSeverity severity, string title, string text, string? button = null, Func<Task>? run = null, Action? refused = null)
     {
         OfferBar.IsOpen = false;
         (OfferBar.Severity, OfferBar.Title, OfferBar.Message) = (severity, title, text);
-        (offer, offersTpm) = (run, tpm);
+        (offer, refuse) = (run, refused);
         OfferButton.Content = button;
         OfferButton.IsEnabled = true;
         OfferButton.Visibility = Shown(button != null);
@@ -218,24 +217,28 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
 
     private void CloseOffer()
     {
-        offer = null;
+        (offer, refuse) = (null, null);
         OfferBar.IsOpen = false;
     }
 
     private async void OnOffer(object sender, RoutedEventArgs e)
     {
         if (offer is not { } run) return;
-        offer = null;
+        (offer, refuse) = (null, null);
         OfferButton.IsEnabled = false;
         await run();
     }
 
-    /// <summary>The cross: a no, once and for all.</summary>
-    private async void OnOfferClosed(InfoBar sender, object args)
+    /// <summary>The cross: a no, once and for all. Until then the offer comes back after each unlock.</summary>
+    private void OnOfferClosed(InfoBar sender, object args)
     {
-        var refused = offersTpm && offer != null;
-        offer = null;
-        if (!refused) return;
+        var no = refuse;
+        (offer, refuse) = (null, null);
+        no?.Invoke();
+    }
+
+    private async void RefuseTpm()
+    {
         try
         {
             await worker.Run(engine =>
@@ -490,7 +493,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
             _ when item == TagsItem && sync != null => new TagsPage(worker, sync, dialogs, ShowTag),
             _ when item == GeneratorItem => NewGenerator(),
             _ when item == DevicesItem && sync != null => new DevicesPage(worker, sync, dialogs, files),
-            _ when item == SecurityItem && sync != null => new SecurityPage(worker, sync, dialogs, hello, SaveHelloAsked),
+            _ when item == SecurityItem && sync != null => new SecurityPage(worker, sync, dialogs, hello, SaveHelloAsked, CloseOffer),
             _ when item == VaultItem && sync != null => new VaultSettingsPage(worker, sync, dialogs, files, OnRemoved),
             _ when item == VaultsItem => given ?? NewPicker(null),
             _ when item == SettingsItem => new SettingsPage(settings, Save, browser, dialogs),

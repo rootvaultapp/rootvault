@@ -77,6 +77,8 @@ impl Engine {
             let app = c.app()?;
             app.verify_unlock_secret(current.as_bytes())?;
             app.set_tpm(current.as_bytes(), bind)?;
+            // Decided by hand, so do not offer it any more.
+            let _ = app.home().update_settings(|s| s.tpm_bind_asked = true);
             c.unlock = Some(current);
             Ok(())
         })?
