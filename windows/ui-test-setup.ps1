@@ -40,7 +40,12 @@ function Save-Look([string]$Name) {
 # The whole of a text on screen that fits the pattern.
 function Wait-Text([string]$Pattern, [int]$Seconds = 30) { Wait-For { @(Get-Texts | Where-Object { $_ -like $Pattern }) | Select-Object -First 1 } "the text $Pattern" $Seconds }
 function Choose([string]$Name) { Select-Element (Wait-For { Find-Name $Name } "the choice $Name") }
-function Fill([string]$Id, [string]$Text) { Set-Text (Wait-For { $b = Find-Id $Id; if ($b -and $b.Current.IsEnabled) { $b } } "the box $Id") $Text }
+# A dialog that was just checking an answer sometimes replaces its box; then look again.
+function Fill([string]$Id, [string]$Text) {
+    for ($try = 1; ; $try++) {
+        try { Set-Text (Wait-For { $b = Find-Id $Id; if ($b -and $b.Current.IsEnabled) { $b } } "the box $Id") $Text; return } catch [System.Management.Automation.MethodInvocationException] { if ($try -ge 5) { throw }; Start-Sleep -Milliseconds 200 }
+    }
+}
 # Answers a question that asks for passwords; it stays open when they are wrong.
 function Answer-Secrets([string]$Button, [string[]]$Secrets, [string]$Problem) {
     [void](Wait-For { Find-Id 'Secret1' } 'the question for a password' 10)
@@ -144,6 +149,8 @@ try {
     if (Test-Tpm) {
         Check (Test-On (Wait-For { Find-Id 'UseTpm' } 'the choice for the TPM')) 'binding to the TPM is chosen'
         Check ([bool](Wait-Text '*pair it again from another device, or use a paper backup.')) 'with the way back if it breaks'
+        (Find-Id 'UseTpm').GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()
+        Save-Look 'setup-tpm'
     }
     Fill 'DeviceName' 'Test PC'
     Save-Look 'first-start'
@@ -292,7 +299,7 @@ try {
     Fill 'StoreFolder' $store
     Press 'CheckSignin'
     $question = Wait-For { Find-Id 'Question' } 'the second code' 60
-    Check ([bool]($question.FindFirst($scope, (New-Object System.Windows.Automation.PropertyCondition($automation::NameProperty, "The same as letters: $(($codes[1].ToCharArray()) -join ' ')"))))) 'the second code is the same too'
+    Check ([bool](Wait-For { $question.FindFirst($scope, (New-Object System.Windows.Automation.PropertyCondition($automation::NameProperty, "The same as letters: $(($codes[1].ToCharArray()) -join ' ')"))) } 'the second code' 10)) 'the second code is the same too'
     Save-Look 'join-second-code'
     Answer 'They match, join'
     [void](Wait-For { @(Get-Rows 'Items').Count -gt 0 } 'the items of the joined vault' 60)
@@ -432,7 +439,7 @@ try {
     Go-To 'VaultItem'
     Press 'Import'
     Answer-FileDialog $sealed
-    Answer-Secrets 'Import' 'wrong' '*'
+    Answer-Secrets 'Import' 'wrong' '?*'
     Answer-Secrets 'Import' 'walnut ferry copper dusk orbit'
     [void](Wait-Text 'Read * item(s) from *')
     Go-To 'ItemsItem'
@@ -471,7 +478,7 @@ try {
     Check (Test-Path (Join-Path $temp 'cloud\Rootvault\chain')) 'a vault on a WebDAV server (of this test)'
     Go-To 'VaultItem'
     Press 'ChangeStoreSecret'
-    Answer-Secrets 'Check and keep it' 'wrong' '*'
+    Answer-Secrets 'Check and keep it' 'wrong' '?*'
     Answer-Secrets 'Check and keep it' 'apppw'
     [void](Wait-Text 'The login works and is saved.')
     Check $true 'a new password for the storage is checked before it is kept'

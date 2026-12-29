@@ -102,6 +102,23 @@ function Save-Pages([string]$Look) {
     Open-Vault
 }
 
+# Both offers as they look now; the vault was just opened, and is open again after it.
+function Reset-Offers {
+    $file = Join-Path $testHome 'settings.json'
+    [IO.File]::WriteAllText($file, [IO.File]::ReadAllText($file).Replace('"tpm_bind_asked":true,', ''))
+}
+function Save-Offers([string]$Look) {
+    foreach ($kind in 'tpm', 'hello') {
+        if ($kind -eq 'tpm' -and -not (Test-Tpm)) { continue }
+        try { [void](Wait-For { Find-Id 'OfferButton' } 'the offer' 5) } catch { if ("$_" -eq $leave -or $kind -eq 'tpm') { throw }; return }
+        Check (-not (Find-Id 'OfferButton').Current.IsOffscreen) "the offer ($kind, $Look) can be reached"
+        Save-Shot "offer-$kind-$Look"
+        Close-Offer
+        Lock-App
+        Open-Vault
+    }
+}
+
 $bridgeCheck = Join-Path $PSScriptRoot 'out\bridge-check\bridge-check.exe'
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('rootvault-ui-test-' + [Guid]::NewGuid().ToString('N'))
 $password = 'test ' + [char]0xE4 + [char]0xDF + ' master'
@@ -190,11 +207,17 @@ try {
     Check ($switch.Current.IsEnabled -eq $offered -and -not (Test-On $switch)) "the switch under Security is off, and can be used if Windows Hello is set up ($offered)"
     Check ([bool](Find-Id 'BindTpm') -eq (Test-Tpm) -and -not (Find-Id 'ReleaseTpm')) 'and the TPM can be used there later'
     if ($offered) {
+        Lock-App
+        Open-Vault
+        Check ([bool](Wait-For { Find-Id 'OfferButton' } 'the offer' 10) -and -not (Get-Settings).PSObject.Properties['hello_asked']) 'the offer comes back after a lock, until the user decides'
+        Go-To 'SettingsItem'
+        Check ([bool](Find-Id 'OfferButton')) 'and stays on every page'
         Close-Offer
+        Check ([bool](Wait-For { $s = (Get-Settings).PSObject.Properties['hello_asked']; $s -and $s.Value } 'the file' 5)) 'closing it is a no'
         Lock-App
         Open-Vault
         Start-Sleep -Seconds 3
-        Check (-not (Find-Id 'OfferButton') -and (Get-Settings).hello_asked) 'Windows Hello is offered once'
+        Check (-not (Find-Id 'OfferButton')) 'and then it does not come back'
     }
 
     Write-Host 'the vault used last'
@@ -210,8 +233,7 @@ try {
     $boxes = Join-Path $testHome 'vaults'
     Rename-Item $boxes 'vaults away'
     Enter-Password $password
-    [void](Wait-For { (Get-Texts) -match '^The vault you used last could not be opened\.' } 'the message')
-    Check (@(Get-Rows 'List').Count -eq 2) 'if it cannot be opened, the list appears and says so'
+    Check ([bool](Wait-For { @(Get-Rows 'List' | Where-Object { $_.Current.Name -like 'unreadable vault*' }).Count -eq 2 } 'the list of vaults')) 'if its file cannot be read, the list appears and says so'
     Save-Shot 'vault-failed-light'
     Lock-App
     if (Test-Path $boxes) { Remove-Item -Recurse $boxes }
@@ -805,10 +827,12 @@ try {
         [IO.File]::WriteAllText((Join-Path $testHome 'gui.json'), '{}')
 
         Write-Host 'dark'
+        Reset-Offers
         Start-App
         Open-Vault
         Set-ItemProperty $theme AppsUseLightTheme 0
         Send-ThemeChange
+        Save-Offers 'dark'
         Save-Pages 'dark'
         Set-ItemProperty $theme AppsUseLightTheme $light
         Send-ThemeChange
@@ -825,8 +849,10 @@ try {
         if (-not (Test-Path $access)) { New-Item $access | Out-Null }
         Set-ItemProperty $access TextScaleFactor 150 -Type DWord
         [IO.File]::WriteAllText((Join-Path $testHome 'gui.json'), '{"width": 640, "height": 440}')
+        Reset-Offers
         Start-App
         Open-Vault
+        Save-Offers 'large-text'
         Save-Pages 'large-text'
         Check (Close-App) 'everything can be reached with 150 % text in the smallest window'
         Set-ItemProperty $access TextScaleFactor $textScale -Type DWord
