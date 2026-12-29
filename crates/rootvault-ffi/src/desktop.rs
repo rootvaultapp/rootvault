@@ -45,6 +45,7 @@ pub struct GuiSettings {
     pub tray: bool,
     pub clipboard_seconds: u32,
     pub browser_extension: bool,
+    pub hello_asked: bool,
     pub width: i32,
     pub height: i32,
 }

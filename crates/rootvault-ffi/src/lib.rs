@@ -27,6 +27,8 @@ mod desktop;
 mod generator;
 mod paper;
 #[cfg(windows)]
+mod protect;
+#[cfg(windows)]
 mod setup;
 mod tls;
 mod wifi;
