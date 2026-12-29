@@ -170,6 +170,8 @@ pub enum UnlockLink {
 }
 
 const UNLOCK_LINK_ENTRY: &str = "unlock:master";
+/// Keystore entry: the local id of the vault an app opened last.
+const LAST_VAULT_ENTRY: &str = "last:vault";
 
 /// A one-time question about the TPM (design.md §7).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -608,6 +610,28 @@ impl App {
         Ok(out)
     }
 
+    /// Note the vault an app opened, for [`App::start_vault`]. It is kept in the keystore,
+    /// so nobody can read it while Rootvault is locked.
+    pub fn remember_vault(&mut self, local_id: &str) -> Result<()> {
+        if self.keystore.get(LAST_VAULT_ENTRY)?.is_some_and(|v| v.as_slice() == local_id.as_bytes()) {
+            return Ok(());
+        }
+        self.keystore.put(LAST_VAULT_ENTRY, local_id.as_bytes())
+    }
+
+    /// The vault to open right after unlocking: the only one of `vaults`, else the one that
+    /// was opened last. `None` when the user has to choose.
+    pub fn start_vault<'a>(&self, vaults: &'a [VaultSummary]) -> Option<&'a VaultSummary> {
+        let vault = match vaults {
+            [only] => Some(only),
+            _ => {
+                let last = self.keystore.get(LAST_VAULT_ENTRY).ok().flatten()?;
+                vaults.iter().find(|v| v.local_id.as_bytes() == last.as_slice())
+            }
+        };
+        vault.filter(|v| v.error.is_none())
+    }
+
     fn entry(&self, local_id: &str) -> Result<(Key, Key)> {
         let v = self
             .keystore
@@ -845,6 +869,9 @@ impl App {
     pub fn remove_vault(&mut self, local_id: &str) -> Result<()> {
         if matches!(self.unlock_link()?, UnlockLink::Vault { local_id: l, .. } if l == local_id) {
             self.set_link(&UnlockLink::Separate)?;
+        }
+        if self.keystore.get(LAST_VAULT_ENTRY)?.is_some_and(|v| v.as_slice() == local_id.as_bytes()) {
+            self.keystore.remove(LAST_VAULT_ENTRY)?;
         }
         // A join that is still waiting: take its request out of the vault folder too, so
         // the members do not see it any more (best effort; the folder may be offline).

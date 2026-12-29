@@ -22,7 +22,7 @@ Kirigami.Page {
             busy = false
             if (r.offer)
                 applicationWindow().offer(r.offer)
-            applicationWindow().route(r.vaults)
+            applicationWindow().route(r.vaults, r.start)
         }, function(e) {
             busy = false
             error.text = e

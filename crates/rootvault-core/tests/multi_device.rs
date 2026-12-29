@@ -855,12 +855,19 @@ fn travel_mode_round_trip() {
     let m_id = m.local_id().to_string();
     drop(m);
 
+    // The vault opened last opens first after an unlock; other processes see it too.
+    assert!(app.start_vault(&app.vaults().unwrap()).is_none(), "two vaults and none was opened yet");
+    app.remember_vault(&m_id).unwrap();
+    let other = App::open(&Home::new(env.path("home-a")), b"unlock", P).unwrap();
+    assert_eq!(other.start_vault(&other.vaults().unwrap()).unwrap().local_id, m_id);
+
     // The same unlock secret is refused; a wrong master password too.
     assert!(app.enter_travel(&m_id, PW, b"unlock").is_err());
     assert!(matches!(app.enter_travel(&m_id, b"wrong", b"new unlock"), Err(Error::WrongPassword)));
     app.enter_travel(&m_id, PW, b"new unlock").unwrap();
     let names: Vec<String> = app.vaults().unwrap().into_iter().map(|v| v.name).collect();
     assert_eq!(names, vec!["Travel"]);
+    assert_eq!(app.start_vault(&app.vaults().unwrap()).unwrap().name, "Travel", "the only vault");
     assert!(!env.path("home-a").join("vaults").join(format!("{m_id}.box")).exists());
     drop(app);
     let home = Home::new(env.path("home-a"));
@@ -880,6 +887,7 @@ fn travel_mode_round_trip() {
     assert!(matches!(app.return_from_travel(&sm, b"wrong"), Err(Error::NotFound(_))));
     assert!(app.return_from_travel(&st, PW).is_err(), "another vault's store");
     let (m, r) = app.return_from_travel(&sm, PW).unwrap();
+    assert!(app.start_vault(&app.vaults().unwrap()).is_none(), "Travel Mode forgot which vault was open");
     assert!(r.new_alerts.is_empty(), "{:?}", r.new_alerts);
     assert_eq!(m.status(), Status::Active);
     assert!(titles(&m).contains(&"Written during the trip".to_string()) && titles(&m).contains(&"Secret".to_string()));

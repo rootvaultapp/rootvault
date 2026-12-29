@@ -556,7 +556,7 @@ impl Launcher {
         }
     }
 
-    /// After unlocking: open the only vault, the one from `--vault`, or show the picker.
+    /// After unlocking: open the one from `--vault`, the only or the last vault, or show the picker.
     /// The "add a vault" wizard comes only when the device holds no vault at all, never
     /// because a vault could not be read.
     fn route(&mut self) {
@@ -570,8 +570,7 @@ impl Launcher {
         };
         let pick = match &self.vault_hint {
             Some(h) => self.app.as_ref().and_then(|a| a.find_vault(Some(h)).ok()),
-            None if vaults.len() == 1 && vaults[0].error.is_none() => vaults.first().cloned(),
-            None => None,
+            None => self.app.as_ref().and_then(|a| a.start_vault(&vaults)).cloned(),
         };
         self.screen = match pick {
             Some(v) => self.open(&v),

@@ -104,12 +104,13 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    // After unlocking: open the only vault, offer to add one, or show the picker.
-    function route(vaults) {
-        if (vaults.length === 0)
+    // After unlocking: open the only or the last vault (`start`), offer to add one, or show
+    // the picker.
+    function route(vaults, start) {
+        if (start)
+            openVault(start)
+        else if (vaults.length === 0)
             showPage("AddVaultPage.qml", { setup: false })
-        else if (vaults.length === 1 && !vaults[0].error)
-            openVault(vaults[0].id)
         else
             showPage("VaultsPage.qml", { vaults: vaults })
     }

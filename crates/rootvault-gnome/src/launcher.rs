@@ -39,7 +39,7 @@ enum Opened {
 fn open_session(c: &mut Core, s: Session, msg: String) -> Opened {
     let joining = (s.status() == Status::Joining).then(|| Joining::of(&s));
     c.signin = None;
-    c.session = Some(s);
+    c.open_session(s);
     match joining {
         Some(j) => Opened::Joining(j),
         None => Opened::Vault(c.view(), msg),
@@ -228,13 +228,14 @@ pub fn show_unlock(ui: &Rc<Ui>) {
             spinner.set_visible(true);
             error.set_visible(false);
             let (ui, entry, error, spinner, button) = (ui.clone(), entry.clone(), error.clone(), spinner.clone(), button.clone());
-            let job = ui.call(move |c| -> Result<(Option<TpmOffer>, Vec<VaultSummary>), Error> {
+            let job = ui.call(move |c| -> Result<(Option<TpmOffer>, Vec<VaultSummary>, Option<String>), Error> {
                 let app = App::open(&c.home, secret.as_bytes(), c.profile)?;
                 let offer = if c.use_tpm { app.tpm_offer().ok().flatten() } else { None };
                 let vaults = app.vaults()?;
+                let start = app.start_vault(&vaults).map(|v| v.local_id.clone());
                 c.app = Some(app);
                 c.unlock = Some(secret);
-                Ok((offer, vaults))
+                Ok((offer, vaults, start))
             });
             Ui::spawn(async move {
                 let r = job.await;
@@ -246,13 +247,13 @@ pub fn show_unlock(ui: &Rc<Ui>) {
                 button.set_sensitive(true);
                 match r {
                     None => {}
-                    Some(Ok((offer, vaults))) => {
+                    Some(Ok((offer, vaults, start))) => {
                         ui.set_unlocked();
                         if let Some(offer) = offer {
                             tpm_offer(&ui, offer).await;
                         }
                         if ui.epoch() == epoch {
-                            route(&ui, vaults);
+                            route(&ui, vaults, start);
                         }
                     }
                     Some(Err(e)) => {
@@ -303,12 +304,13 @@ async fn tpm_offer(ui: &Rc<Ui>, offer: TpmOffer) {
     }
 }
 
-/// After unlocking: open the only vault, offer to add one, or show the picker.
-fn route(ui: &Rc<Ui>, vaults: Vec<VaultSummary>) {
-    match vaults.as_slice() {
-        [] => show_add(ui, false, false),
-        [v] if v.error.is_none() => open(ui, v.local_id.clone()),
-        _ => show_vaults(ui, vaults),
+/// After unlocking: open the only or the last vault (`App::start_vault`), offer to add one,
+/// or show the picker.
+fn route(ui: &Rc<Ui>, vaults: Vec<VaultSummary>, start: Option<String>) {
+    match start {
+        Some(id) => open(ui, id),
+        None if vaults.is_empty() => show_add(ui, false, false),
+        None => show_vaults(ui, vaults),
     }
 }
 
@@ -1010,7 +1012,7 @@ fn submit_add(ui: &Rc<Ui>, f: &Rc<AddForm>) {
                         rootvault_core::Error::Revoked => ("This device was removed from the vault during the trip; pair it again.".to_string(), set_up),
                         e => (e.to_string(), set_up),
                     })?;
-                    c.session = Some(s);
+                    c.open_session(s);
                     return Ok(Opened::Vault(c.view(), "Back from Travel Mode.".into()));
                 }
                 let what = match (action, &spec) {
@@ -1021,18 +1023,18 @@ fn submit_add(ui: &Rc<Ui>, f: &Rc<AddForm>) {
                     _ => {
                         let (session, _, _) = app.begin_join_file(&device).map_err(|e| (e.to_string(), set_up))?;
                         let j = Joining::of(&session);
-                        c.session = Some(session);
+                        c.open_session(session);
                         return Ok(Opened::Joining(j));
                     }
                 };
                 match flows::add_vault(app, what, &device, master.as_bytes()).map_err(|e| (e.to_string(), set_up))? {
                     Added::Created(s, msg) => {
-                        c.session = Some(s);
+                        c.open_session(s);
                         Ok(Opened::Created(c.view(), msg))
                     }
                     Added::Joining { session, .. } => {
                         let j = Joining::of(&session);
-                        c.session = Some(session);
+                        c.open_session(session);
                         Ok(Opened::Joining(j))
                     }
                     // Only when the store changed since it was looked at above.

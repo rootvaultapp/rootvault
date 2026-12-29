@@ -267,6 +267,8 @@ Located in `$ROOTVAULT_HOME`, else `$XDG_DATA_HOME/rootvault`.
   Changing the unlock secret seals a fresh `S_tpm`. Releasing the binding removes the `tpm` field (`K_unlock = K_pin` again).
 
   **Master password as unlock secret:** the keystore entry `unlock:master` holds `pending` (setup chose the master password; the next vault created or joined on this device gets linked) or `<local vault id>:<hex KDF salt of the latest block>`. The salt changes exactly when the master password changes, so a link whose salt differs from the vault's latest block means the master password was changed on another device and this device still unlocks with the old one. A master password change on this device rekeys the keystore with the new password and updates the salt. Without the entry the unlock secret is separate.
+
+  **Last vault:** the entry `last:vault` holds the local vault id of the vault an app opened last. After unlocking, the apps open it again when the device holds several vaults. Removing that vault (also for Travel Mode) removes the entry.
 * `settings.json`: answers to one-time questions plus a hint for the unlock prompt, `{"tpm_bind_asked":true,"tpm_group_asked":true,"unlock_is_master":true,"v":1}`; `false` values are omitted. `unlock_is_master` only changes the prompt label ("Master password" instead of "Unlock secret"); the keystore entry is authoritative.
 * **Store locator** (the `store` field):
 

@@ -145,10 +145,11 @@ pub fn unlock(c: &mut Core, a: &Value) -> OpResult {
     })?;
     let offer = if c.use_tpm { app.tpm_offer().ok().flatten() } else { None };
     let vaults = app.vaults().map_err(|e| e.to_string())?;
+    let start = app.start_vault(&vaults).map(|v| v.local_id.clone());
     c.app = Some(app);
     c.unlock = Some(secret);
     let offer = offer.map(|o| tpm_offer_json(c, o)).unwrap_or(Value::Null);
-    Ok(Reply::data(json!({ "vaults": vaults_json(&vaults), "offer": offer })).unlocked())
+    Ok(Reply::data(json!({ "vaults": vaults_json(&vaults), "start": start, "offer": offer })).unlocked())
 }
 
 pub fn tpm_bind(c: &mut Core, a: &Value) -> OpResult {
@@ -200,7 +201,7 @@ pub fn remove_vault(c: &mut Core, a: &Value) -> OpResult {
 fn open_session(c: &mut Core, s: Session, msg: String) -> Reply {
     let joining = (s.status() == Status::Joining).then(|| joining_json(&s));
     c.signin = None;
-    c.session = Some(s);
+    c.open_session(s);
     match joining {
         Some(j) => Reply::data(j).view(),
         None => Reply::data(json!({ "kind": "vault", "msg": msg })).view(),
@@ -346,7 +347,7 @@ fn add_vault_inner(c: &mut Core, a: &Value) -> Result<Reply, (String, bool)> {
             Error::Revoked => ("This device was removed from the vault during the trip; pair it again.".to_string(), set_up),
             e => (e.to_string(), set_up),
         })?;
-        c.session = Some(s);
+        c.open_session(s);
         return Ok(Reply::data(json!({ "kind": "vault", "msg": "Back from Travel Mode." })).view().unlocked());
     }
     let what = match (action, &spec) {
@@ -356,18 +357,18 @@ fn add_vault_inner(c: &mut Core, a: &Value) -> Result<Reply, (String, bool)> {
         _ => {
             let (session, _, _) = app.begin_join_file(&device).map_err(|e| (e.to_string(), set_up))?;
             let j = joining_json(&session);
-            c.session = Some(session);
+            c.open_session(session);
             return Ok(Reply::data(j).view().unlocked());
         }
     };
     let r = match flows::add_vault(app, what, &device, master.as_bytes()).map_err(|e| (e.to_string(), set_up))? {
         Added::Created(s, msg) => {
-            c.session = Some(s);
+            c.open_session(s);
             Reply::data(json!({ "kind": "vault", "msg": msg, "created": true })).view()
         }
         Added::Joining { session, .. } => {
             let j = joining_json(&session);
-            c.session = Some(session);
+            c.open_session(session);
             Reply::data(j).view()
         }
         // Only when the store changed since it was looked at above.

@@ -64,6 +64,15 @@ impl Core {
         self.app.is_some()
     }
 
+    /// Make `s` the open vault, and the one that opens after the next unlock.
+    pub fn open_session(&mut self, s: Session) {
+        if let Some(app) = self.app.as_mut() {
+            // Only a convenience: the vault opens without it too.
+            let _ = app.remember_vault(s.local_id());
+        }
+        self.session = Some(s);
+    }
+
     /// One step of restoring a paper backup, before the vault is joined or copied.
     pub fn paper_step(&mut self, step: impl FnOnce(&mut PaperRestore, &App) -> rootvault_core::Result<PaperStep>) -> Result<PaperStep, String> {
         let app = self.app.as_ref().ok_or("Rootvault is locked")?;
@@ -78,7 +87,7 @@ impl Core {
         let (session, msg) = job(&mut self.paper, app, unlock.as_bytes()).map_err(plain)?;
         self.paper = Default::default();
         self.signin = None;
-        self.session = Some(session);
+        self.open_session(session);
         Ok(msg)
     }
 

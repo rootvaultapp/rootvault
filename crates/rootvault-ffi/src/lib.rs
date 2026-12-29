@@ -1136,6 +1136,10 @@ fn percent_decode(s: &str) -> String {
 impl Core {
     fn set_session(&mut self, session: Option<Session>) {
         self.pending_signin = None;
+        if let (Some(app), Some(s)) = (self.app.as_mut(), &session) {
+            // Only a convenience: the vault opens without it too.
+            let _ = app.remember_vault(s.local_id());
+        }
         self.session = session;
     }
 
@@ -1730,6 +1734,16 @@ impl Engine {
                 .into_iter()
                 .map(|v| VaultInfo { local_id: v.local_id, name: v.name, store: v.store, status: v.status.into(), error: v.error })
                 .collect())
+        })?
+    }
+
+    /// The vault to open right after unlocking: the only one, else the one that was opened
+    /// last. `None` when the user has to choose.
+    pub fn start_vault(&self) -> R<Option<String>> {
+        self.call(|c| {
+            let app = c.app()?;
+            let vaults = app.vaults()?;
+            Ok(app.start_vault(&vaults).map(|v| v.local_id.clone()))
         })?
     }
 
