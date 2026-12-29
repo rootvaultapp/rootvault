@@ -73,6 +73,7 @@ internal sealed partial class VaultPage : UserControl, IPage
         AddKey(VirtualKey.B, VirtualKeyModifiers.Control, () => CopyField("user name", f => f.Key is "username" or "email"));
         AddKey(VirtualKey.C, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => CopyField("password", f => f.Key == "password"));
         AddKey(VirtualKey.T, VirtualKeyModifiers.Control, () => CopyField("one-time code", f => f.Kind == FieldType.Totp));
+        AddKey(VirtualKey.U, VirtualKeyModifiers.Control, OpenFirstPage);
         KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         sync.Changed += OnSyncChanged;
         ShowState();
@@ -399,7 +400,7 @@ internal sealed partial class VaultPage : UserControl, IPage
             item.Archived ? "in the archive" : "",
             item.TrashNote == null ? "" : $"in the trash, deleted for good {item.TrashNote}",
         }.Where(s => s.Length > 0));
-        Fields.Show(item.Fields.Select(f => new FieldRow(f.Key, f.Label, f.Kind, f.Sensitive ? null : f.Value ?? "", Fetch, CopyValue)));
+        Fields.Show(item.Fields.Select(f => new FieldRow(f.Key, f.Label, f.Kind, f.Sensitive ? null : f.Value ?? "", Fetch, CopyValue) { Extra = PageOf(f) is { } page ? ("Open", () => OpenPage(page)) : null }));
         ShowActions();
         if (!same) Scroller.ChangeView(null, 0, null, true);
         Detail.Visibility = Visibility.Visible;
@@ -485,6 +486,20 @@ internal sealed partial class VaultPage : UserControl, IPage
     {
         if (copy(what, value) is { } done) Show(InfoBarSeverity.Success, done);
         else Show(InfoBarSeverity.Error, "Another program is using the clipboard. Try again.");
+    }
+
+    private static Uri? PageOf(FieldView field) => field is { Kind: FieldType.Url, Value: { } value } ? WebAddress.Page(value) : null;
+
+    private void OpenFirstPage()
+    {
+        if (item == null) return;
+        if (item.Fields.Select(PageOf).FirstOrDefault(p => p != null) is { } page) OpenPage(page);
+        else Show(InfoBarSeverity.Informational, "This item has no web address.");
+    }
+
+    private async void OpenPage(Uri page)
+    {
+        if (!await Launcher.LaunchUriAsync(page) && item != null) Show(InfoBarSeverity.Error, "Windows could not open the browser.");
     }
 
     private void OnTick(DispatcherQueueTimer sender, object args) => OnSecond();

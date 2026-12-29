@@ -6,7 +6,7 @@ What it does:
 
 * **Set up.** Creates the first vault or joins one, and more vaults later. Storage: a folder, Nextcloud (login in the browser or an app password), WebDAV, S3 and SFTP, where you compare the key of the server first.
 * **Pair.** Joins through the storage or through files, with the emoji and the letters to compare on both devices.
-* **Items.** Shows, copies, adds and changes items of all types with their own fields. It has the archive, the trash, the history of earlier values, filters, one-time codes and the generator.
+* **Items.** Shows, copies, adds and changes items of all types with their own fields. It opens web addresses in the browser, only http and https. It has the archive, the trash, the history of earlier values, filters, one-time codes and the generator.
 * **Tags.** Chips in the color of the tag: in the list, below the title of an item, in the form and in the filter. A page of their own adds, renames, recolors and deletes them, with a palette or any other color, and shows the items of a tag.
 * **Watchtower.** Weak, reused and old passwords and what else needs attention, with the way to the item. It asks Have I Been Pwned about data breaches only when you start that.
 * **SSH keys.** Makes a key pair, encrypted with the passphrase in the form if there is one. It asks before it saves a key and a passphrase that do not fit together.
@@ -33,6 +33,7 @@ Not there yet; use `rootvault-tui` or `rootvault` for it:
 | Ctrl+N | new login (other types: the button next to the filters) |
 | Ctrl+E, Ctrl+H | edit the item, its history |
 | Ctrl+B, Ctrl+Shift+C, Ctrl+T | copy the user name, the password, the one-time code |
+| Ctrl+U | open the web address |
 | Del (in the list) | move to the trash; in the trash: delete for good, after a question |
 | Ctrl+S, Ctrl+Enter, Esc (in a form) | save, close |
 | F5 | sync now |

@@ -212,7 +212,7 @@ internal sealed partial class StoreForm : UserControl
             started = await worker.Aside(_ => NextcloudLogin.Start(name));
             if (current != attempt) return;
             // The address comes from the server: open web pages only, no other programs.
-            if (!Uri.TryCreate(started.LoginUrl(), UriKind.Absolute, out var page) || page.Scheme is not ("https" or "http")) throw new RvException.Invalid("The server sent no web page to log in on.");
+            if (!Uri.TryCreate(started.LoginUrl(), UriKind.Absolute, out var page) || !WebAddress.IsPage(page)) throw new RvException.Invalid("The server sent no web page to log in on.");
             if (!await Launcher.LaunchUriAsync(page)) throw new RvException.Invalid("Windows could not open the browser.");
             Say("Approve Rootvault in the browser, then come back here.");
             while (current == attempt)

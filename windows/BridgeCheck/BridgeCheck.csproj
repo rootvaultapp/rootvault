@@ -15,6 +15,7 @@
     <Compile Include="../App/SecretText.cs" />
     <Compile Include="../App/TagColors.cs" />
     <Compile Include="../App/VaultWorker.cs" />
+    <Compile Include="../App/WebAddress.cs" />
     <ProjectReference Include="../Core/Core.csproj" />
   </ItemGroup>
 </Project>
