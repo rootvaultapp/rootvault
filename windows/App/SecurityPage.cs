@@ -207,7 +207,7 @@ internal sealed partial class SecurityPage : Sheet
                 _ => Ui.Card("No TPM", "This computer has no TPM 2.0. The unlock secret alone protects Rootvault's data here."),
             };
         unlocking.Children.Add(tpm);
-        var toggle = new ToggleSwitch { Name = "UseHello", IsOn = hello.Ready, IsEnabled = helloSet || hello.Ready, MinWidth = 0 }.Named("Unlock with Windows Hello");
+        var toggle = new ToggleSwitch { Name = "UseHello", IsOn = hello.Ready, IsEnabled = helloSet || hello.Ready, MinWidth = 0, OnContent = "", OffContent = "" }.Named("Unlock with Windows Hello");
         toggle.Toggled += (_, _) => SetHello(toggle);
         unlocking.Children.Add(Ui.Card("Unlock with Windows Hello", helloSet ? Protection.Hello
             : "Windows Hello is not set up. Add a PIN in Windows' settings, under Accounts → Sign-in options, and come back here.", toggle));
