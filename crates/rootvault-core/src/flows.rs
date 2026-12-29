@@ -56,7 +56,10 @@ pub fn undo_setup(app: App) -> std::result::Result<(), (App, Error)> {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}
         }
-        Ok(std::fs::remove_file(home.keystore_path())?)
+        std::fs::remove_file(home.keystore_path())?;
+        #[cfg(windows)]
+        crate::hello::keystore_changed(home);
+        Ok(())
     };
     match remove(&app) {
         Ok(()) => Ok(()),
@@ -321,7 +324,8 @@ pub fn store_login_user(spec: &StoreSpec) -> String {
 
 /// The join is complete (approved through the folder, or the sign-in file confirmed):
 /// link the unlock secret when setup chose the master password. `unlock_secret` is the
-/// secret the keystore was opened with. Returns a message for the user.
+/// secret the keystore was opened with, empty when it is not known. Returns a message for the
+/// user.
 pub fn finish_join(app: &mut App, session: &Session, unlock_secret: &[u8]) -> String {
     settle_unlock(app, session, unlock_secret, format!("Joined {:?}.", session.name()))
 }
@@ -433,7 +437,8 @@ impl PaperRestore {
 const PAPER_WRONG_MASTER: &str = "This is not the vault's current master password. If it is lost, copy the entries into a new vault instead.";
 
 fn settle_unlock(app: &mut App, session: &Session, unlock_secret: &[u8], mut msg: String) -> String {
-    if app.unlock_link().ok() == Some(UnlockLink::Pending) {
+    // After a quick unlock nobody knows the secret; the next unlock with it settles this.
+    if !unlock_secret.is_empty() && app.unlock_link().ok() == Some(UnlockLink::Pending) {
         match app.link_unlock(session, unlock_secret, true) {
             Ok(()) => msg.push_str(" This device unlocks with the vault's master password."),
             Err(Error::WrongPassword) => {

@@ -23,6 +23,9 @@ pub struct GuiSettings {
     pub clipboard_seconds: u32,
     /// Listen for the browser extension (design.md §15).
     pub browser_extension: bool,
+    /// Windows only: do not offer to unlock with Windows Hello (again).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hello_asked: bool,
     /// Window size.
     pub width: i32,
     pub height: i32,
@@ -30,7 +33,7 @@ pub struct GuiSettings {
 
 impl Default for GuiSettings {
     fn default() -> Self {
-        GuiSettings { idle_lock_minutes: 15, lock_on_screen_lock: true, tray: false, clipboard_seconds: 30, browser_extension: false, width: 1000, height: 680 }
+        GuiSettings { idle_lock_minutes: 15, lock_on_screen_lock: true, tray: false, clipboard_seconds: 30, browser_extension: false, hello_asked: false, width: 1000, height: 680 }
     }
 }
 

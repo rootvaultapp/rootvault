@@ -43,6 +43,18 @@ fn parse_file(bytes: &[u8]) -> Result<KeystoreFile> {
     Ok(file)
 }
 
+/// Changes whenever the keystore gets a new key: with the unlock secret and with the TPM
+/// binding. It is made of the salt, which is in the file for everyone to read.
+#[cfg(windows)]
+pub fn mark(path: &Path) -> Result<crypto::Hash> {
+    Ok(mark_of(&parse_file(&std::fs::read(path)?)?))
+}
+
+#[cfg(windows)]
+fn mark_of(file: &KeystoreFile) -> crypto::Hash {
+    crypto::Hash::of(&file.kdf.salt)
+}
+
 fn lock(path: &Path) -> Result<std::fs::File> {
     let f = std::fs::OpenOptions::new()
         .create(true)
@@ -161,6 +173,12 @@ impl FileKeystore {
     pub fn with_sealer(mut self, sealer: Box<dyn Sealer>) -> Self {
         self.sealer = Some(sealer);
         self
+    }
+
+    /// Which unlock secret and binding the open keystore has, see [`mark`].
+    #[cfg(windows)]
+    pub fn mark(&self) -> crate::crypto::Hash {
+        mark_of(&self.file)
     }
 
     /// Whether `secret` is the current unlock secret (one Argon2id derivation, no TPM).

@@ -141,9 +141,13 @@ impl OwnUser {
     }
 }
 
+pub(crate) fn own_user_id() -> io::Result<String> {
+    OwnUser::new()?.text()
+}
+
 /// Create one instance of the pipe `name`. `first`: fail when the pipe exists already.
 fn create(name: &[u16], first: bool) -> io::Result<OwnedHandle> {
-    let user = OwnUser::new()?.text()?;
+    let user = own_user_id()?;
     // Owned by this user (an elevated program would otherwise create objects owned by the
     // administrators group), full access for this user, nobody else, nothing inherited.
     let sddl = wide(&format!("O:{user}D:P(A;;GA;;;{user})"));

@@ -18,6 +18,8 @@ pub mod inject;
 pub mod ipc;
 pub mod generator;
 pub mod harden;
+#[cfg(windows)]
+pub mod hello;
 pub mod hlc;
 pub mod keystore;
 pub mod model;

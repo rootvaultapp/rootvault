@@ -14,6 +14,8 @@ pub use unix::{Listener, Stream};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
+pub(crate) use windows::own_user_id;
+#[cfg(windows)]
 pub use windows::{Listener, Stream};
 
 #[cfg(test)]

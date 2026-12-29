@@ -473,6 +473,22 @@ impl App {
         self.keystore.pin_key()
     }
 
+    /// What Windows Hello stores, while unlocked.
+    #[cfg(windows)]
+    pub fn quick_key(&self) -> Option<crate::hello::QuickKey> {
+        Some(crate::hello::QuickKey { k_pin: self.pin_key()?, keystore: self.keystore.mark() })
+    }
+
+    /// [`App::open_with_pin_key`], but a key that belongs to an earlier unlock secret is refused
+    /// before the TPM would count it as a wrong try.
+    #[cfg(windows)]
+    pub fn open_with_quick_key(home: &Home, key: &crate::hello::QuickKey, profile: KdfProfile) -> Result<App> {
+        if crate::keystore::mark(&home.keystore_path())? != key.keystore {
+            return Err(Error::WrongPassword);
+        }
+        Self::open_with_pin_key(home, &key.k_pin, profile)
+    }
+
     pub fn home(&self) -> &Home {
         &self.home
     }
@@ -502,7 +518,14 @@ impl App {
 
     /// Bind the keystore to the TPM (or release it), with the given unlock secret.
     pub fn set_tpm(&mut self, unlock_secret: &[u8], bind: bool) -> Result<()> {
-        self.keystore.rekey(unlock_secret, bind)
+        self.rekey(unlock_secret, bind)
+    }
+
+    fn rekey(&mut self, unlock_secret: &[u8], bind: bool) -> Result<()> {
+        self.keystore.rekey(unlock_secret, bind)?;
+        #[cfg(windows)]
+        crate::hello::keystore_changed(&self.home);
+        Ok(())
     }
 
     /// Check an unlock secret against the keystore file (slow: one Argon2id derivation,
@@ -514,7 +537,7 @@ impl App {
 
     /// Change the unlock secret to a separate one (this ends any master password link).
     pub fn change_unlock_secret(&mut self, new_secret: &[u8]) -> Result<()> {
-        self.keystore.change_unlock_secret(new_secret)?;
+        self.rekey(new_secret, self.is_tpm_bound())?;
         self.set_link(&UnlockLink::Separate)
     }
 
@@ -556,8 +579,7 @@ impl App {
             session.verify_master_password(master_password)?;
         }
         let salt = session.master_salt().ok_or_else(|| Error::invalid("this vault has no verified block yet"))?;
-        let bound = self.keystore.is_tpm_bound();
-        self.keystore.rekey(master_password, bound)?;
+        self.rekey(master_password, self.is_tpm_bound())?;
         self.set_link(&UnlockLink::Vault { local_id: session.local_id().to_string(), salt })
     }
 
