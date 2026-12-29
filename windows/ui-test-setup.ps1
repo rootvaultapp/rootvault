@@ -15,7 +15,10 @@ param(
     # Save pictures of the app's own window here.
     [string]$Shots,
     # Take each picture in dark too, by switching this user's apps to dark for a moment.
-    [switch]$Looks
+    [switch]$Looks,
+    # Also bind a made-up installation to the TPM of this computer, unlock and release it. Only
+    # with the right secret, so that the TPM counts nothing.
+    [switch]$Tpm
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3
@@ -83,6 +86,12 @@ function Invoke-Check([string[]]$Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "bridge-check $($Arguments[0]) failed" }
     $out
 }
+# This test types wrong passwords, and the TPM would count them for everything that uses it.
+function Skip-Tpm {
+    if (-not (Test-Tpm)) { return }
+    $box = Wait-For { Find-Id 'UseTpm' } 'the choice for the TPM'
+    if (Test-On $box) { Switch-Element $box }
+}
 function Open-Unlocked([string]$Secret, [string]$Vault) {
     Enter-Password $Secret
     # A single vault opens by itself.
@@ -130,8 +139,13 @@ try {
     Start-App $App 'Way'
     Check (Test-Page 'Set up Rootvault') 'without a keystore the app starts with setting up'
     Check ((Find-Id 'SetupItem') -and -not (Find-Id 'UnlockItem') -and -not (Find-Id 'LockItem') -and -not (Find-Id 'VaultsItem')) 'and offers nothing that needs a vault'
+    if (Test-Tpm) {
+        Check (Test-On (Wait-For { Find-Id 'UseTpm' } 'the choice for the TPM')) 'binding to the TPM is chosen'
+        Check ([bool](Wait-Text '*pair it again from another device, or use a paper backup.')) 'with the way back if it breaks'
+    }
     Fill 'DeviceName' 'Test PC'
     Save-Look 'first-start'
+    Skip-Tpm
     Press 'Go'
     Check ([bool](Wait-Text 'Enter the master password.')) 'an empty form says what is missing'
     Fill 'Master' 'abc'; Fill 'MasterRepeat' 'abd'
@@ -171,12 +185,45 @@ try {
     Check ((Test-Path (Join-Path $new 'chain')) -and (Find-Id 'DevicesItem') -and -not (Find-Id 'SetupItem')) 'the vault is created and opens'
     Lock-App
     Open-Unlocked $password 'Home'
-    Check $true 'its master password unlocks the app'
+    Start-Sleep -Seconds 2
+    Check (-not ((Get-Texts) -match '^Protect Rootvault with')) 'its master password unlocks the app, and what was refused is not offered again'
     Check (Close-App) 'the app closes'
+
+    if ($Tpm) {
+        Write-Host 'the TPM'
+        Use-Home 'bound'
+        Start-App $App 'Way'
+        [void](Wait-For { Find-Id 'UseTpm' } 'the choice for the TPM')
+        Fill 'DeviceName' 'Test PC'; Fill 'VaultName' 'Bound'; Fill 'Master' $password; Fill 'MasterRepeat' $password
+        Fill 'StoreFolder' (New-Folder 'bound store')
+        Press 'Go'
+        [void](Wait-For { Find-Id 'SyncButton' } 'the new vault' 90)
+        $keystore = Join-Path $env:ROOTVAULT_HOME 'keystore.json'
+        Check ([IO.File]::ReadAllText($keystore) -match '"tpm":\s*\{') 'a new installation is bound to the TPM'
+        Check (Close-App) 'the app closes'
+        Start-App
+        Open-Unlocked $password 'Bound'
+        Go-To 'SecurityItem'
+        [void](Wait-For { Find-Id 'ReleaseTpm' } 'the binding')
+        Save-Look 'security-tpm'
+        Press 'ReleaseTpm'
+        Save-Look 'release-tpm'
+        Answer-Secrets 'Release' $password
+        [void](Wait-For { Find-Id 'BindTpm' } 'the end of the binding' 60)
+        Check ([IO.File]::ReadAllText($keystore) -notmatch '"tpm":\s*\{') 'and released again'
+        Press 'BindTpm'
+        Answer-Secrets 'Bind' $password
+        [void](Wait-For { Find-Id 'ReleaseTpm' } 'the binding' 60)
+        Lock-App
+        Open-Unlocked $password 'Bound'
+        Check $true 'bound again, it unlocks'
+        Check (Close-App) 'the app closes'
+    }
 
     Write-Host 'join through the storage'
     Use-Home 'joiner'
     Start-App $App 'Way'
+    Skip-Tpm
     Choose 'Join a vault that another device has, through its storage'
     Fill 'StoreFolder' $store; Fill 'DeviceName' 'Test tablet'
     Choose 'A separate unlock secret'
@@ -190,7 +237,7 @@ try {
     Save-Look 'join-waiting'
     Lock-App
     Enter-Password $password
-    Invoke-Element (Wait-For { Get-Rows 'List' | Select-Object -First 1 } 'the waiting request')
+    # The only one, so it opens by itself.
     [void](Test-Page 'Waiting for approval')
     Check ((Get-Code) -eq $code) 'the request is still there after a lock'
     Press 'CancelJoin'; Answer 'Cancel the request'
@@ -212,6 +259,7 @@ try {
     Write-Host 'cancel the first join'
     Use-Home 'joiner2'
     Start-App $App 'Way'
+    Skip-Tpm
     Choose 'Join a vault with files, for example on a USB stick'
     Choose 'A separate unlock secret'
     Fill 'UnlockSecret' $password; Fill 'UnlockSecretRepeat' $password
@@ -222,6 +270,7 @@ try {
     Check ((Test-Page 'Set up Rootvault') -and -not (Test-Path (Join-Path $env:ROOTVAULT_HOME 'settings.json'))) 'nothing stays, and setting up starts again'
 
     Write-Host 'join with files'
+    Skip-Tpm
     Choose 'Join a vault with files, for example on a USB stick'
     Choose 'A separate unlock secret'
     Fill 'UnlockSecret' $password; Fill 'UnlockSecretRepeat' $password
@@ -402,7 +451,8 @@ try {
     $address = $server.StandardOutput.ReadLine()
     Start-App
     Enter-Password $better
-    [void](Wait-For { Find-Id 'AddButton' } 'the vaults')
+    [void](Wait-For { (Find-Id 'SyncButton') -or (Find-Id 'AddButton') } 'the vault')
+    Go-To 'VaultsItem'
     Press 'AddButton'; [void](Test-Page 'Add a vault')
     Select-Choice 'StoreKind' 'Nextcloud'
     Press 'OtherLogin'

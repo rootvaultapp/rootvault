@@ -104,9 +104,15 @@ function Enter-Password([string]$Text) {
 }
 function Open-Vault {
     Enter-Password $password
-    $row = Wait-For { Get-Rows 'List' | Where-Object { $_.Current.Name -like 'Personal*' } } 'the list of vaults'
-    Invoke-Element $row
+    # The vault used last opens by itself.
     [void](Wait-For { @(Get-Rows 'Items').Count -gt 0 } 'the items')
+}
+# Is there a TPM? Its offers and choices are only there then.
+function Test-Tpm { [bool](Get-PnpDevice -Class SecurityDevices -Status OK -ErrorAction Ignore | Where-Object InstanceId -like 'ACPI\*') }
+function Close-Offer {
+    $bar = Wait-For { Find-Id 'OfferBar' } 'the offer' 10
+    Invoke-Element ($bar.FindFirst($scope, (New-Object System.Windows.Automation.PropertyCondition($automation::AutomationIdProperty, 'CloseButton'))))
+    [void](Wait-For { -not (Find-Id 'OfferButton') } 'the end of the offer' 5)
 }
 function Search-Items([string]$Text) {
     $edit = New-Object System.Windows.Automation.PropertyCondition($automation::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)

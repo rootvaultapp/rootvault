@@ -92,6 +92,9 @@ function Save-Pages([string]$Look) {
     (Find-Id 'OtherBrowsers').GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     (Wait-For { Find-Id 'BrowserKey' } 'the box for the key' 5).SetFocus()
     Save-Shot "browsers-$Look"
+    Go-To 'SecurityItem'
+    (Wait-For { Find-Id 'UseHello' } 'the switch for Windows Hello').GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()
+    Save-Shot "security-$Look"
     Go-To 'AboutItem'; [void](Wait-For { Find-Name 'Licenses of the Rust libraries' } 'the about page')
     Save-Shot "about-$Look"
     Lock-App
@@ -160,7 +163,62 @@ try {
     $clock.Restart()
     Open-Vault
     Write-Host ("       unlocked and opened after {0:0} ms" -f $clock.Elapsed.TotalMilliseconds)
-    Check $true 'the right password opens the vault'
+    Check (-not (Find-Id 'List')) 'the right password opens the vault used last, without the list of vaults'
+
+    Write-Host 'offers'
+    # Never accepted here: the TPM and Windows Hello of this computer are not for this test.
+    if (Test-Tpm) {
+        [void](Wait-For { Find-Id 'OfferButton' } 'the offer of the TPM' 10)
+        Check ([bool]((Get-Texts) -match '^Protect Rootvault with this computer.s TPM') -and [bool]((Get-Texts) -match 'pair it again from another device, or use a paper backup')) 'the TPM is offered, with the way back if it breaks'
+        Save-Shot 'offer-tpm-light'
+        Lock-App
+        Check (-not (Find-Id 'OfferButton')) 'a lock takes the offer away'
+        Open-Vault
+        Close-Offer
+        Lock-App
+        Open-Vault
+        Start-Sleep -Seconds 2
+        Check (-not ((Get-Texts) -match '^Protect Rootvault with this computer.s TPM')) 'closed, it does not come back'
+    } else { Write-Host '  SKIP the TPM: there is none' }
+    Start-Sleep -Seconds 2
+    $offered = [bool](Find-Id 'OfferButton')
+    if ($offered) { Check ([bool]((Get-Texts) -match 'Anyone who knows the Windows PIN can open it too')) 'Windows Hello is offered, with what it means'; Save-Shot 'offer-hello-light' }
+    Go-To 'SecurityItem'
+    $switch = Wait-For { Find-Id 'UseHello' } 'the switch for Windows Hello'
+    Check ($switch.Current.IsEnabled -eq $offered -and -not (Test-On $switch)) "the switch under Security is off, and can be used if Windows Hello is set up ($offered)"
+    Check ([bool](Find-Id 'BindTpm') -eq (Test-Tpm) -and -not (Find-Id 'ReleaseTpm')) 'and the TPM can be used there later'
+    if ($offered) {
+        Close-Offer
+        Lock-App
+        Open-Vault
+        Start-Sleep -Seconds 3
+        Check (-not (Find-Id 'OfferButton') -and (Get-Settings).hello_asked) 'Windows Hello is offered once'
+    }
+
+    Write-Host 'the vault used last'
+    Go-To 'VaultsItem'
+    $row = Wait-For { Get-Rows 'List' | Where-Object { $_.Current.Name -like 'Travel*' } } 'the list of vaults'
+    $row.SetFocus()
+    Send-Keys '~'
+    [void](Wait-For { @(Get-Rows 'Items' | Where-Object { $_.Current.Name -like 'Hotel*' }).Count -eq 1 } 'the other vault')
+    Lock-App
+    Enter-Password $password
+    Check ([bool](Wait-For { @(Get-Rows 'Items' | Where-Object { $_.Current.Name -like 'Hotel*' }).Count -eq 1 } 'the other vault')) 'the list leads to another vault, and that one opens after the next unlock'
+    Lock-App
+    $boxes = Join-Path $testHome 'vaults'
+    Rename-Item $boxes 'vaults away'
+    Enter-Password $password
+    [void](Wait-For { (Get-Texts) -match '^The vault you used last could not be opened\.' } 'the message')
+    Check (@(Get-Rows 'List').Count -eq 2) 'if it cannot be opened, the list appears and says so'
+    Save-Shot 'vault-failed-light'
+    Lock-App
+    if (Test-Path $boxes) { Remove-Item -Recurse $boxes }
+    Rename-Item "$boxes away" 'vaults'
+    Enter-Password $password
+    [void](Wait-For { @(Get-Rows 'Items').Count -gt 0 } 'the items')
+    Go-To 'VaultsItem'
+    Invoke-Element (Wait-For { Get-Rows 'List' | Where-Object { $_.Current.Name -like 'Personal*' } } 'the list of vaults')
+    [void](Wait-For { @(Get-Rows 'Items').Count -gt 5 } 'the items')
 
     Write-Host 'items'
     Search-Items ('m' + [char]0xFC + 'ller')
@@ -227,11 +285,8 @@ try {
     Check $true 'Ctrl+L locks'
     [void](Wait-For { (Find-Id 'Password').Current.HasKeyboardFocus } 'the focus in the password box' 5)
     Send-Keys "$password~"
-    [void](Wait-For { @(Get-Rows 'List' | Where-Object { $_.Current.HasKeyboardFocus }).Count -eq 1 } 'the focus in the list of vaults')
-    for ($i = 0; $i -lt 5 -and -not (Get-Rows 'List' | Where-Object { $_.Current.HasKeyboardFocus -and $_.Current.Name -like 'Personal*' }); $i++) { Send-Keys '{DOWN}'; Start-Sleep -Milliseconds 200 }
-    Send-Keys '~'
     [void](Wait-For { @(Get-Rows 'Items').Count -gt 0 } 'the items')
-    Check $true 'password, Enter and arrow keys open a vault; the focus is always in the right place'
+    Check $true 'password and Enter open the vault; the focus is always in the right place'
     Send-Keys 'router'
     [void](Wait-For { @(Get-Rows 'Items').Count -eq 1 } 'one search result')
     Send-Keys '{DOWN}'
@@ -709,8 +764,6 @@ try {
     (Wait-For { Find-Id 'Password' } 'Password' 5).SetFocus()
     Start-Sleep -Milliseconds 300
     Send-Keys "$password~"
-    $row = Wait-For { Get-Rows 'List' | Where-Object { $_.Current.Name -like 'Personal*' } } 'the list of vaults'
-    Invoke-Element $row
     [void](Wait-For { @(Get-Rows 'Items').Count -gt 0 } 'the items')
     Search-Items 'router'
     Select-Element (Wait-For { $r = @(Get-Rows 'Items'); if ($r.Count -eq 1) { $r[0] } } 'one search result')
