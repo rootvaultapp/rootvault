@@ -35,7 +35,7 @@ Open <https://rootvault.sprei.cloud/browser/> and click *Install*. The add-on is
    * **Firefox, Zen, LibreWolf:** `about:debugging` → This Firefox → *Load Temporary Add-on…* → `dist/firefox/manifest.json`. A temporary add-on is gone after a restart; for a permanent one install the signed build (above). Remove the signed one first: both have the same id.
    * **Chromium, Chrome, Brave, Thorium, Vivaldi:** `chrome://extensions` → Developer mode → *Load unpacked* → `dist/chromium`. The fixed key in the manifest keeps the id `gdoefenklgcpeddemhaknmaimgfbdddl` that the host manifest allows.
 3. Click the Rootvault button in the toolbar, pair the browser (compare the emoji grid and letters with the ones the app shows, click Allow there). If the popup says *Connector missing*, the browser found no manifest: check step 1, or add the browser's folder.
-4. Saving typed logins is off until you switch it on in the extension's settings (it needs access to all websites).
+4. Two things are off until you switch them on in the extension's settings, because they need access to all websites: saving typed logins, and a menu with your logins when you click a login field. Without the menu, open the popup with the toolbar button or Ctrl+Shift+L. A website can notice the menu, and a hostile one can try to trick you into a click on it; design.md §15 says what the extension does about that.
 
 ## End-to-end tests
 

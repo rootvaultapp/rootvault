@@ -2,7 +2,7 @@
 // Usage: node build.mjs [--zip] [--test]
 // --test builds dist-test/ for tools/browser-test: access to all sites granted at install
 // (no permission prompt to click), the popup takes ?tab=<id> to act on another tab, and
-// the save bar's shadow root is open so the test can find its buttons.
+// the shadow roots of the save bar and the menu are open so the test can find their buttons.
 import { build } from "esbuild";
 import { cpSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -63,7 +63,7 @@ for (const [name, manifest] of Object.entries(targets)) {
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   await build({
-    entryPoints: ["src/background.ts", "src/popup.ts", "src/options.ts", "src/fill.ts", "src/save.ts"],
+    entryPoints: ["src/background.ts", "src/popup.ts", "src/options.ts", "src/fill.ts", "src/save.ts", "src/suggest.ts"],
     outdir: out,
     bundle: true,
     format: "iife",

@@ -44,12 +44,18 @@ export type Op =
   | { op: "generate"; tabId: number; url: string; page: string }
   | { op: "save_enabled" }
   | { op: "set_save_enabled"; on: boolean }
+  | { op: "suggest_enabled" }
+  | { op: "set_suggest_enabled"; on: boolean }
   | { op: "redirected_save"; tabId: number }
   | { op: "redirected_save_answer"; tabId: number; id: string; action: Bar["action"]; accept: boolean }
   // From the save script:
   | { op: "captured"; page: string; url: string; username: string; password: string }
   | { op: "pending_bar"; page: string }
-  | { op: "save_answer"; id: string; page: string; accept: boolean };
+  | { op: "save_answer"; id: string; page: string; accept: boolean }
+  // From the suggest script:
+  | { op: "suggest"; url: string }
+  | { op: "suggest_fill"; url: string; item: string }
+  | { op: "suggest_unlock" };
 
 export type Answer<T = unknown> = { ok: true; value: T } | { ok: false; code: string; message: string };
 
@@ -77,6 +83,9 @@ export interface SaveAnswer {
   done: boolean;
   message?: string;
 }
+
+/** What the menu at a login field shows. */
+export type Suggestions = { state: "ready"; logins: LoginSummary[] } | { state: "locked"; app: "desktop" | "terminal" };
 
 export async function ask<T>(msg: Op): Promise<T> {
   const a = (await chrome.runtime.sendMessage(msg)) as Answer<T> | undefined;

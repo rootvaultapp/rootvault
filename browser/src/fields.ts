@@ -94,6 +94,22 @@ export function loginRoot(doc: Document): ParentNode | undefined {
   return usernameField(doc) ? doc : undefined;
 }
 
+const LOGIN_HINT = /user|login|log-in|signin|sign-in|account|benutzer|anmelde|identifier|nutzer/i;
+
+/** Whether the logins of the site belong at this field: it is one that `fillLogin` would fill. */
+export function takesLogin(el: Element): el is HTMLInputElement {
+  if (!usable(el)) return false;
+  const root = el.form ?? document;
+  const passwords = passwordFields(root);
+  const password = currentPassword(passwords);
+  // A sign-up form wants a new login.
+  if (passwords.length > 0 && !password) return false;
+  if (el === password) return true;
+  if (el !== usernameField(root, password)) return false;
+  // Without a password beside it, a field for an email address can be one for a newsletter.
+  return password !== undefined || LOGIN_HINT.test(`${hints(el)} ${location.pathname}`);
+}
+
 /** Fields of a one-time code: one field, or several one-character fields in a row. */
 export function codeFields(doc: Document): HTMLInputElement[] {
   const inputs = Array.from(doc.querySelectorAll("input")).filter(usable);

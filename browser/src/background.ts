@@ -3,13 +3,16 @@
 // save script. It keeps no vault data: values to fill pass through on their way into the
 // page, and a submitted login waits here only until the user answers the save prompt.
 
-import type { Answer, Bar, FillResult, Logins, Op, RedirectedSave, SaveAnswer, StatusView } from "./messages";
+import type { Answer, Bar, FillResult, LoginSummary, Logins, Op, RedirectedSave, SaveAnswer, StatusView, Suggestions } from "./messages";
 import { Native, RvError } from "./native";
 import { type PairingCode, pairingCode, randomHex } from "./pairing";
 import type { Probe } from "./fill";
 
 const native = new Native((event) => {
-  if (event === "locked" || event === "app_closed" || event === "disconnected") confirmations.clear();
+  if (event === "locked" || event === "app_closed" || event === "disconnected") {
+    confirmations.clear();
+    closeMenus();
+  }
   if (event === "unlocked" || event === "locked" || event === "app_closed" || event === "disconnected") changed();
 });
 
@@ -131,8 +134,11 @@ type FillFrame = Probe & { frameId: number; documentId?: string };
 
 const pageChanged = () => new Error("The page changed. Reopen Rootvault to fill on this page.");
 
-async function probeFrames(tabId: number, allFrames: boolean): Promise<FillFrame[]> {
-  const target = allFrames ? { tabId, allFrames: true } : { tabId, frameIds: [0] };
+function probeFrames(tabId: number, allFrames: boolean): Promise<FillFrame[]> {
+  return probeTarget(allFrames ? { tabId, allFrames: true } : { tabId, frameIds: [0] });
+}
+
+async function probeTarget(target: chrome.scripting.InjectionTarget): Promise<FillFrame[]> {
   await chrome.scripting.executeScript({ target, files: ["fill.js"] });
   const results = await chrome.scripting.executeScript({
     target,
@@ -145,6 +151,25 @@ async function fillPage(tabId: number, url: string): Promise<string> {
   const [top] = await probeFrames(tabId, false);
   if (!top || top.url !== url || !webOrigin(url)) throw pageChanged();
   return top.token;
+}
+
+/** Put values into one frame, if it still holds the document that was looked at. */
+async function writeValues(tabId: number, frame: FillFrame, kind: FillKind | "new", values: string[]): Promise<number> {
+  const target = frame.documentId ? { tabId, documentIds: [frame.documentId] } : { tabId, frameIds: [frame.frameId] };
+  const results = await chrome.scripting.executeScript({
+    target,
+    func: (token: string, url: string, kind: FillKind | "new", values: string[]) =>
+      (globalThis as any).rootvault?.fill(token, url, kind, values) ?? 0,
+    args: [frame.token, frame.url, kind, values],
+  }).catch(() => []);
+  return Number(results[0]?.result ?? 0);
+}
+
+interface LoginValues {
+  username: string;
+  password: string;
+  fits: boolean;
+  totp_copied: boolean;
 }
 
 /** Check the frame's own address under the item's matching rule. */
@@ -208,9 +233,7 @@ async function fill(msg: Extract<Op, { op: "fill" | "fill_code" }>): Promise<Fil
   let values: string[];
   let totpCopied = false;
   if (kind === "login") {
-    const v = await call<{ username: string; password: string; fits: boolean; totp_copied: boolean }>(
-      "fill", { item, url: plan.top.url }, 30_000,
-    );
+    const v = await call<LoginValues>("fill", { item, url: plan.top.url }, 30_000);
     if (!v.fits && !confirmation) {
       await requireCurrentTop(tabId, plan.top);
       return confirmFill(tabId, plan);
@@ -224,16 +247,7 @@ async function fill(msg: Extract<Op, { op: "fill" | "fill_code" }>): Promise<Fil
   await requireCurrentTop(tabId, plan.top);
 
   let filled = 0;
-  for (const frame of targets) {
-    const target = frame.documentId ? { tabId, documentIds: [frame.documentId] } : { tabId, frameIds: [frame.frameId] };
-    const results = await chrome.scripting.executeScript({
-      target,
-      func: (token: string, url: string, kind: FillKind, values: string[]) =>
-        (globalThis as any).rootvault?.fill(token, url, kind, values) ?? 0,
-      args: [frame.token, frame.url, kind, values],
-    }).catch(() => []);
-    filled += Number(results[0]?.result ?? 0);
-  }
+  for (const frame of targets) filled += await writeValues(tabId, frame, kind, values);
   return { filled, totpCopied };
 }
 
@@ -249,13 +263,7 @@ async function generate(msg: Extract<Op, { op: "generate" }>): Promise<{ filled:
   if (!top.fresh) return { filled: 0 };
   const { password } = await call<{ password: string }>("generate", {}, 30_000);
   await requireCurrentTop(tabId, top);
-  const target = top.documentId ? { tabId, documentIds: [top.documentId] } : { tabId, frameIds: [0] };
-  const results = await chrome.scripting.executeScript({
-    target,
-    func: (token: string, url: string, values: string[]) => (globalThis as any).rootvault?.fill(token, url, "new", values) ?? 0,
-    args: [top.token, top.url, [password]],
-  }).catch(() => []);
-  return { filled: Number(results[0]?.result ?? 0) };
+  return { filled: await writeValues(tabId, top, "new", [password]) };
 }
 
 function webOrigin(url: string | undefined): string | undefined {
@@ -278,7 +286,6 @@ function hostOf(url: string): string {
 
 // ---- saving logins
 
-const SAVE_SCRIPT = "rootvault-save";
 const PENDING_MS = 5 * 60_000;
 
 type SaveCheck = { action: "new" | "update" | "same"; item?: string; title?: string };
@@ -359,66 +366,81 @@ function pendingFor(tabId: number): PendingSave | undefined {
   return p;
 }
 
-const savePermission = { origins: ["<all_urls>"] };
+// ---- the two features with a script on every page
 
-async function saveRegistered(): Promise<boolean> {
-  return (await chrome.scripting.getRegisteredContentScripts({ ids: [SAVE_SCRIPT] })).length > 0;
+const allSites = { origins: ["<all_urls>"] };
+
+interface Feature {
+  script: string;
+  file: string;
+  setting: string;
+  needs: string;
+  /** Forget what the feature holds, also for pages that keep running its script. */
+  stop: () => void;
 }
 
-async function saveAllowed(): Promise<boolean> {
-  const { saveLogins } = await chrome.storage.local.get("saveLogins");
-  return saveLogins === true && (await chrome.permissions.contains(savePermission));
+const SAVING: Feature = { script: "rootvault-save", file: "save.js", setting: "saveLogins", needs: "Saving needs access to all websites.", stop: discardSaves };
+const SUGGESTING: Feature = {
+  script: "rootvault-suggest", file: "suggest.js", setting: "suggestLogins", needs: "Showing logins at the field needs access to all websites.", stop: closeMenus,
+};
+
+async function isRegistered(f: Feature): Promise<boolean> {
+  return (await chrome.scripting.getRegisteredContentScripts({ ids: [f.script] })).length > 0;
 }
 
-async function saveEnabled(): Promise<boolean> {
-  return await saveAllowed() && await saveRegistered();
+async function isAllowed(f: Feature): Promise<boolean> {
+  return (await chrome.storage.local.get(f.setting))[f.setting] === true && (await chrome.permissions.contains(allSites));
 }
 
-async function registerSaveScript() {
-  await chrome.scripting.registerContentScripts([
-    { id: SAVE_SCRIPT, matches: ["<all_urls>"], js: ["save.js"], allFrames: true, runAt: "document_idle", persistAcrossSessions: true },
-  ]);
+async function isEnabled(f: Feature): Promise<boolean> {
+  return await isAllowed(f) && await isRegistered(f);
 }
 
-let saveSetting = Promise.resolve();
-function updateSaveSetting(on?: boolean): Promise<boolean> {
-  const update = saveSetting.then(async () => {
-    const registered = await saveRegistered();
-    const enabled = on ?? await saveAllowed();
+let settings = Promise.resolve();
+/** Switch a feature, or without `on` make its script match its setting and the permission. */
+function updateFeature(f: Feature, on?: boolean): Promise<boolean> {
+  const update = settings.then(async () => {
+    const registered = await isRegistered(f);
+    const enabled = on ?? await isAllowed(f);
+    const unregister = () => chrome.scripting.unregisterContentScripts({ ids: [f.script] });
     if (!enabled) {
-      // Disable captures before removing the script, including on already open pages.
-      discardSaves();
-      await chrome.storage.local.set({ saveLogins: false });
-      if (registered) await chrome.scripting.unregisterContentScripts({ ids: [SAVE_SCRIPT] });
+      // Disable it before removing the script, including on already open pages.
+      f.stop();
+      await chrome.storage.local.set({ [f.setting]: false });
+      if (registered) await unregister();
       return false;
     }
     try {
-      if (!(await chrome.permissions.contains(savePermission))) throw new Error("Saving needs access to all websites.");
-      if (!registered) await registerSaveScript();
-      if (on === true) await chrome.storage.local.set({ saveLogins: true });
+      if (!(await chrome.permissions.contains(allSites))) throw new Error(f.needs);
+      if (!registered) {
+        await chrome.scripting.registerContentScripts([
+          { id: f.script, matches: ["<all_urls>"], js: [f.file], allFrames: true, runAt: "document_idle", persistAcrossSessions: true },
+        ]);
+      }
+      if (on === true) await chrome.storage.local.set({ [f.setting]: true });
       return true;
     } catch (e) {
-      discardSaves();
-      await chrome.storage.local.set({ saveLogins: false });
-      if (!registered && await saveRegistered()) {
-        await chrome.scripting.unregisterContentScripts({ ids: [SAVE_SCRIPT] });
-      }
+      f.stop();
+      await chrome.storage.local.set({ [f.setting]: false });
+      if (!registered && await isRegistered(f)) await unregister();
       throw e;
     }
   });
-  saveSetting = update.then(() => {}, () => {});
+  settings = update.then(() => {}, () => {});
   return update;
 }
 
-const reconcileSaveSetting = () => void updateSaveSetting().catch(() => {});
-chrome.runtime.onStartup?.addListener(reconcileSaveSetting);
+const reconcileSettings = () => {
+  for (const f of [SAVING, SUGGESTING]) void updateFeature(f).catch(() => {});
+};
+chrome.runtime.onStartup?.addListener(reconcileSettings);
 chrome.runtime.onInstalled.addListener(() => {
-  reconcileSaveSetting();
+  reconcileSettings();
   // tools/browser-test drives the extension through its own page; WebDriver BiDi may not
   // open extension pages itself.
   if (TEST_BUILD) void chrome.tabs.create({ url: "options.html?test" });
 });
-chrome.permissions.onRemoved?.addListener(reconcileSaveSetting);
+chrome.permissions.onRemoved?.addListener(reconcileSettings);
 
 function activeSender(sender: chrome.runtime.MessageSender): boolean {
   return !sender.documentLifecycle || sender.documentLifecycle === "active";
@@ -450,7 +472,7 @@ async function captured(sender: chrome.runtime.MessageSender, msg: Extract<Op, {
   };
   pendingSaves.set(tabId, p);
   try {
-    if (!(await saveEnabled()) || pendingFor(tabId) !== p) return;
+    if (!(await isEnabled(SAVING)) || pendingFor(tabId) !== p) return;
     // The tab update may have arrived before the capture message from the old document.
     const currentTab = await chrome.tabs.get(tabId);
     if (pendingFor(tabId) !== p) return;
@@ -492,7 +514,7 @@ async function answerSave(tabId: number, p: PendingSave, accept: boolean, recipi
   if (p.busy) return { done: false };
   p.busy = true;
   try {
-    const enabled = await saveEnabled();
+    const enabled = await isEnabled(SAVING);
     if (!current()) return { done: true };
     if (!enabled) {
       discardSave(tabId, p.id);
@@ -532,6 +554,60 @@ async function answerSave(tabId: number, p: PendingSave, accept: boolean, recipi
   }
 }
 
+// ---- the menu at a login field
+
+/** Tabs that may show logins in a page. */
+const menus = new Set<number>();
+
+function closeMenus() {
+  for (const tabId of menus) void chrome.tabs.sendMessage(tabId, { op: "close_menu" }).catch(() => {});
+  menus.clear();
+}
+
+/**
+ * The logins that fit the frame that asks. The browser vouches for its origin, the frame only
+ * for the rest of its address. An embedded frame gets what fits the page around it too.
+ */
+async function loginsFor(sender: chrome.runtime.MessageSender, url: string): Promise<LoginSummary[]> {
+  const origin = webOrigin(url);
+  // A sandboxed document has the address of its site, but the site does not trust it.
+  if (!origin || origin !== webOrigin(sender.url) || sender.origin === "null" || !activeSender(sender)) return [];
+  const { logins } = await call<Logins>("matches", { url });
+  if (sender.frameId === 0) return logins;
+  const top = sender.tab?.url;
+  if (!top || !webOrigin(top)) return [];
+  const around = new Set((await call<Logins>("matches", { url: top })).logins.map((l) => l.id));
+  return logins.filter((l) => around.has(l.id));
+}
+
+/** null: nothing to show, also when Rootvault is closed or this browser is not paired. */
+async function suggest(sender: chrome.runtime.MessageSender, url: string): Promise<Suggestions | null> {
+  const tabId = sender.tab?.id;
+  if (tabId === undefined || !(await isEnabled(SUGGESTING))) return null;
+  try {
+    const logins = await loginsFor(sender, url);
+    if (logins.length === 0) return null;
+    menus.add(tabId);
+    return { state: "ready", logins };
+  } catch (e) {
+    if (!(e instanceof RvError) || e.code !== "locked") return null;
+    const st = await status();
+    return st.state === "locked" ? { state: "locked", app: st.app ?? "desktop" } : null;
+  }
+}
+
+/** Fill the login the user picked in the menu, into the frame with the menu only. */
+async function fillSuggested(sender: chrome.runtime.MessageSender, url: string, item: string): Promise<FillResult> {
+  const tabId = sender.tab?.id;
+  if (tabId === undefined || sender.frameId === undefined || !(await isEnabled(SUGGESTING))) throw pageChanged();
+  const target = sender.documentId ? { tabId, documentIds: [sender.documentId] } : { tabId, frameIds: [sender.frameId] };
+  const [frame] = await probeTarget(target);
+  if (!frame?.login || frame.url !== url || !(await loginsFor(sender, url)).some((l) => l.id === item)) throw pageChanged();
+  const v = await call<LoginValues>("fill", { item, url }, 30_000);
+  if (!v.fits) throw pageChanged();
+  return { filled: await writeValues(tabId, frame, "login", [v.username, v.password]), totpCopied: v.totp_copied };
+}
+
 // ---- messages from the extension's pages
 
 async function handle(msg: Op, sender: chrome.runtime.MessageSender): Promise<unknown> {
@@ -565,9 +641,19 @@ async function handle(msg: Op, sender: chrome.runtime.MessageSender): Promise<un
     case "generate":
       return generate(msg);
     case "save_enabled":
-      return saveEnabled();
+      return isEnabled(SAVING);
     case "set_save_enabled":
-      return updateSaveSetting(msg.on);
+      return updateFeature(SAVING, msg.on);
+    case "suggest_enabled":
+      return isEnabled(SUGGESTING);
+    case "set_suggest_enabled":
+      return updateFeature(SUGGESTING, msg.on);
+    case "suggest":
+      return suggest(sender, msg.url);
+    case "suggest_fill":
+      return fillSuggested(sender, msg.url, msg.item);
+    case "suggest_unlock":
+      return (await isEnabled(SUGGESTING)) ? native.request("unlock") : null;
     case "captured":
       await captured(sender, msg);
       return null;
@@ -600,15 +686,16 @@ async function handle(msg: Op, sender: chrome.runtime.MessageSender): Promise<un
   }
 }
 
-/** What the save script, which runs inside web pages, may ask. */
-const CONTENT_OPS = new Set(["captured", "pending_bar", "save_answer"]);
+/** What the scripts that run inside web pages may ask. */
+const CONTENT_OPS = new Set(["captured", "pending_bar", "save_answer", "suggest", "suggest_fill", "suggest_unlock"]);
 const POPUP_SAVE_OPS = new Set(["redirected_save", "redirected_save_answer"]);
 
 chrome.runtime.onMessage.addListener((msg: Op, sender, sendResponse) => {
   // Only the extension's own pages and scripts; web pages cannot reach this listener.
   if (sender.id !== chrome.runtime.id || typeof msg?.op !== "string" || msg.op === ("changed" as string)) return false;
   // The popup and the options page may ask everything; a script in a web page only what
-  // saving needs, so a compromised page process cannot ask for passwords.
+  // saving and suggesting need, so a compromised page process cannot ask for the passwords of
+  // other sites.
   const fromExtensionPage = (sender.url ?? "").startsWith(chrome.runtime.getURL(""));
   const popupUrl = chrome.runtime.getURL("popup.html");
   const fromPopup = sender.url === popupUrl || (TEST_BUILD && sender.url?.startsWith(popupUrl + "?tab="));

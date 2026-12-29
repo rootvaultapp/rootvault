@@ -29,7 +29,7 @@ function harness() {
   let tabUrl = site;
   let permission = () => true;
   const timers = new Map();
-  const storage = { client: "client", key: "key", saveLogins: true };
+  const storage = { client: "client", key: "key", saveLogins: true, suggestLogins: true };
   const writes = [];
   const requests = [];
   const docs = new Map();
@@ -118,6 +118,8 @@ function harness() {
     reply(fn) { const previous = replyTo; replyTo = (msg) => fn(msg, previous); },
     send(msg, sender = extension) { return new Promise((resolve) => receiver(msg, sender, resolve)); },
     closeTab() { onTabRemoved(1); },
+    setting(values) { Object.assign(storage, values); },
+    event(name) { nativeReceiver({ event: name }); },
     expireCaptures() {
       for (const { fn, ms } of timers.values()) if (ms === 300_000) fn();
     },
@@ -479,4 +481,98 @@ test("generate fills a new password only into a sign-up form of the same top doc
   const fresh = (await h.send({ op: "fill_page", tabId: 1, url: site })).value;
   assert.equal((await h.send({ op: "generate", tabId: 1, url: site, page: fresh })).value.filled, 1);
   assert.deepEqual(h.writes.at(-1), { frameId: 0, kind: "new", values: ["generated-synthetic"] });
+});
+
+// ---- the menu at the login field
+
+const suggest = (url = site) => ({ op: "suggest", url });
+const suggestFill = (url = site, item = "item") => ({ op: "suggest_fill", url, item });
+const inFrame = (url, top) => ({ ...sender("document-child", url), frameId: 1, tab: { id: 1, url: top } });
+const asked = (h, type) => h.requests.filter((r) => r.type === type).length;
+
+test("the menu gets the logins of the asking page, and only that frame is filled", async () => {
+  const h = harness();
+  h.replace(0, site, "top", "document-top");
+  h.replace(1, site, "child", "document-child");
+  const from = sender("document-top");
+  assert.equal((await h.send(suggest(), from)).value.logins[0].id, "item");
+  assert.equal((await h.send(suggestFill(), from)).value.filled, 1);
+  assert.deepEqual(h.writes, [{ frameId: 0, kind: "login", values: ["test", "synthetic"] }]);
+  h.event("locked");
+  assert.equal(h.pageMessages.at(-1)[0], 1);
+  assert.equal(h.pageMessages.at(-1)[1].op, "close_menu");
+});
+
+test("a page gets no logins of an address that is not its own", async () => {
+  const h = harness();
+  h.replace(0, other, "top", "document-top");
+  for (const from of [sender("document-top", other), { ...sender("document-top"), origin: "null" }, { ...sender("document-top"), documentLifecycle: "prerender" }]) {
+    assert.equal((await h.send(suggest(), from)).value, null);
+    assert.equal((await h.send(suggestFill(), from)).ok, false);
+  }
+  assert.equal(asked(h, "matches"), 0);
+  // Its own address, but an item of another site.
+  assert.equal((await h.send(suggestFill(other), sender("document-top", other))).ok, false);
+  assert.equal(asked(h, "fill"), 0);
+  assert.deepEqual(h.writes, []);
+});
+
+test("an embedded frame gets only logins that fit the page around it too", async () => {
+  const h = harness();
+  h.replace(1, site, "child", "document-child");
+  assert.equal((await h.send(suggest(), inFrame(site, other))).value, null);
+  assert.equal((await h.send(suggestFill(), inFrame(site, other))).ok, false);
+  assert.equal(asked(h, "fill"), 0);
+  assert.equal((await h.send(suggest(), inFrame(site, site))).value.logins.length, 1);
+  assert.equal((await h.send(suggestFill(), inFrame(site, site))).value.filled, 1);
+});
+
+test("a menu fill stops when the document changes or the app says it does not fit", async () => {
+  const h = harness();
+  h.replace(0, site, "top");
+  h.reply((msg, previous) => {
+    if (msg.type === "fill") h.replace(0, site, "replacement");
+    return previous(msg);
+  });
+  assert.equal((await h.send(suggestFill(), sender("page"))).value?.filled ?? 0, 0);
+  h.reply((msg, previous) => msg.type === "fill" ? { username: "test", password: "synthetic", fits: false } : previous(msg));
+  assert.equal((await h.send(suggestFill(), sender("page"))).ok, false);
+  assert.deepEqual(h.writes, []);
+});
+
+test("without the setting or the permission a page learns nothing", async () => {
+  const h = harness();
+  h.replace(0, site, "top", "document-top");
+  const from = sender("document-top");
+  const nothing = async () => {
+    const before = h.requests.length;
+    assert.equal((await h.send(suggest(), from)).value, null);
+    assert.equal((await h.send(suggestFill(), from)).ok, false);
+    assert.equal((await h.send({ op: "suggest_unlock" }, from)).value, null);
+    assert.equal(h.requests.length, before);
+  };
+  h.permission(() => false);
+  await nothing();
+  h.permission(() => true);
+  h.setting({ suggestLogins: false });
+  await nothing();
+});
+
+test("a locked app offers to unlock, a closed one nothing", async () => {
+  const h = harness();
+  const fail = (code) => Object.assign(new Error(code), { code });
+  h.reply((msg, previous) => {
+    if (msg.type === "matches") throw fail("locked");
+    return msg.type === "status" ? { running: true, unlocked: false, vault: null, paired: true, app: "terminal" } : previous(msg);
+  });
+  assert.deepEqual({ ...(await h.send(suggest(), sender("page"))).value }, { state: "locked", app: "terminal" });
+  h.reply((msg, previous) => { if (msg.type === "matches") throw fail("not_running"); return previous(msg); });
+  assert.equal((await h.send(suggest(), sender("page"))).value, null);
+});
+
+test("web pages may not switch the menu, and extension pages do not act as pages", async () => {
+  const h = harness();
+  assert.equal((await h.send({ op: "set_suggest_enabled", on: false }, sender("page"))).ok, false);
+  assert.equal((await h.send({ op: "matches", url: site }, sender("page"))).ok, false);
+  assert.equal((await h.send(suggest())).ok, false);
 });

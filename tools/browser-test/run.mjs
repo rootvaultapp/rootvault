@@ -111,6 +111,13 @@ function pages() {
     if (path === "/login") return html(LOGIN);
     if (path === "/welcome") return req.resume().on("end", () => html("<!doctype html><title>Welcome</title><h1>Welcome</h1>"));
     if (path === "/signup") return html(`<!doctype html><title>Sign up</title><form method="post" action="/welcome"><input name="user" autocomplete="username"><input type="password" name="new" autocomplete="new-password"><input type="password" name="again" autocomplete="new-password"><button>Sign up</button></form>`);
+    // A strict policy must not take the menu's style, and a modal dialog must not block it.
+    if (path === "/strict") {
+      res.setHeader("content-security-policy", "default-src 'none'; form-action 'self'");
+      return html(LOGIN);
+    }
+    if (path === "/dialog") return html(`<!doctype html><title>Dialog</title><button>Behind</button><dialog>${LOGIN.slice(LOGIN.indexOf("<form"))}</dialog><script>document.querySelector("dialog").showModal()</script>`);
+    if (path === "/newsletter") return html(`<!doctype html><title>News</title><form method="post" action="/welcome"><input name="email" type="email" placeholder="Your email"><button>Subscribe</button></form>`);
     if (path === "/otp") return html(`<!doctype html><title>Code</title><input id="code" autocomplete="one-time-code" inputmode="numeric">`);
     if (path === "/frame-other") return html(`<!doctype html><title>Frame</title><p>embedded</p><iframe src="http://localhost:${port}/login" width="600" height="300"></iframe>`);
     if (path === "/frame-same") return html(`<!doctype html><title>Frame</title><p>embedded</p><iframe src="/login" width="600" height="300"></iframe>`);
@@ -308,6 +315,14 @@ class Cdp {
     await this.cmd("Page.bringToFront", {}, h.sessionId);
     for (const type of ["mousePressed", "mouseReleased"]) await this.cmd("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }, h.sessionId);
   }
+  async key(h, key) {
+    const code = { Tab: 9, Enter: 13, Escape: 27, ArrowUp: 38, ArrowDown: 40 }[key];
+    for (const type of ["keyDown", "keyUp"]) await this.cmd("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code, ...(key === "Enter" && type === "keyDown" ? { text: "\r" } : {}) }, h.sessionId);
+  }
+  /** A picture of the page as PNG. */
+  async shot(h) {
+    return (await this.cmd("Page.captureScreenshot", {}, h.sessionId)).data;
+  }
   async close(h) {
     await this.cmd("Target.closeTarget", { targetId: h.targetId }).catch(() => {});
   }
@@ -431,6 +446,14 @@ class Bidi {
       context: h.context,
       actions: [{ type: "pointer", id: "mouse", parameters: { pointerType: "mouse" }, actions: [{ type: "pointerMove", x: Math.round(x), y: Math.round(y) }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }] }],
     });
+  }
+  async key(h, key) {
+    const value = { Tab: "\uE004", Enter: "\uE007", Escape: "\uE00C", ArrowUp: "\uE013", ArrowDown: "\uE015" }[key];
+    await this.cmd("input.performActions", { context: h.context, actions: [{ type: "key", id: "keyboard", actions: [{ type: "keyDown", value }, { type: "keyUp", value }] }] });
+  }
+  /** A picture of the page as PNG. */
+  async shot(h) {
+    return (await this.cmd("browsingContext.captureScreenshot", { context: h.context })).data;
   }
   async close(h) {
     if (h === this.helper) return;
@@ -612,8 +635,130 @@ async function scenario(b, app, web) {
   check(barText.includes("Test Login"), "the update bar names the login");
   logins = await app.dump();
   check(logins.find((l) => l.username === "alice")?.password === "new password", "the changed password is stored");
+  await suggestScenario(b, app, web, helper);
   await b.close(login);
   await b.close(helper);
+}
+
+/** The menu at the login field. */
+async function suggestScenario(b, app, web, helper) {
+  const ask = (op) => b.evalIn(helper, `chrome.runtime.sendMessage(${JSON.stringify(op)}).then(a => a.ok && a.value)`);
+  const menu = `[...document.querySelectorAll("div")].map(d => d.shadowRoot?.querySelector(".menu")).find(m => m)`;
+  const shown = (page) => b.evalIn(page, `(() => { const m = ${menu}; return m ? [...m.children].map(c => c.textContent).join("|") : null; })()`);
+  const at = (page, element) => b.evalIn(page, `(() => { const r = ${element}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+  const clickOn = async (page, element) => b.click(page, ...(await at(page, element)));
+  const row = (title) => `[...(${menu})?.querySelectorAll("button") ?? []].find(x => x.textContent.includes(${JSON.stringify(title)}))`;
+  const typed = (page) => b.evalIn(page, `[document.querySelector("[name=user]").value, document.querySelector("[name=pass]").value]`);
+  const filled = (page, what) => until(async () => [await typed(page)].find((v) => v[1]), what);
+  const user = `document.querySelector("[name=user]")`;
+  const appears = (page, what, text) => until(async () => [await shown(page)].find((t) => t?.includes(text)), what);
+
+  let page = await b.open(`${web}/login`);
+  await clickOn(page, user);
+  await sleep(700);
+  check((await shown(page)) === null, "without the setting a login field shows no menu");
+  await b.close(page);
+  check((await ask({ op: "set_suggest_enabled", on: true })) === true, "the menu switched on");
+
+  page = await b.open(`${web}/login`);
+  await b.evalIn(page, `${user}.focus()`);
+  await sleep(700);
+  check((await shown(page)) === null, "a page that sets the focus itself opens no menu");
+  await clickOn(page, user);
+  const text = await appears(page, "the menu", "Test Login");
+  check(text.includes("alice") && !text.includes("Other Site"), "a click on the field shows the logins of this site only");
+  check(await b.evalIn(page, `(() => { const m = ${menu}; return m.scrollHeight <= m.clientHeight; })()`), "two logins need no scroll bar");
+  if (process.env.ROOTVAULT_TEST_SHOTS) {
+    mkdirSync(process.env.ROOTVAULT_TEST_SHOTS, { recursive: true });
+    writeFileSync(join(process.env.ROOTVAULT_TEST_SHOTS, `menu-${b instanceof Cdp ? "chromium" : "firefox"}.png`), Buffer.from(await b.shot(page), "base64"));
+  }
+  await b.evalIn(page, `${row("Test Login")}.click()`);
+  await sleep(1000);
+  check((await typed(page))[1] === "", "a click made by the page's script fills nothing");
+  await clickOn(page, row("Test Login"));
+  const values = await filled(page, "the filled fields");
+  check(values.join() === "alice,new password", "a click of the user fills the login");
+  await app.next((v) => v.copy !== undefined, "the one-time code copy");
+  await until(async () => (await shown(page)) === null, "the menu to close");
+  check(true, "the menu closes after it");
+  await b.close(page);
+
+  // Something of the page above the menu that lets clicks through.
+  page = await b.open(`${web}/login`);
+  await clickOn(page, user);
+  await appears(page, "the menu", "Test Login");
+  await b.evalIn(page, `(() => { const c = document.createElement("div"); c.popover = "manual"; c.textContent = "Win a prize"; c.style.cssText = "inset:0;margin:0;width:100%;height:100%;pointer-events:none;background:white"; document.body.append(c); c.showPopover(); })()`);
+  await sleep(700);
+  await clickOn(page, row("Test Login"));
+  await appears(page, "the reason", "covers this menu");
+  await sleep(500);
+  check((await typed(page))[1] === "", "a covered menu fills nothing and says why");
+  await b.close(page);
+
+  // Only the keyboard.
+  page = await b.open(`${web}/login`);
+  await b.evalIn(page, `${user}.focus()`);
+  await b.key(page, "ArrowDown");
+  await appears(page, "the menu", "Test Login");
+  await b.key(page, "Escape");
+  await until(async () => (await shown(page)) === null, "the menu to close");
+  await b.key(page, "Tab");
+  await appears(page, "the menu at the next field", "Test Login");
+  const picked = () => b.evalIn(page, `(${menu})?.querySelector(".picked")?.textContent ?? ""`);
+  for (let i = 0; i < 5 && !(await picked()).includes("Test Login"); i++) await b.key(page, "ArrowDown");
+  await sleep(600);
+  await b.key(page, "Enter");
+  await filled(page, "the fields filled with the keyboard");
+  check(await b.evalIn(page, `location.pathname === "/login"`), "the keyboard opens the menu, picks and fills, without sending the form");
+  await app.next((v) => v.copy !== undefined, "the one-time code copy");
+  await b.close(page);
+
+  for (const [path, what] of [["/strict", "a page with a strict content policy"], ["/dialog", "a login in a modal dialog"]]) {
+    page = await b.open(`${web}${path}`);
+    await clickOn(page, user);
+    await appears(page, "the menu", "Test Login");
+    check(await b.evalIn(page, `(() => { const s = getComputedStyle(${menu}); const f = ${user}.getBoundingClientRect(); return s.position === "fixed" && s.paddingTop === "4px" && Math.abs((${menu}).getBoundingClientRect().top - f.bottom) < 4; })()`), `${what}: the menu is at its place`);
+    await sleep(600);
+    await clickOn(page, row("Test Login"));
+    await filled(page, "the filled fields");
+    check(true, `${what}: it fills`);
+    await app.next((v) => v.copy !== undefined, "the one-time code copy");
+    await b.close(page);
+  }
+
+  for (const [path, field, what] of [["/newsletter", "[name=email]", "a field for a newsletter"], ["/signup", "[name=user]", "a sign-up form"]]) {
+    page = await b.open(`${web}${path}`);
+    await clickOn(page, `document.querySelector("${field}")`);
+    await sleep(700);
+    check((await shown(page)) === null, `${what} shows no menu`);
+    await b.close(page);
+  }
+
+  // Locked.
+  page = await b.open(`${web}/login`);
+  await clickOn(page, user);
+  await appears(page, "the menu", "Test Login");
+  app.send("lock");
+  await until(async () => (await shown(page)) === null, "the menu to close");
+  check(true, "a lock closes the menu");
+  await clickOn(page, user);
+  const locked = await appears(page, "the menu of a locked app", "Unlock Rootvault");
+  check(!locked.includes("alice"), "while locked it offers only to unlock");
+  await sleep(600);
+  await clickOn(page, row("Unlock Rootvault"));
+  await app.next((v) => v.unlock, "the unlock request");
+  check(true, "which brings up the app");
+  app.send("unlock");
+  await b.key(page, "Escape");
+  await clickOn(page, user);
+  await appears(page, "the menu after unlocking", "Test Login");
+  check((await ask({ op: "set_suggest_enabled", on: false })) === false, "the menu switched off");
+  await until(async () => (await shown(page)) === null, "the menu to close");
+  await clickOn(page, user);
+  await sleep(700);
+  check((await shown(page)) === null, "and gone from open pages too");
+  check((await ask({ op: "save_enabled" })) === true, "saving is still on");
+  await b.close(page);
 }
 
 // ---------------------------------------------------------------- Windows
