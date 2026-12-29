@@ -162,5 +162,5 @@ fn edit_keeps_updates_made_after_the_form_opened() {
             },
         )
         .unwrap();
-    assert_eq!(engine.item(id).unwrap().title, "latest.example");
+    assert_eq!(engine.item(id).unwrap().title, "latest");
 }

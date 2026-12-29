@@ -119,7 +119,7 @@ fn vault_requests() {
 
     assert_eq!(save_check(&st, "https://mail.example.com/x", "alice", "hunter2").unwrap(), SaveCheck::Same { item: mail.clone() });
     assert_eq!(save_check(&st, "https://example.com/x", "alice", "new").unwrap(), SaveCheck::Update { item: mail.clone(), title: "Example Mail".into() });
-    assert_eq!(save_check(&st, "https://shop.example.org/x", "bob", "pw").unwrap(), SaveCheck::New { title: "shop.example.org".into() });
+    assert_eq!(save_check(&st, "https://shop.example.org/x", "bob", "pw").unwrap(), SaveCheck::New { title: "shop-example".into() });
     assert!(save_check(&st, "https://shop.example.org/x", "bob", "").is_err());
 
     save(&mut s, "https://example.com/x", "alice", "new", Some(&mail)).unwrap();
@@ -129,7 +129,7 @@ fn vault_requests() {
     assert_eq!(st.items[&mail].fields["password"].hist[0].val.as_ref().unwrap().value, "hunter2", "old password in the history");
     let new = &st.items[&id];
     assert_eq!(new.field("url").unwrap().value, "http://shop.example.org:8080");
-    assert_eq!(new.title.val, "shop.example.org");
+    assert_eq!(new.title.val, "shop-example");
     assert_eq!(new.field("username").unwrap().value, "bob");
 }
 

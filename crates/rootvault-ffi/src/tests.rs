@@ -36,7 +36,7 @@ fn setup_create_item_lock_and_quick_unlock() {
     let view = e.view().unwrap();
     assert_eq!(view.items.len(), 1);
     let row = &view.items[0];
-    assert_eq!((row.title.as_str(), row.subtitle.as_str(), row.has_password), ("github.com", "alice", true));
+    assert_eq!((row.title.as_str(), row.subtitle.as_str(), row.has_password), ("github", "alice", true));
 
     let d = e.item(id.clone()).unwrap();
     let pw = d.fields.iter().find(|f| f.key == "password").unwrap();

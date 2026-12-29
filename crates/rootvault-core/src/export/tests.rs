@@ -186,7 +186,7 @@ fn blank_import_title_uses_website_fallback() {
     let (file, _) = read(br#"{"items":[{"name":"   ","type":1,"login":{"uris":[{"uri":"https://example.org/login"}]}}]}"#, None).unwrap();
     let (mut state, mut clock) = vault();
     state.import(&mut clock, &file).unwrap();
-    assert_eq!(state.items.values().next().unwrap().title.val, "example.org");
+    assert_eq!(state.items.values().next().unwrap().title.val, "example");
 }
 
 #[test]

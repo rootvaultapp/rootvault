@@ -12,7 +12,6 @@ use zeroize::Zeroizing;
 
 use crate::error::{Error, Result};
 use crate::model::{FieldKind, Item, VaultState};
-use crate::ops::title_from_url;
 use crate::strength;
 
 const DAY_MS: u64 = 86_400_000;
@@ -323,7 +322,7 @@ impl VaultState {
             if has_totp || !has_password {
                 continue;
             }
-            let site = fields.iter().filter(|(_, f)| f.kind == FieldKind::Url).find_map(|(_, f)| title_from_url(&f.value).and_then(|h| totp_domain(&h)));
+            let site = fields.iter().filter(|(_, f)| f.kind == FieldKind::Url).find_map(|(_, f)| crate::autofill::host(&f.value).and_then(|h| totp_domain(&h)));
             if let Some(d) = site {
                 out.findings.push(Finding { check: Check::NoTotp, item: id.to_string(), title: item.title.val.clone(), field: None, detail: format!("{d} offers one-time codes.") });
             }

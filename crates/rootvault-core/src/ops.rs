@@ -23,11 +23,18 @@ fn slug(label: &str) -> String {
     format!("c_{}", s.trim_matches('_'))
 }
 
-/// A title for an item from its URL: the host name without `www.`, e.g.
-/// `https://www.github.com/login` → `github.com`. `None` when there is no host.
+/// A title for an item from its URL: the host name without `www.` and without the ending of
+/// its domain, the rest joined with hyphens, e.g. `https://www.github.com/login` → `github`
+/// and `https://mail.example.co.uk` → `mail-example`. An IP address or a name like
+/// `localhost` stays as it is. `None` when there is no host.
 pub fn title_from_url(url: &str) -> Option<String> {
     let host = crate::autofill::host(url)?;
-    Some(host.strip_prefix("www.").unwrap_or(&host).to_owned())
+    let host = host.strip_prefix("www.").unwrap_or(&host);
+    let name = crate::autofill::registrable(host).and_then(|domain| {
+        let (_, ending) = domain.split_once('.')?;
+        host.strip_suffix(ending)?.strip_suffix('.').map(|name| name.replace('.', "-"))
+    });
+    Some(name.unwrap_or_else(|| host.to_owned()))
 }
 
 /// Split a search query into its `type:`/`t:` filters and the remaining phrase.
@@ -949,13 +956,17 @@ mod tests {
 
     #[test]
     fn titles_from_urls() {
-        assert_eq!(title_from_url("https://www.GitHub.com/login?x=1").as_deref(), Some("github.com"));
-        assert_eq!(title_from_url("mail.example.org").as_deref(), Some("mail.example.org"));
-        assert_eq!(title_from_url("ftp://user:pw@host.example:21/x").as_deref(), Some("host.example"));
+        assert_eq!(title_from_url("https://www.GitHub.com/login?x=1").as_deref(), Some("github"));
+        assert_eq!(title_from_url("https://the-internet.herokuapp.com/login").as_deref(), Some("the-internet-herokuapp"));
+        assert_eq!(title_from_url("https://mail.example.co.uk/").as_deref(), Some("mail-example"));
+        assert_eq!(title_from_url("http://localhost:3000").as_deref(), Some("localhost"));
+        assert_eq!(title_from_url("http://nas.local").as_deref(), Some("nas"));
+        assert_eq!(title_from_url("mail.example.org").as_deref(), Some("mail-example"));
+        assert_eq!(title_from_url("ftp://user:pw@host.example:21/x").as_deref(), Some("host"));
         assert_eq!(title_from_url("http://[::1]:8080/").as_deref(), Some("::1"));
         assert_eq!(title_from_url("http://192.168.1.1:8443").as_deref(), Some("192.168.1.1"));
         assert_eq!(title_from_url("[2001:0DB8::1]:8443").as_deref(), Some("2001:db8::1"));
-        assert_eq!(title_from_url("www.Example.com:8443").as_deref(), Some("example.com"));
+        assert_eq!(title_from_url("www.Example.com:8443").as_deref(), Some("example"));
         assert_eq!(title_from_url("  "), None);
         assert_eq!(title_from_url("https://"), None);
         assert_eq!(title_from_url("not a url"), None);

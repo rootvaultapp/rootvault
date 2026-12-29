@@ -794,7 +794,7 @@ mod tests {
         };
         let id = st.save_draft(&mut c, &d).unwrap();
         let item = st.item(&id).unwrap();
-        assert_eq!(item.title.val, "example.org");
+        assert_eq!(item.title.val, "example");
         assert_eq!(item.field("notes").unwrap().value, "line\n\n");
         assert_eq!(st.live_tags()[0].1.color, "teal");
 

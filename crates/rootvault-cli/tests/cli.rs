@@ -83,9 +83,9 @@ fn exit_codes() {
     let o = run(home, &["add", "note"]);
     assert_eq!(code(&o), 1, "no title and no URL: {}", text(&o));
     let o = run(home, &["list", "--type", "login", "git"]);
-    assert!(text(&o).contains("github.com") && !text(&o).contains("Github notes"), "{}", text(&o));
+    assert!(text(&o).contains("github ") && !text(&o).contains("Github notes"), "{}", text(&o));
     let o = run(home, &["list", "type:note"]);
-    assert!(!text(&o).contains("github.com") && text(&o).contains("Github notes"), "{}", text(&o));
+    assert!(!text(&o).contains("github ") && text(&o).contains("Github notes"), "{}", text(&o));
 
     let o = run(home, &["get", "Example"]);
     assert_eq!(code(&o), 0, "{}", text(&o));

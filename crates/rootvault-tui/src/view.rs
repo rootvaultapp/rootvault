@@ -1931,7 +1931,7 @@ mod tests {
             press(&mut t, KeyCode::Tab);
         }
         typ(&mut t, "https://www.gitlab.com/x");
-        assert_eq!(form(&t).rows[0].value.as_str(), "gitlab.com");
+        assert_eq!(form(&t).rows[0].value.as_str(), "gitlab");
         // Fix a typo in the middle: ← to the "l" of gitlab, replace it.
         press(&mut t, KeyCode::Home);
         for _ in 0.."https://www.git".len() {
@@ -1942,7 +1942,7 @@ mod tests {
         press(&mut t, KeyCode::Delete);
         typ(&mut t, "hub");
         assert_eq!(form(&t).rows[4].value.as_str(), "https://www.github.com/x");
-        assert_eq!(form(&t).rows[0].value.as_str(), "github.com", "an auto title follows the URL");
+        assert_eq!(form(&t).rows[0].value.as_str(), "github", "an auto title follows the URL");
 
         // Notes: Enter breaks the line at the cursor, ↑ moves into the line above.
         press(&mut t, KeyCode::Tab);
@@ -1966,7 +1966,7 @@ mod tests {
         ctrl(&mut t, 's');
         assert!(matches!(t.mode, Mode::Normal));
         let id = t.selected().unwrap();
-        assert_eq!(t.st().unwrap().items[&id].title.val, "github.com");
+        assert_eq!(t.st().unwrap().items[&id].title.val, "github");
 
         // A typed title is kept when the URL changes.
         press(&mut t, KeyCode::Char('e'));

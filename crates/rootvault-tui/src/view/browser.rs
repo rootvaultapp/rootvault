@@ -213,7 +213,7 @@ mod tests {
         assert!(statuses.iter().any(|s| s == "clipboard unavailable"), "the one-time code was handed to the TUI's clipboard: {statuses:?}");
         assert!(t.status.starts_with("saved from the browser"), "{}", t.status);
         let titles: Vec<String> = t.s.state().unwrap().items.values().map(|i| i.title.val.clone()).collect();
-        assert!(titles.iter().any(|x| x.contains("shop.example.org")), "{titles:?}");
+        assert!(titles.iter().any(|x| x.contains("shop-example")), "{titles:?}");
 
         // The B popup lists the paired browser and removes it.
         let mut term = Terminal::new(TestBackend::new(120, 32)).unwrap();

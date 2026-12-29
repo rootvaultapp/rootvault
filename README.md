@@ -68,7 +68,7 @@ The workspace build also includes the CLI. Use a disposable test account for the
 rootvault setup                                    # create the local keystore
 rootvault vault create ~/Sync/vault --name Personal --device Laptop
 rootvault add login GitHub --set username=alice --secret password --tags work
-rootvault add login --set url=https://gitlab.com --secret password   # title from the URL: gitlab.com
+rootvault add login --set url=https://gitlab.com --secret password   # title from the URL: gitlab
 rootvault list --type note github                  # or: rootvault list "type:note github"
 rootvault generate password --length 24 --save-preset Bank   # also passphrase, username, email, strength, history
 rootvault ssh-keygen "Deploy key" --comment deploy@server   # --passphrase: encrypt the key with one and store both
