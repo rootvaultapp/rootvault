@@ -12,9 +12,10 @@ const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 // 0.1.<build number>, like the Android app's versionCode: every published build is newer
 // than the last. tools/release/browser.sh passes it in; reviewers of the source zip
 // (no git there) set ROOTVAULT_EXT_VERSION to the version they check.
+// Git runs the script, as it brings a shell on Windows too.
 function buildNumber() {
   try {
-    return execFileSync("../tools/release/build-number.sh", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return execFileSync("git", ["-c", "alias.build-number=!./tools/release/build-number.sh", "build-number"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   } catch {
     return "0";
   }
