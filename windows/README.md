@@ -12,6 +12,8 @@ What it does:
 * **Browser extension** (design.md §15). Switched on in the settings, it fills and saves logins from the open vault. You allow each browser once, after comparing a code, and can remove it again. While the terminal app serves the browsers, this one waits and takes over within about 5 seconds after that one is closed.
 * **Devices.** The list and its history, requests to approve or to reject, removing a device.
 * **Security.** Alerts, settling a fork, the master password and the unlock secret of this computer.
+* **TPM and Windows Hello.** Binds Rootvault to the computer's TPM, by default when you set it up. If you switch it on, the Windows PIN, face or finger unlocks it.
+* **After unlocking** it opens the vault you used last.
 * **The vault.** Its storage and the login for it, linked vaults, import, export, and removing the vault from this computer.
 * **Settings** for locking and the clipboard, shared with the other desktop apps (`gui.json`).
 
@@ -19,7 +21,6 @@ Not there yet; use `rootvault-tui` or `rootvault` for it:
 
 * make item types of your own, Watchtower, Travel Mode
 * pairing with a QR code. Use the storage or the files instead
-* TPM and Windows Hello
 * the tray icon, Wi-Fi sync
 
 ## Keys
@@ -65,7 +66,7 @@ When `uniffi` is updated, update the generator's tag here and in `build.ps1` wit
 
 ## Uninstall
 
-Delete the folder. Before that, `rootvault-windows.exe --uninstall` removes what the app leaves outside of it and the Rootvault home (`%LOCALAPPDATA%\rootvault`): the value `rootvault-windows.exe` in the registry key `HKCU\Software\Microsoft\Windows\Windows Error Reporting\ExcludedApplications`, and the registration for the browsers if the extension is on. An installer has to call it too.
+Delete the folder. Before that, `rootvault-windows.exe --uninstall` removes what the app leaves outside of it and the Rootvault home (`%LOCALAPPDATA%\rootvault`): the value `rootvault-windows.exe` in the registry key `HKCU\Software\Microsoft\Windows\Windows Error Reporting\ExcludedApplications`, the registration for the browsers if the extension is on, and the key at Windows Hello. An installer has to call it too.
 
 ## Test
 
@@ -76,7 +77,7 @@ powershell -ExecutionPolicy Bypass -File windows\ui-test.ps1
 powershell -ExecutionPolicy Bypass -File windows\ui-test-setup.ps1
 ```
 
-`bridge-check` tests the bridge from C#: text, errors, object lifetime, memory, callbacks from Rust threads, and the app's code for the clipboard (on a clipboard other than the user's) and the idle lock. It also changes a vault the way the app does and syncs it over a local folder with a second device: items of all types, changes on both sides, archive, trash, history, a store that is away, a lock during a sync, a rollback and a fork. And it does what the pages for setting up do: create, join and approve or reject, link, move, remove and export vaults, change the secrets, settle a fork. It checks that the text on a tag is readable on any color, and that SSH keys fit their passphrase. For WebDAV and the browser login of Nextcloud it starts a small server of its own that only this computer reaches. S3 and SFTP have no server in these tests; only the addresses, the form and the question about the key of an SFTP server are covered.
+`bridge-check` tests the bridge from C#: text, errors, object lifetime, memory, callbacks from Rust threads, and the app's code for the clipboard (on a clipboard other than the user's) and the idle lock. It also changes a vault the way the app does and syncs it over a local folder with a second device: items of all types, changes on both sides, archive, trash, history, a store that is away, a lock during a sync, a rollback and a fork. And it does what the pages for setting up do: create, join and approve or reject, link, move, remove and export vaults, change the secrets, settle a fork. It checks that the text on a tag is readable on any color, and that SSH keys fit their passphrase. For Windows Hello it checks when the app asks and what each answer leads to, with a stand-in: it never makes Windows ask. For WebDAV and the browser login of Nextcloud it starts a small server of its own that only this computer reaches. S3 and SFTP have no server in these tests; only the addresses, the form and the question about the key of an SFTP server are covered.
 
 `bridge-check memory` prints how much memory the core and `VaultWorker` keep, with the key derivation at its normal cost. Measured on 2026-12-25: 18 MiB before the first unlock, 274 MiB at most while it runs, then 17, 12 after five minutes and 11 after 20 more locks and unlocks. Making a vault takes 1 GiB for a moment. The window is not part of this.
 
@@ -91,7 +92,7 @@ With the window, measured on the same day: 42 MiB after the start, 57 MiB unlock
 
 It leaves out `--uninstall` when the app is already in use in your account, and it does not start while the browser extension is registered for you.
 
-`ui-test-setup.ps1` drives setting up, pairing, devices, security, storage, import and export, in the same way and with the same `-Shots`; `-Looks` takes each picture in dark too. It answers Windows' dialogs for files and folders as well. The browser login is left out, because it would open your browser. For its pictures it gives the temporary folder a drive letter for a moment, so that they do not show your user name. Both scripts share `ui-common.ps1`.
+`ui-test-setup.ps1` drives setting up, pairing, devices, security, storage, import and export, in the same way and with the same `-Shots`; `-Looks` takes each picture in dark too. It answers Windows' dialogs for files and folders as well. The browser login is left out, because it would open your browser. For its pictures it gives the temporary folder a drive letter for a moment, so that they do not show your user name. It types wrong passwords, so it sets up without the TPM; `-Tpm` adds a part that binds a made-up installation to the TPM of your computer and releases it again, with the right secret only. Neither script turns Windows Hello on. Both share `ui-common.ps1`.
 
 `node tools/browser-test/run.mjs desktop` tries the browser extension with the finished app, in browsers with new profiles; what it needs is described at its top. With `ROOTVAULT_TEST_VISIBLE=1` the browsers have windows, and it prints what is in front before and after "Unlock" in the extension: the app came to the front in both Firefox and Chrome.
 
@@ -111,7 +112,9 @@ It leaves out `--uninstall` when the app is already in use in your account, and 
 
 `VaultPage` shows the list and an item; the form (`ItemEditor`), the history (`HistoryView`) and, inside the form, the generator (`GeneratorView`) take its place while they are open. `Dialogs` asks questions, also for passwords, and `Files` opens Windows' dialogs for files; a lock closes both. Whether a form has changes is found by comparing its boxes with what they held at the start, not from their events, which WinUI reports late.
 
-The pages for setting up and looking after a vault are made in code from the parts in `Ui`, on the base `Sheet` (one column, a message on top, one task at a time): `AddVaultView` and `JoinView`, `DevicesPage`, `SecurityPage`, `VaultSettingsPage`. `StoreForm` is the choice of the storage in all of them, and `CodeView` the code to compare, with the names of the emoji for screen readers. `SecurityPage` lists what unlocks this computer in rows, so the TPM and Windows Hello can become rows of it.
+The pages for setting up and looking after a vault are made in code from the parts in `Ui`, on the base `Sheet` (one column, a message on top, one task at a time): `AddVaultView` and `JoinView`, `DevicesPage`, `SecurityPage`, `VaultSettingsPage`. `StoreForm` is the choice of the storage in all of them, and `CodeView` the code to compare, with the names of the emoji for screen readers. `SecurityPage` lists what unlocks and protects this computer in rows.
+
+`HelloUnlock` decides when Windows Hello is asked and what its answers lead to; `WindowsHello` is the real one behind it. The keys and the calls to Windows are in the core (`hello.rs`, `tpm/windows.rs`), and the key that unlocks never reaches C#. The offers after unlocking are in `MainWindow`.
 
 ## Security notes
 
@@ -133,4 +136,6 @@ The decisions are in [docs/design.md](../docs/design.md) §9, "The Windows app".
   A crash in the very moment of such a call can still leave a dump later. If .NET itself fails, it writes the reason and the names of the running methods into the event log, but no contents of memory. Reports about a window that does not respond are switched off with the documented setting for this user; that part is not tested.
 * **Exports.** The core writes the file you chose and nothing else, no temporary file. It never replaces a file. An export that is not encrypted asks for the master password and says so before.
 * **Screenshots.** Other programs, screen sharing and Windows' own capture features can see what the window shows.
-* **No TPM and no Windows Hello yet.** The keystore on Windows is protected by the unlock secret alone.
+* **TPM and Windows Hello.** What they protect against, and what not, is in design.md §7 and §9: programs that run as you can get around both. If the TPM breaks or is cleared, you need another device or a paper backup.
+
+  Tested with a real TPM (Infineon, one computer), in the core and the CLI: binding, unlocking, releasing, a wrong secret, a damaged keystore. Not tested: a TPM that is locked or was cleared, and other makers. The calls to Windows Hello were tried in a separate test program. **Not tried in the window yet:** the vault that opens by itself, everything the app shows about the TPM and Windows Hello, and real questions of Windows Hello. The window tests for the first two are written, but have not run.
