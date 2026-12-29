@@ -59,6 +59,11 @@
                         <FontIcon Glyph="&#xE8EC;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="TypesItem" Content="Item types">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE9D5;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem x:Name="GeneratorItem" Content="Generator" ToolTipService.ToolTip="Generator (Ctrl+G)">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE8B1;" />

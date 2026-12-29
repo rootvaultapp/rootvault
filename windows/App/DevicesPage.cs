@@ -157,7 +157,7 @@ internal sealed partial class DevicesPage : Sheet
     {
         if (await files.Open(".txt", "*") is not { } path) return;
         Quiet();
-        var (bytes, problem) = await JoinView.SmallFile.Read(path);
+        var (bytes, problem) = await SmallFile.Read(path, SmallFile.NoPairing);
         if (Gone) return;
         if (bytes == null)
         {
@@ -179,7 +179,7 @@ internal sealed partial class DevicesPage : Sheet
         {
             if (await files.Save("rootvault-signin.txt", "Sign-in file", ".txt") is { } to)
             {
-                if (await JoinView.SmallFile.Write(to, answer.Bytes) is not { } failed) break;
+                if (await SmallFile.Write(to, answer.Bytes) is not { } failed) break;
                 Fail(failed);
             }
             if (Gone) return;

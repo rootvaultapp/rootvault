@@ -9,6 +9,7 @@ What it does:
 * **Items.** Shows, copies, adds and changes items of all types with their own fields. It opens web addresses in the browser, only http and https. It has the archive, the trash, the history of earlier values, filters, one-time codes and the generator.
 * **Tags.** Chips in the color of the tag: in the list, below the title of an item, in the form and in the filter. A page of their own adds, renames, recolors and deletes them, with a palette or any other color, and shows the items of a tag.
 * **Watchtower.** Weak, reused and old passwords and what else needs attention, with the way to the item. It asks Have I Been Pwned about data breaches only when you start that.
+* **Item types of your own.** Made, changed and deleted, and shared as files that hold no items.
 * **SSH keys.** Makes a key pair, encrypted with the passphrase in the form if there is one. It asks before it saves a key and a passphrase that do not fit together.
 * **Browser extension** (design.md §15). Switched on in the settings, it fills and saves logins from the open vault. You allow each browser once, after comparing a code, and can remove it again. While the terminal app serves the browsers, this one waits and takes over within about 5 seconds after that one is closed.
 * **Devices.** The list and its history, requests to approve or to reject, removing a device.
@@ -20,7 +21,7 @@ What it does:
 
 Not there yet; use `rootvault-tui` or `rootvault` for it:
 
-* make item types of your own, Travel Mode
+* Travel Mode
 * pairing with a QR code. Use the storage or the files instead
 * the tray icon, Wi-Fi sync
 
@@ -114,7 +115,7 @@ It leaves out `--uninstall` when the app is already in use in your account, and 
 
 `VaultPage` shows the list and an item; the form (`ItemEditor`), the history (`HistoryView`) and, inside the form, the generator (`GeneratorView`) take its place while they are open. `Dialogs` asks questions, also for passwords, and `Files` opens Windows' dialogs for files; a lock closes both. Whether a form has changes is found by comparing its boxes with what they held at the start, not from their events, which WinUI reports late.
 
-The pages for setting up and looking after a vault are made in code from the parts in `Ui`, on the base `Sheet` (one column, a message on top, one task at a time): `AddVaultView` and `JoinView`, `WatchtowerPage`, `DevicesPage`, `SecurityPage`, `VaultSettingsPage`. `StoreForm` is the choice of the storage in all of them, and `CodeView` the code to compare, with the names of the emoji for screen readers. `SecurityPage` lists what unlocks and protects this computer in rows.
+The pages for setting up and looking after a vault are made in code from the parts in `Ui`, on the base `Sheet` (one column, a message on top, one task at a time): `AddVaultView` and `JoinView`, `WatchtowerPage`, `ItemTypesPage`, `DevicesPage`, `SecurityPage`, `VaultSettingsPage`. `StoreForm` is the choice of the storage in all of them, and `CodeView` the code to compare, with the names of the emoji for screen readers. `SecurityPage` lists what unlocks and protects this computer in rows.
 
 `HelloUnlock` decides when Windows Hello is asked and what its answers lead to; `WindowsHello` is the real one behind it. The keys and the calls to Windows are in the core (`hello.rs`, `tpm/windows.rs`), and the key that unlocks never reaches C#. The offers after unlocking are in `MainWindow`.
 

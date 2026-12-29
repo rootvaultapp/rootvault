@@ -3,7 +3,7 @@ using Rootvault.Core;
 
 namespace Rootvault.BridgeCheck;
 
-/// <summary>What the pages besides the items do: Watchtower, web addresses.</summary>
+/// <summary>What the pages besides the items do: web addresses, Watchtower, item types.</summary>
 internal static class FeatureCheck
 {
     private const string Master = "pw";
@@ -17,6 +17,7 @@ internal static class FeatureCheck
         temp = Directory.CreateDirectory(Path.Combine(folder, "features")).FullName;
         Addresses();
         Watchtower();
+        Types();
     }
 
     private static string Folder(string name) => Directory.CreateDirectory(Path.Combine(temp, name)).FullName;
@@ -74,5 +75,41 @@ internal static class FeatureCheck
         engine.DeleteItem(weak);
         audit = engine.Audit();
         check(With(weak).Length == 0, "nothing about items in the trash");
+        var pins = engine.SaveItemType(null, "Door", [new TypeFieldSpec(null, "Password", FieldType.Secret)], false);
+        engine.SaveItem(new Draft(null, pins, "Shed", [new DraftField("password", "1234", null)], []));
+        check(engine.Audit().Groups.SelectMany(g => g.Findings).All(f => f.Title != "Shed"), "nor about a type that is left out");
+    }
+
+    private static void Types()
+    {
+        Console.WriteLine("item types");
+        using var engine = Ready("types");
+        TemplateView? Own(string name) => engine.Templates().SingleOrDefault(t => !t.Builtin && t.Name == name);
+        var id = engine.SaveItemType(null, "Café 🔑", [new TypeFieldSpec(null, "Wi-Fi password", FieldType.Secret), new TypeFieldSpec(null, "Opened", FieldType.Date)], true);
+        var fields = Own("Café 🔑")!.Fields;
+        check(fields.Length == 2 && fields[0].Kind == FieldType.Secret && fields.All(f => f.Key.Length > 0), "a type of one's own");
+        var item = engine.SaveItem(new Draft(null, id, "Corner", [new DraftField(fields[0].Key, "latte", null)], []));
+        engine.SaveItemType(id, "Coffee shop", [new TypeFieldSpec(fields[1].Key, "Since", FieldType.Date), new TypeFieldSpec(null, "Owner", FieldType.Text)], false);
+        check(Own("Coffee shop") is { CheckPasswords: false, Fields: [{ Label: "Since" }, { Label: "Owner" }] } && engine.FieldValue(item, fields[0].Key) == "latte", "changed: other fields in another order, and a field that was removed keeps its values");
+        var file = engine.ExportItemTypes([id]);
+        check(file.FileName.EndsWith(".rootvault-type.json", StringComparison.Ordinal) && !file.Json.Contains("latte") && !file.Json.Contains("Corner"), $"a file to share holds no items ({file.FileName})");
+        var bytes = System.Text.Encoding.UTF8.GetBytes(file.Json);
+        using var other = Ready("types-other");
+        var summary = other.ImportItemTypes(bytes);
+        check(other.Templates().Single(t => !t.Builtin) is { Name: "Coffee shop", Fields.Length: 2 }, $"another vault takes it ({summary})");
+        summary = other.ImportItemTypes(bytes);
+        check(other.Templates().Count(t => !t.Builtin) == 1, $"and only once ({summary})");
+        var refused = false;
+        try
+        {
+            other.ImportItemTypes("{\"some\": 1}"u8.ToArray());
+        }
+        catch (RvException)
+        {
+            refused = true;
+        }
+        check(refused, "any other file is refused");
+        engine.RemoveItemType(id);
+        check(Own("Coffee shop") == null && engine.FieldValue(item, fields[0].Key) == "latte", "items of a deleted type keep their fields");
     }
 }

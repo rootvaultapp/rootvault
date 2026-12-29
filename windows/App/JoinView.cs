@@ -11,7 +11,6 @@ namespace Rootvault.App;
 /// </summary>
 internal sealed partial class JoinView : Sheet
 {
-    private const int MaxFile = 1 << 20;
 
     private readonly bool file;
     private readonly Files files;
@@ -154,7 +153,7 @@ internal sealed partial class JoinView : Sheet
     {
         if (await files.Open(".txt", "*") is not { } path) return;
         Quiet();
-        var (bytes, problem) = await SmallFile.Read(path);
+        var (bytes, problem) = await SmallFile.Read(path, SmallFile.NoPairing);
         if (Gone) return;
         if (bytes == null)
         {
@@ -214,36 +213,6 @@ internal sealed partial class JoinView : Sheet
             busy = false;
             accept.IsEnabled = true;
             Busy(false);
-        }
-    }
-
-    /// <summary>The request and sign-in files, which hold no plain secrets.</summary>
-    internal static class SmallFile
-    {
-        public static async Task<string?> Write(string path, byte[] bytes)
-        {
-            try
-            {
-                await File.WriteAllBytesAsync(path, bytes);
-                return null;
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                return $"The file could not be written: {e.Message}";
-            }
-        }
-
-        public static async Task<(byte[]? Bytes, string? Problem)> Read(string path)
-        {
-            try
-            {
-                if (new FileInfo(path).Length > MaxFile) return (null, "This is not a file of Rootvault for pairing devices.");
-                return (await File.ReadAllBytesAsync(path), null);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                return (null, $"The file could not be read: {e.Message}");
-            }
         }
     }
 }

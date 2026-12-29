@@ -435,7 +435,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         SetupItem.Visibility = Shown(setup != null);
         UnlockItem.Visibility = Shown(unlock != null);
         LockItem.Visibility = VaultsItem.Visibility = Shown(!Locked);
-        ItemsItem.Visibility = TagsItem.Visibility = GeneratorItem.Visibility = WatchtowerItem.Visibility = DevicesItem.Visibility = SecurityItem.Visibility = VaultItem.Visibility = Shown(vault != null);
+        ItemsItem.Visibility = TagsItem.Visibility = TypesItem.Visibility = GeneratorItem.Visibility = WatchtowerItem.Visibility = DevicesItem.Visibility = SecurityItem.Visibility = VaultItem.Visibility = Shown(vault != null);
         ShowBadges();
         AppTitleBar.Subtitle = vault?.VaultName ?? "";
         browser.SetState(!Locked, vault?.VaultName);
@@ -493,6 +493,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
             _ when item == UnlockItem => unlock,
             _ when item == ItemsItem => vault,
             _ when item == TagsItem && sync != null => new TagsPage(worker, sync, dialogs, ShowTag),
+            _ when item == TypesItem && sync != null => new ItemTypesPage(worker, sync, dialogs, files),
             _ when item == GeneratorItem => NewGenerator(),
             _ when item == WatchtowerItem && sync != null => new WatchtowerPage(worker, sync, dialogs, breaches, ShowItem),
             _ when item == DevicesItem && sync != null => new DevicesPage(worker, sync, dialogs, files),

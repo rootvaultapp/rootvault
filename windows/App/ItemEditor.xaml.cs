@@ -13,8 +13,6 @@ internal sealed record ItemForm(string? Item, TemplateView? Type, string TypeId,
 /// <summary>The form for a new item or an existing one.</summary>
 internal sealed partial class ItemEditor : UserControl
 {
-    /// <summary>In the order of the list in the form.</summary>
-    private static readonly FieldType[] Kinds = [FieldType.Text, FieldType.Secret, FieldType.Url, FieldType.Email, FieldType.Totp, FieldType.Multiline, FieldType.Bool, FieldType.Date];
     private static readonly string[] KeyFields = ["private_key", "public_key", "fingerprint"];
 
     private readonly VaultWorker worker;
@@ -38,6 +36,7 @@ internal sealed partial class ItemEditor : UserControl
     {
         (this.worker, this.dialogs, this.form, this.copy) = (worker, dialogs, form, copy);
         InitializeComponent();
+        FieldKinds.Fill(FieldKind);
         Heading.Text = $"{(form.Item == null ? "New" : "Edit")} {form.TypeName}";
         ItemName.Text = form.Opening?.Title ?? "";
         title = ItemName.Text;
@@ -134,7 +133,7 @@ internal sealed partial class ItemEditor : UserControl
         }
         FieldName.Text = "";
         Message.IsOpen = false;
-        var field = Add(label, label, Kinds[Math.Max(0, FieldKind.SelectedIndex)], null, isNew: true, removable: true);
+        var field = Add(label, label, FieldKinds.Of(FieldKind), null, isNew: true, removable: true);
         field.Loaded += (_, _) => field.Focus();
     }
 

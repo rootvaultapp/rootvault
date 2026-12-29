@@ -53,16 +53,7 @@
                                 IsTextPredictionEnabled="False"
                                 KeyDown="OnFieldNameKey"
                                 AutomationProperties.Name="Name of the new field" />
-                            <ComboBox x:Name="FieldKind" Grid.Column="1" SelectedIndex="0" AutomationProperties.Name="Kind of the new field">
-                                <x:String>Text</x:String>
-                                <x:String>Secret</x:String>
-                                <x:String>Web address</x:String>
-                                <x:String>Email</x:String>
-                                <x:String>One-time code</x:String>
-                                <x:String>Multi-line text</x:String>
-                                <x:String>Yes / No</x:String>
-                                <x:String>Date</x:String>
-                            </ComboBox>
+                            <ComboBox x:Name="FieldKind" Grid.Column="1" AutomationProperties.Name="Kind of the new field" />
                             <Button x:Name="AddField" Grid.Column="2" Content="Add" Click="OnAddField" AutomationProperties.Name="Add the field" />
                         </Grid>
 
