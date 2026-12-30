@@ -11,7 +11,7 @@ use rootvault_core::{Error, export};
 use zeroize::Zeroizing;
 
 use crate::paper::PaperNext;
-use crate::{Core, Engine, ExportKind, Joined, NextcloudLogin, Opened, PairingCode, R, code, holds_a_vault, holds_no_vault, invalid};
+use crate::{Core, Engine, ExportKind, Joined, NextcloudLogin, Opened, PairingCode, QrJoin, R, code, holds_a_vault, holds_no_vault, invalid};
 
 /// Where a vault is stored, as a form gives it.
 #[derive(uniffi::Enum, Clone)]
@@ -134,6 +134,12 @@ impl Engine {
             c.pending_signin = Some(p);
             Ok(k)
         })?
+    }
+
+    /// [`Engine::finish_qr`] for any place.
+    pub fn finish_qr_at(&self, payload: Vec<u8>, place: Option<StorePlace>) -> R<QrJoin> {
+        let store = place.map(|p| self.spec_of(&p)).transpose()?;
+        self.call(move |c| c.finish_qr(&payload, store))?
     }
 
     /// [`Engine::paper_reach`] for any place.

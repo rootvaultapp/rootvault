@@ -29,6 +29,8 @@ mod paper;
 #[cfg(windows)]
 mod protect;
 #[cfg(windows)]
+mod scan;
+#[cfg(windows)]
 mod setup;
 mod tls;
 mod wifi;
@@ -1156,6 +1158,20 @@ impl Core {
         self.fresh = false;
     }
 
+    /// `folder`: where this device finds a vault that is in a folder.
+    fn finish_qr(&mut self, payload: &[u8], folder: Option<StoreSpec>) -> R<QrJoin> {
+        let s = self.session.as_ref().ok_or_else(|| invalid("no join is open"))?;
+        let named = s.qr_signin_store(payload)?;
+        // A folder path belongs to the other device; Android reaches folders only through one
+        // the user picks.
+        if folder.is_none() && named.kind()? == rootvault_core::store::StoreKind::Local {
+            return Ok(QrJoin::NeedsFolder { location: friendly_location(&named.locator) });
+        }
+        let p = s.open_qr_signin(payload, folder.as_ref())?;
+        self.session.as_mut().ok_or_else(|| invalid("no join is open"))?.confirm_signin(p)?;
+        Ok(QrJoin::Joined { joined: self.joined()? })
+    }
+
     fn app(&mut self) -> R<&mut App> {
         self.app.as_mut().ok_or_else(|| invalid("locked"))
     }
@@ -1834,20 +1850,8 @@ impl Engine {
     /// phone when the first try answered [`QrJoin::NeedsFolder`].
     pub fn finish_qr(&self, payload: Vec<u8>, folder: Option<String>) -> R<QrJoin> {
         self.call(move |c| {
-            let s = c.session.as_ref().ok_or_else(|| invalid("no join is open"))?;
-            let named = s.qr_signin_store(&payload)?;
-            let folder = match folder {
-                Some(f) => Some(flows::store_from_form(&f, "", "")?),
-                // A folder path belongs to the other device; Android reaches folders only
-                // through one the user picks.
-                None if named.kind()? == rootvault_core::store::StoreKind::Local => {
-                    return Ok(QrJoin::NeedsFolder { location: friendly_location(&named.locator) });
-                }
-                None => None,
-            };
-            let p = s.open_qr_signin(&payload, folder.as_ref())?;
-            c.session.as_mut().ok_or_else(|| invalid("no join is open"))?.confirm_signin(p)?;
-            Ok(QrJoin::Joined { joined: c.joined()? })
+            let folder = folder.map(|f| flows::store_from_form(&f, "", "")).transpose()?;
+            c.finish_qr(&payload, folder)
         })?
     }
 

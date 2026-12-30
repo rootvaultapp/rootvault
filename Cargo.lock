@@ -4589,6 +4589,7 @@ name = "rootvault-ffi"
 version = "0.1.0"
 dependencies = [
  "jni",
+ "qrcode",
  "rootvault-core",
  "rustls-platform-verifier",
  "tempfile",

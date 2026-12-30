@@ -27,5 +27,10 @@ zeroize = "1.9.1"
 jni = "0.22.4"
 rustls-platform-verifier = "0.7.1"
 
+[target.'cfg(windows)'.dependencies]
+# Reading and drawing QR codes; Android has its own for both.
+qrcode = { version = "0.15.0", default-features = false }
+rootvault-core = { version = "0.1.0", path = "../rootvault-core", features = ["qr"] }
+
 [dev-dependencies]
 tempfile = "3.27.0"
