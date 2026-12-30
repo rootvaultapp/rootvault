@@ -50,7 +50,7 @@ internal sealed partial class AddVaultView : Sheet
         way.Items.Add("Restore from a paper backup");
         // Always, so that it tells nothing about this computer.
         if (!first) way.Items.Add("Return from Travel Mode");
-        store = new StoreForm(worker, dialogs, files, "An empty folder for a new vault. A sync tool, such as Syncthing, can keep it in step with your other devices.");
+        store = new StoreForm(worker, dialogs, files, "");
         place = Ui.Column(4, Ui.Section("Where the vault is stored"), store);
         names = Ui.Column(12, Ui.Section("Names"), name, device);
         unlock.Items.Add("The master password");
@@ -132,6 +132,12 @@ internal sealed partial class AddVaultView : Sheet
         var create = Current == Way.Create;
         name.Visibility = master2.Visibility = masterRating.Visibility = Ui.Shown(create);
         place.Visibility = Ui.Shown(Current is Way.Create or Way.Join or Way.Travel);
+        store.FolderNote = Current switch
+        {
+            Way.Join => "The same folder as on the other device, for example the one a sync tool keeps up to date here.",
+            Way.Travel => "The folder of the vault, or a copy of it.",
+            _ => "An empty folder for a new vault. A sync tool, such as Syncthing, can keep it in step with your other devices.",
+        };
         names.Visibility = Ui.Shown(Current is not (Way.Paper or Way.Travel));
         // To join, the master password is only needed when this computer unlocks with it.
         master.Visibility = Ui.Shown(create || Current == Way.Travel || (first && UsesMaster));

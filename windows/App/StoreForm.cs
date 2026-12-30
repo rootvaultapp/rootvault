@@ -47,10 +47,15 @@ internal sealed partial class StoreForm : UserControl
 
     private int attempt; // Of a browser login; another number ends the wait.
 
-    /// <param name="folderNote">What to say about a folder on this computer.</param>
+    private readonly TextBlock aboutFolder = Ui.Note("");
+
+    /// <summary>What to say about a folder on this computer.</summary>
+    public string FolderNote { set => aboutFolder.Text = value; }
+
+    /// <param name="folderNote">See <see cref="FolderNote"/>.</param>
     internal StoreForm(VaultWorker worker, Dialogs dialogs, Files files, string folderNote)
     {
-        (this.worker, this.dialogs) = (worker, dialogs);
+        (this.worker, this.dialogs, FolderNote) = (worker, dialogs, folderNote);
         var browse = Ui.Button("BrowseFolder", "Browse…", async () => { if (await files.Folder() is { } picked) path.Text = picked; });
         browse.VerticalAlignment = VerticalAlignment.Bottom;
         logIn = Ui.Button("NextcloudLogIn", "Log in with the browser", LogIn);
@@ -68,7 +73,7 @@ internal sealed partial class StoreForm : UserControl
         port.Width = 100;
         parts =
         [
-            Ui.Column(8, Wide(path, browse), Ui.Note(folderNote)),
+            Ui.Column(8, Wide(path, browse), aboutFolder),
             Ui.Column(12, server, cloudFolder, Ui.Row(logIn, stopLogIn), loginState, byPassword, otherLogin),
             Ui.Column(12, address, user, secret, Ui.Note("Use an app password if your storage has them, not the password of your account.")),
             Ui.Column(12, bucket, accessKey, secretKey),
