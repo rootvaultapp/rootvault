@@ -23,6 +23,7 @@ What it does:
 * **The vault.** Its storage and the login for it, linked vaults, import, export, and removing the vault from this computer.
 * **System tray.** Off by default. With an icon there, closing the window hides and locks Rootvault, and "Quit" in the icon's menu ends it.
 * **Settings** for locking, the clipboard and the icon, shared with the other desktop apps (`gui.json`).
+* **Updates.** Installed with the installer, it looks for a new version once a day, offers it once and installs it when you want that.
 
 ## Keys
 
@@ -61,14 +62,63 @@ powershell -ExecutionPolicy Bypass -File windows\build.ps1
 `windows\out\app` is the finished app with everything it needs, including the Windows App SDK; start `rootvault-windows.exe` in it. Nothing gets installed. The app is compiled to native code (Native AOT), so it needs no .NET. The build also makes:
 
 * the icon, drawn from the SVG in `packaging/icons` (`make-icon.ps1`),
-* the version, from `Cargo.toml`, with the commit,
+* the version, `0.1.<build number>`, with the commit. The number comes from `tools/release/build-number.sh` and needs the whole history of the repository; without it the version is 0.1.0, which `installer.ps1` refuses,
 * the folder `licenses` with the license texts of everything in the app, from the packages it was built from (`licenses.ps1`).
 
 When `uniffi` is updated, update the generator's tag here and in `build.ps1` with it. The trim and AOT warnings of the compiler are errors. If an update of the Windows App SDK brings some, look at each one instead of switching them off.
 
+### The installer
+
+```
+powershell -ExecutionPolicy Bypass -File windows\installer.ps1 -Iscc PATH\TO\ISCC.exe
+```
+
+This packs `windows\out\app` as it is, without building, into `windows\out\installer\rootvault-setup-<version>.exe` (about 25 MB) and writes its SHA-256 next to it. It needs Inno Setup 6.7 or newer; without `-Iscc` it looks on `PATH` and where Inno Setup installs itself. Tried with version 6.7.4: [innosetup-6.7.4.exe](https://github.com/jrsoftware/issrc/releases/tag/is-6_7_4), SHA-256 `a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c`. To have it in a folder of its own, without installing it: `innosetup-6.7.4.exe /PORTABLE=1 /CURRENTUSER /VERYSILENT /DIR=FOLDER`.
+
+The installer is **not signed for Windows** (Authenticode). When it is one day: sign the programs in `out\app` before `installer.ps1` and the installer after it, then write its SHA-256 again. The manifest for updates comes last, because it names that SHA-256. To have the uninstaller signed as well, Inno Setup needs its `SignTool` directive.
+
+### Publishing an update
+
+```
+cargo run --release -p rootvault-core --example update_sign -- manifest rootvault-setup-0.1.612.exe changes.txt > manifest.json
+cargo run --release -p rootvault-core --example update_sign -- sign manifest.json latest.json KEYFILE
+```
+
+This runs on Linux too. In Windows PowerShell, `>` writes a file the tool does not read. `changes.txt` has one line for each change. Put the installer on the server first, then `latest.json` next to it. `keygen KEYFILE` makes the key and prints its public half for `crates/rootvault-core/keys/windows-update.json`. **That list is empty so far, so no build takes updates yet.** Without the key file, installed apps can never be updated again: keep a copy offline. To change it, add the new public key to the list, sign with both keys until everybody has that version, then remove the old one.
+
+## Install
+
+Start `rootvault-setup-<version>.exe`. It installs for your account only, into `%LOCALAPPDATA%\Programs\Rootvault`, and asks for no administrator rights. It needs Windows 10, version 2004 or newer, or Windows 11, for Intel and AMD processors. Rootvault does not start with Windows and takes over no file types.
+
+**Windows warns about it.** The installer has no signature Windows knows, so for a file from the internet SmartScreen says "Windows protected your PC". "More info" shows the button "Run anyway". The warning means that Microsoft does not know the file, not that something was found in it, and it is no proof that the file is good either. Where Smart App Control is on, Windows can refuse it without such a button. This describes what Windows is known to do; it was not tried with this installer.
+
+What you can check is that the file is the one that was published. In PowerShell:
+
+```
+Get-FileHash rootvault-setup-0.1.612.exe
+```
+
+The result has to be the same as in the file `.sha256` next to the download. That finds a broken download. It does not help when somebody replaced both on the server.
+
+You can also use the folder from `build.ps1` without installing it. Such a copy does not update itself.
+
+**Installing over it** replaces an older version. Rootvault locks and closes for that; with unsaved changes it asks first, and the installer waits. A browser may go on using the connector it has started. If a file cannot be replaced, everything goes back to how it was. Without a window: `/VERYSILENT /SUPPRESSMSGBOXES`; another folder: `/DIR="…"`.
+
+## Update
+
+Settings → Updates shows the version and when the server last answered. Once a day, while it runs, Rootvault asks `https://rootvault.sprei.cloud/windows/` for the newest version; you can switch that off and use "Check now". The server sees your IP address and the time. The request names neither your version nor anything else about you or your computer.
+
+A new version is offered once, after unlocking, with the list of changes. After that it is only in the settings. Nothing is downloaded or installed before you click. Then Rootvault downloads the installer, checks it, closes, and starts again, locked.
+
+An update counts only with the signature of a key that is built into the app (design.md §9). That is another signature than the one Windows looks for: it protects updates, not the first installation.
+
 ## Uninstall
 
-Delete the folder. Before that, `rootvault-windows.exe --uninstall` removes what the app leaves outside of it and the Rootvault home (`%LOCALAPPDATA%\rootvault`): the value `rootvault-windows.exe` in the registry key `HKCU\Software\Microsoft\Windows\Windows Error Reporting\ExcludedApplications`, the registration for the browsers if the extension is on, and the key at Windows Hello. An installer has to call it too.
+In Windows' settings under Apps. **Your vaults stay on this computer,** in `%LOCALAPPDATA%\rootvault` (or where the variable `ROOTVAULT_HOME` points). To delete them too, delete that folder, once you are sure that you can open your vaults on another device or with a paper backup.
+
+It removes the files of the app, its icons, and what `rootvault-windows.exe --uninstall` removes: the value `rootvault-windows.exe` in the registry key `HKCU\Software\Microsoft\Windows\Windows Error Reporting\ExcludedApplications`, the registration for the browsers unless another copy of Rootvault has it, and the key at Windows Hello. After installing it again, switch Windows Hello on once more. Files that are not from Rootvault stay in the folder.
+
+A copy that was not installed: run that command, then delete the folder.
 
 ## Test
 
@@ -77,6 +127,7 @@ powershell -ExecutionPolicy Bypass -File windows\build.ps1 -Checks -CrashTest
 windows\out\bridge-check\bridge-check.exe
 powershell -ExecutionPolicy Bypass -File windows\ui-test.ps1
 powershell -ExecutionPolicy Bypass -File windows\ui-test-setup.ps1
+powershell -ExecutionPolicy Bypass -File windows\installer-test.ps1 -Iscc PATH\TO\ISCC.exe
 ```
 
 `bridge-check` tests the bridge from C#: text, errors, object lifetime, memory, callbacks from Rust threads, and the app's code for the clipboard (on a clipboard other than the user's), the idle lock, and dates in the formats of all countries Windows knows. It also changes a vault the way the app does and syncs it over a local folder with a second device: items of all types, changes on both sides, archive, trash, history, a store that is away, a lock during a sync, a rollback and a fork. And it does what the pages for setting up do: create, join and approve or reject, link, move, remove and export vaults, change the secrets, settle a fork. It checks which web addresses may be opened, what Watchtower and the item types return, and that after Travel Mode no file of Rootvault names the vault. It checks that the text on a tag is readable on any color, and that SSH keys fit their passphrase. It pairs two devices with QR codes, with pictures in place of the camera, and reads the codes of a Wi-Fi network and of a paper backup. It saves the vault's Wi-Fi networks into a list in a file, never into Windows. It makes, prints and reads paper backups; the print goes into a file through “Microsoft Print to PDF” and is left out where that printer is missing. For Windows Hello it checks when the app asks and what each answer leads to, with a stand-in: it never makes Windows ask. For WebDAV and the browser login of Nextcloud it starts a small server of its own that only this computer reaches. S3 and SFTP have no server in these tests; only the addresses, the form and the question about the key of an SFTP server are covered.
@@ -94,13 +145,15 @@ With the window, measured on the same day: 42 MiB after the start, 57 MiB unlock
 
 Both scripts give the app a folder of pictures in place of the camera and a list in a file in place of Windows' Wi-Fi networks. They never switch on a camera, and never read or change the networks of your computer.
 
-**Not tested (2026-12-30):** a real camera; saving networks in Windows itself, for which an ignored test waits for a computer with Wi-Fi (design.md §9); a paper backup on a real printer, and reading its QR code from that paper; the check for data breaches against the real service.
+**Not tested (2026-12-30):** the installer on ARM, on Windows 10 and on a Windows that is too old; SmartScreen; updates from the real server; a real camera; saving networks in Windows itself, for which an ignored test waits for a computer with Wi-Fi (design.md §9); a paper backup on a real printer, and reading its QR code from that paper; the check for data breaches against the real service.
 
 Tried by a person, not by the scripts: opening a web address, the system tray, Travel Mode, the offers for the TPM and Windows Hello, and the menu of the extension at a login field in Edge.
 
 It leaves out `--uninstall` when the app is already in use in your account, and it does not start while the browser extension is registered for you.
 
 `ui-test-setup.ps1` drives setting up, pairing, paper backups, devices, security, storage, import, export and Travel Mode, in the same way and with the same `-Shots`; `-Looks` takes each picture in dark too. It answers Windows' dialogs for files and folders as well. The browser login is left out, because it would open your browser, and Windows' print dialog is only opened and cancelled. For the same reasons `ui-test.ps1` opens no web address, and it stops at the question before the check for data breaches. For its pictures it gives the temporary folder a drive letter for a moment, so that they do not show your user name. It types wrong passwords, so it sets up without the TPM; `-Tpm` adds a part that binds a made-up installation to the TPM of your computer and releases it again, with the right secret only. Neither script turns Windows Hello on. Both share `ui-common.ps1`.
+
+`installer-test.ps1` builds the app twice, with a name, an entry in Windows and a key of its own, and a server on this computer that it takes updates from. It installs the first version, lets it find, offer, download and install the second, and tries what can go wrong: a wrong signature, a changed installer, an old version from the server, a download that is stopped, unsaved changes, a file in use, an installer that is killed. Then it uninstalls it and looks for remains. An installed Rootvault, its vaults and its connection to the browsers stay as they are. Normal builds contain neither that key nor that address.
 
 `node tools/browser-test/run.mjs desktop` tries the browser extension with the finished app, in browsers with new profiles; what it needs is described at its top. With `ROOTVAULT_TEST_VISIBLE=1` the browsers have windows, and it prints what is in front before and after "Unlock" in the extension: the app came to the front in both Firefox and Chrome.
 
@@ -110,6 +163,7 @@ It leaves out `--uninstall` when the app is already in use in your account, and 
 | --- | --- |
 | `Core/` | the generated bindings and `rootvault_ffi.dll` (both made by `build.ps1`, not in Git) |
 | `App/` | the app, `rootvault-windows.exe`, the name the browser's native host starts. `build.ps1` puts that host, `rootvault-native-host.exe`, next to it |
+| `installer.iss`, `installer.ps1` | the installer, for Inno Setup |
 | `BridgeCheck/` | the bridge checks, and the test vault, the second device, the server and the memory search for the UI tests |
 
 `VaultWorker` is the only way from the window to the core: calls run in the background one after another, and a lock discards the results of everything started before it. Only `Sync` runs beside that queue, so that a slow store holds up nothing. `VaultWorker.Aside` does too, for what may wait for a server before anything is set up, so that it can be given up, and for trying the passphrase of an SSH key, so that a lock does not wait for it. Requests of browsers wait in the core's own line. `VaultSync` decides when a sync runs and knows how the last one went.
@@ -125,6 +179,8 @@ A new page is a `UserControl`, an entry in `MainWindow.xaml` and a line in `Show
 The pages for setting up and looking after a vault are made in code from the parts in `Ui`, on the base `Sheet` (one column, a message below, one task at a time): `AddVaultView` and `JoinView`, `WatchtowerPage`, `ItemTypesPage`, `DevicesPage`, `PaperPage`, `PaperRestoreView`, `SecurityPage`, `VaultSettingsPage`. `StoreForm` is the choice of the storage in all of them, and `CodeView` the code to compare, with the names of the emoji for screen readers. `QrCodeView` shows an animated QR code. `QrScan` is the dialog that reads one, with `Cameras` behind it: the real ones or the pictures of a test. `SecurityPage` lists what unlocks and protects this computer in rows.
 
 `NoticeBar` is the message of every page: it knows which ones go by themselves and when. `Dates` turns the dates of the vault into the user's format and back, without WinUI, so that `bridge-check` can test it.
+
+`Updater` looks for new versions and gets them; what counts as one is decided in the core (`update.rs`). `UpdateSettings` shows it. `Installation` knows whether the installer made this copy, and has what the installer calls: `--close` asks the running app to close and waits, `--uninstall` see above, and `--updated` and `--update-failed` start the app with a message.
 
 `HelloUnlock` decides when Windows Hello is asked and what its answers lead to; `WindowsHello` is the real one behind it. The keys and the calls to Windows are in the core (`hello.rs`, `tpm/windows.rs`), and the key that unlocks never reaches C#. The offers after unlocking are in `MainWindow`.
 
@@ -150,6 +206,7 @@ The decisions are in [docs/design.md](../docs/design.md) §9, "The Windows app".
 * **Wi-Fi networks in Windows.** Once saved there, their passwords are protected by Windows, not by Rootvault. They stay when you switch the sync off or take the vault off this computer; Travel Mode lists them.
 * **The system tray.** With the icon there, closing the window locks as always, but the process goes on: without keys, with what WinUI keeps of shown text (see above).
 * **Paper backups.** The key of a sheet is on the screen only, never in the PDF or the print job. Windows' print queue may keep the job on disk while it prints. After a lock the app keeps that key in memory to show it once more; it opens nothing without the sheet.
+* **Updates and the installer.** Any program that runs as you can change the files of the app, as with every program installed for one account only. The signature protects the way from the publisher to your computer, not the computer.
 * **Travel Mode** erases what Rootvault keeps about the vault. It cannot clean what Windows remembers, for example folders picked in its dialogs; the ideas for before the trip say so. A vault stored in a folder of this computer stays in that folder.
 * **Exports.** The core writes the file you chose and nothing else, no temporary file. It never replaces a file. An export that is not encrypted asks for the master password and says so before.
 * **Screenshots.** Other programs, screen sharing and Windows' own capture features can see what the window shows.
