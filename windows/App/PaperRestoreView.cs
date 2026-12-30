@@ -15,7 +15,7 @@ namespace Rootvault.App;
 /// </summary>
 internal sealed partial class PaperRestoreView : Sheet
 {
-    private const long MaxPdf = 256 << 20; // As for a picture in the other apps; one of ours has less than 1 MB a sheet.
+    private const long MaxFile = 256 << 20; // As for a picture in the other apps; a PDF of ours has less than 1 MB a sheet.
 
     private readonly Files files;
     private readonly Action<Joined> joined;
@@ -162,7 +162,11 @@ internal sealed partial class PaperRestoreView : Sheet
 
     private void ShowSheets(string status)
     {
-        var open = Ui.Button("OpenPaperPdf", "Open the PDF…", OpenPdf);
+        var scan = Ui.Button("ScanPaper", "Scan with the camera…", ScanSheet);
+        var open = Ui.Button("OpenPaperPdf", "Open a PDF or picture…", OpenFile);
+        var ways = new Flow { Gap = 8 };
+        ways.Children.Add(scan);
+        ways.Children.Add(open);
         var help = Ui.Live(Ui.Note(""));
         help.Name = "PaperTypingHelp";
         var code = typed = new TextBox
@@ -189,22 +193,35 @@ internal sealed partial class PaperRestoreView : Sheet
             // Not each time a line grows, only what is wrong with it.
             if (!state.Ok || state.Complete) Ui.Announce(help);
         };
-        Put(open, go,
+        Put(scan, go,
             Ui.Section(status.Length == 0 ? "Read the sheet" : status),
-            Ui.Text("If you still have the PDF of the paper backup, open it here."),
-            open,
+            Ui.Text("Hold its QR code in front of this computer's camera, or open the PDF or a picture of the sheet."),
+            ways,
             Ui.Section("Or type the code"),
             Ui.Note(status.Length == 0 ? "The lines under the QR code. Capitals and spaces do not matter, and mistakes show at once." : "Lines 7 to 9 of the next sheet are enough."),
             code, help);
     }
 
-    private async void OpenPdf()
+    private async void ScanSheet()
     {
-        if (busy || await files.Open(".pdf", "*") is not { } path || Gone) return;
-        var (bytes, problem) = await SmallFile.Read(path, "This is not a paper backup.", MaxPdf);
+        if (busy) return;
+        Quiet();
+        if (await QrScan.Ask(Dialogs, "Scan the paper backup", "Hold the sheet in front of this computer's camera, flat and in good light.", "Open a picture of the sheet, or type its code.", QrScan.Paper) is { } text && !Gone) Next(engine => engine.PaperScan(text));
+    }
+
+    private async void OpenFile()
+    {
+        if (busy || await files.Open([".pdf", .. SmallFile.Pictures]) is not { } path || Gone) return;
+        var (bytes, problem) = await SmallFile.Read(path, "This is not a paper backup.", MaxFile);
         if (Gone) return;
         if (bytes == null) Fail(problem!);
-        else Next(engine => engine.PaperReadPdf(bytes));
+        else if (bytes.AsSpan().StartsWith("%PDF"u8)) Next(engine => engine.PaperReadPdf(bytes));
+        else await Run(async () =>
+        {
+            // Next to the other calls: a photo takes a moment, and a lock must not wait for it.
+            var text = await Worker.Aside(_ => Bridge.ReadQrPicture(bytes));
+            Show(await Worker.Run(engine => engine.PaperScan(text)));
+        });
     }
 
     private void ShowUnlock(bool key, bool password)

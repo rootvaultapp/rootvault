@@ -6,6 +6,9 @@ internal static class SmallFile
     public const string NoPairing = "This is not a file of Rootvault for pairing devices.";
     private const int Max = 1 << 20;
 
+    /// <summary>The pictures the core can read.</summary>
+    public static readonly string[] Pictures = [".png", ".jpg", ".jpeg", ".webp"];
+
     public static async Task<string?> Write(string path, byte[] bytes)
     {
         try
