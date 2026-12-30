@@ -149,6 +149,13 @@ impl Engine {
         self.call(move |c| c.paper_copy(&store, &name, &device, &master))?
     }
 
+    /// [`Engine::return_from_travel`] from any place.
+    pub fn return_from_travel_at(&self, place: StorePlace, master: String) -> R<Opened> {
+        let store = self.spec_of(&place)?;
+        let master = Zeroizing::new(master);
+        self.call(move |c| c.return_from_travel(&store, &master))?
+    }
+
     /// The first vault was not created or joined after all: remove the keystore that
     /// [`Engine::setup`] made, so that nothing half set up stays. Only in the same run, before a
     /// lock, and while there is no vault; else it changes nothing and returns false.
