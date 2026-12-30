@@ -335,12 +335,17 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
                 CloseVault();
                 sync = new VaultSync(worker, opened.View, DispatcherQueue);
                 vault = new VaultPage(worker, sync, dialogs, files, Copy, () => Leave(SecurityItem), () => Leave(DevicesItem));
-                sync.Changed += _ => ShowBadges();
+                sync.Changed += _ =>
+                {
+                    ShowBadges();
+                    SaveWifi();
+                };
                 Go(ItemsItem);
                 if (opened.Notice.Length > 0) vault.Tell(opened.Notice);
                 // The items are there already, from this computer's copy.
                 sync.Start();
                 RemindOfPaper();
+                SaveWifi();
                 break;
             case Opened.Joining join:
                 CloseVault();
@@ -349,6 +354,26 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
             case Opened.Copy copy:
                 ChooseCopy(copy);
                 break;
+        }
+    }
+
+    /// <summary>
+    /// The vault's Wi-Fi networks into Windows, when the user wants that. Does nothing while they
+    /// are the same as the last time.
+    /// </summary>
+    private async void SaveWifi()
+    {
+        var current = vault;
+        try
+        {
+            var result = await worker.Run(engine => engine.IsUnlocked() ? engine.RunWifiSync(false) : new WifiSyncResult(null, []));
+            if (current == null || vault != current) return;
+            string[] lines = [.. result.Problems, .. result.Changes is { } changes ? new[] { changes } : []];
+            if (lines.Length > 0) current.Tell(string.Join('\n', lines));
+        }
+        catch (Exception e) when (e is OperationCanceledException or RvException)
+        {
+            // Locked or closed meanwhile. What Windows says comes in the result.
         }
     }
 

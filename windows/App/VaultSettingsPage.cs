@@ -24,6 +24,10 @@ internal sealed partial class VaultSettingsPage : Sheet
         Name = "PlainWarning", IsClosable = false, Severity = InfoBarSeverity.Warning, Title = "This file is NOT encrypted",
         Message = "The file holds your passwords in plain text. Anyone and any program that gets it can read them, and a sync tool or a backup may keep copies. Delete it when you no longer need it.",
     };
+    private readonly ToggleSwitch wifi = new() { Name = "WifiSync", OnContent = "On", OffContent = "Off" };
+    private readonly TextBlock wifiState = Ui.Live(Ui.Note(""));
+    private readonly Button wifiNow;
+    private bool showingWifi; // The switch moves, but not by the user.
     private StoreForm? move;
     private bool busy;
 
@@ -37,6 +41,19 @@ internal sealed partial class VaultSettingsPage : Sheet
         Body.Children.Add(Ui.Section("Linked vaults"));
         Body.Children.Add(Ui.Note($"Every device of “{sync.View.Name}” can add itself to these vaults without pairing. A linked vault holds nothing about this one; its device list shows the link as one more device."));
         Body.Children.Add(links);
+        Body.Children.Add(Ui.Section("Wi-Fi networks"));
+        wifiState.Name = "WifiState";
+        wifiNow = Ui.Button("WifiNow", "Save them now", () => RunWifi(engine => engine.RunWifiSync(true)));
+        wifi.Toggled += (_, _) =>
+        {
+            var on = wifi.IsOn;
+            if (!showingWifi) RunWifi(engine => engine.SetWifiSync(on));
+        };
+        Body.Children.Add(Ui.Card(Ui.Column(8,
+            Ui.Column(2, Ui.Text("Save this vault's networks in Windows"),
+                Ui.Note("This computer can then join them. They are saved for your Windows account only, and follow the vault when a network is changed or deleted there. Networks that Windows has for all accounts stay as they are.")),
+            wifi.Named("Save this vault's Wi-Fi networks in Windows"), wifiState, wifiNow,
+            Ui.Note("Networks do not go from Windows into the vault: Windows tells the passwords of saved networks only to administrators. Add such a network as a new item, by hand or with its QR code."))));
         Body.Children.Add(Ui.Section("Import"));
         var import = Ui.Button("Import", "Choose a file…", Import, spoken: "Import a file");
         import.IsEnabled = !sync.View.ReadOnly;
@@ -71,7 +88,7 @@ internal sealed partial class VaultSettingsPage : Sheet
 
     private async Task Load()
     {
-        if (await Try(engine => Tuple.Create(engine.StoreLogin(), engine.StoreLocation(), engine.Links(), engine.Tags(), engine.IsTpmBound())) is not { } known) return;
+        if (await Try(engine => Tuple.Create(engine.StoreLogin(), engine.StoreLocation(), engine.Links(), engine.Tags(), engine.IsTpmBound(), engine.WifiSync())) is not { } known) return;
         (location, bound) = (known.Item2, known.Item5);
         if (tag.Items.Count == 0)
         {
@@ -81,6 +98,7 @@ internal sealed partial class VaultSettingsPage : Sheet
         }
         ShowStorage(known.Item1, known.Item2);
         ShowLinks(known.Item3);
+        ShowWifi(known.Item6);
     }
 
     // ---- storage
@@ -253,12 +271,41 @@ internal sealed partial class VaultSettingsPage : Sheet
         sync.Start();
     }
 
+    // ---- Wi-Fi networks
+
+    private void ShowWifi(WifiSyncView view)
+    {
+        showingWifi = true;
+        wifi.IsOn = view.On;
+        showingWifi = false;
+        wifiNow.Visibility = Ui.Shown(view.On);
+        if (wifiState.Text == view.Text) return;
+        var first = wifiState.Text.Length == 0;
+        wifiState.Text = view.Text;
+        if (!first) Ui.Announce(wifiState);
+    }
+
+    private async void RunWifi(Func<Engine, WifiSyncResult> run)
+    {
+        Quiet();
+        wifi.IsEnabled = wifiNow.IsEnabled = false;
+        var result = await Try(run);
+        // Also after an error: the switch shows what is, not what was wanted.
+        if (!Gone && await Try(engine => engine.WifiSync()) is { } view) ShowWifi(view);
+        wifi.IsEnabled = wifiNow.IsEnabled = true;
+        if (Gone || result == null) return;
+        if (result.Problems.Length > 0) Tell(string.Join('\n', result.Problems), InfoBarSeverity.Warning);
+        else if (result.Changes is { } changes) Tell(changes);
+    }
+
     // ---- Travel Mode
 
     private async void Travel()
     {
         List<string> before = [.. Bridge.TravelChecklist(),
             "Windows may remember the folders and files that were picked in its dialogs, also the vault's folder and exported files. Clear the recent files in the options of File Explorer."];
+        if (await Try(engine => engine.WifiSync()) is not { } networks) return;
+        if (networks.Saved.Length > 0) before.Add($"Windows keeps the Wi-Fi networks Rootvault saved from this vault: {string.Join(", ", networks.Saved)}. Remove them in Windows' settings, under Network & internet → Wi-Fi → Manage known networks.");
         // The files of the vault are not Rootvault's own data.
         if (Path.IsPathFullyQualified(location)) before.Add($"This vault is stored in a folder of this computer, {location}, and stays there. Take the folder off this computer too, and keep a copy of it elsewhere: you need it to come back.");
         var text = $"Travel Mode takes “{sync.View.Name}” off this computer until you return. Its data, settings and storage location are erased here; a hidden sign-in that only its master password opens stays. Other vaults stay. To come back: Add a vault → Return from Travel Mode.\n\nBefore the trip:\n{string.Join('\n', before.Select(line => $"• {line}"))}";
