@@ -160,7 +160,7 @@ function Start-Server([int]$Speed) {
 function Stop-Server { if ($script:server) { $server.StandardInput.Close(); [void]$server.WaitForExit(5000); $script:server = $null } }
 function Get-Requests { $log = Join-Path $served 'requests.log'; if (Test-Path $log) { @([IO.File]::ReadAllLines($log)) } else { @() } }
 function Get-Update { [IO.File]::ReadAllText((Join-Path $testHome 'updates.json')) | ConvertFrom-Json }
-function Show-Updates { Go-To 'SettingsItem'; [void](Wait-For { Find-Id 'UpdateStatus' } 'the settings for updates'); (Find-Id 'UpdateStatus').GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() }
+function Show-Updates { Go-To 'SettingsItem'; Show-Element 'AutomaticUpdates' }
 function Check-Now([string]$Answer, [string]$What) {
     Press 'CheckUpdates'
     Check ([bool](Wait-For { $t = Get-Name 'UpdateStatus'; $t -like $Answer } "the answer $Answer" 30)) $What
@@ -268,12 +268,20 @@ try {
     Check ([bool](Find-Id 'GetUpdate') -and (Get-Name 'UpdateVersion') -eq "Rootvault 0.1.$second") 'in the settings it is still there'
     Save-Shot 'update-known-light'
     if ($Looks) { Set-Dark $true; Save-Shot 'update-known-dark'; Set-Dark $false }
+    Check (Close-App) 'the app closes'
 
     Write-Host 'downloading'
     Copy-Item $new $served
     $file = Join-Path $served (Split-Path $new -Leaf)
-    Press 'GetUpdate'
+    # As if it had not been offered yet.
+    $state = Get-Update; $state.offered = 0
+    [IO.File]::WriteAllText((Join-Path $testHome 'updates.json'), ($state | ConvertTo-Json))
+    Start-App $installed
+    Open-Vault
+    Press 'OfferButton'
     [void](Wait-For { (Get-Name 'UpdateReceived') -match '^[1-9]\d* of \d+ MB$' } 'the progress' 30)
+    Start-Sleep -Milliseconds 500
+    Check (-not (Find-Id 'OfferButton') -and -not (Find-Id 'UpdateProgress').Current.IsOffscreen) 'the button of the offer leads to the settings, where the download runs'
     Save-Shot 'update-download-light'
     if ($Looks) { Set-Dark $true; Save-Shot 'update-download-dark'; Set-Dark $false }
     Press 'StopUpdate'
@@ -284,6 +292,7 @@ try {
     [IO.File]::WriteAllBytes($file, $bytes)
     Press 'GetUpdate'
     Check ([bool](Wait-For { (Get-Name 'UpdateStatus') -like '*not the file Rootvault signed*' } 'the message' 60)) 'a changed installer is not started'
+    Show-Element 'AutomaticUpdates'
     Check (@(Get-ChildItem (Join-Path $testHome 'updates') -Recurse -File -ErrorAction Ignore).Count -eq 0 -and (Get-Version) -eq "0.1.$first") 'but deleted'
     Save-Shot 'update-changed-light'
     Copy-Item $new $served -Force

@@ -135,6 +135,8 @@ function Save-Pages([string]$Look) {
     (Find-Id 'OtherBrowsers').GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     (Wait-For { Find-Id 'BrowserKey' } 'the box for the key' 5).SetFocus()
     Save-Shot "browsers-$Look"
+    Show-Element 'UpdateStatus'
+    Save-Shot "updates-$Look"
     Go-To 'SecurityItem'
     (Wait-For { Find-Id 'UseHello' } 'the switch for Windows Hello').GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()
     Save-Shot "security-$Look"
@@ -950,6 +952,7 @@ try {
     [void](Wait-For { Find-Id 'Idle' } 'the settings' 5)
     Check ((Find-Id 'Idle').Current.Name -eq 'Lock after no input for (minutes)' -and (Find-Id 'Screen').Current.Name -eq 'Lock when Windows is locked') 'screen readers get the names of the settings'
     Check ((Find-Id 'Idle').Current.HelpText -like 'Typing, clicking or scrolling*') 'and the explanation'
+    Check ((Get-Name 'UpdateStatus') -like 'This copy was not put here by the installer*' -and -not (Find-Id 'CheckUpdates') -and -not (Find-Id 'AutomaticUpdates')) 'a copy that was not installed looks for no updates, and says so'
     Set-Number 'Idle' '4294967295'
     Check ([bool](Wait-For { (Get-Settings).idle_lock_minutes -eq 4294967295 } 'the file' 5)) 'a time can be as long as the file can hold'
     Set-Number 'Idle' '0'
