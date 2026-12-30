@@ -70,6 +70,9 @@ qr = ["dep:image", "dep:rxing"]
 # TPM 2.0 keystore binding; needs the tpm2-tss system libraries (libtss2-esys, -tctildr).
 # Has an effect on Linux only: on Windows the TPM needs no library and is always built in.
 tpm = ["dep:tss-esapi"]
+# For testing the update of the Windows app: the program takes the public keys and the server from
+# ROOTVAULT_UPDATE_TEST_KEYS and ROOTVAULT_UPDATE_TEST_SERVER while it is compiled. Never for a release.
+update-test = []
 
 [dev-dependencies]
 tempfile = "3.27.0"

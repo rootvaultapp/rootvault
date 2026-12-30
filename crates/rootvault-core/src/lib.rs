@@ -38,6 +38,7 @@ pub mod templates;
 pub mod totp;
 pub mod tpm;
 pub mod travel;
+pub mod update;
 pub mod vault;
 pub mod wifi;
 
