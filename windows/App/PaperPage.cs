@@ -164,10 +164,12 @@ internal sealed partial class PaperPage : Sheet
         if (busy) return;
         Quiet();
         busy = true;
+        // Not inside the call: that runs on another thread, which may not ask the box.
+        var letter = IsLetter;
         try
         {
-            using var printer = await files.ChoosePrinter(IsLetter);
-            if (printer == null || Gone || await Try(engine => engine.PaperPdf(IsLetter)) is not { } pdf) return;
+            using var printer = await files.ChoosePrinter(letter);
+            if (printer == null || Gone || await Try(engine => engine.PaperPdf(letter)) is not { } pdf) return;
             Busy(true);
             try
             {
@@ -196,9 +198,10 @@ internal sealed partial class PaperPage : Sheet
         if (busy || made == null) return;
         Quiet();
         busy = true;
+        var letter = IsLetter;
         try
         {
-            if (await files.Save(made.FileName, "PDF", ".pdf") is not { } path || Gone || await Try(engine => engine.PaperPdf(IsLetter)) is not { } pdf) return;
+            if (await files.Save(made.FileName, "PDF", ".pdf") is not { } path || Gone || await Try(engine => engine.PaperPdf(letter)) is not { } pdf) return;
             var problem = await SmallFile.Write(path, pdf);
             Array.Clear(pdf);
             if (problem != null)
