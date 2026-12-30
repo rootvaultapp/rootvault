@@ -519,6 +519,23 @@ mod tests {
         assert_eq!(passphrase_problem(&putty_file(""), "x"), Some(KeyProblem::NotEncrypted));
     }
 
+    /// SHA-1 and 3DES, which older programs encrypt keys with. Made with `openssl pkcs8 -topk8`
+    /// for this test.
+    #[test]
+    fn older_encryptions_are_checked() {
+        for (name, body) in [
+            ("AES and SHA-1", "MIGVMFEGCSqGSIb3DQEFDTBEMCMGCSqGSIb3DQEFDDAWBBAHLbQcEmX3zNH8QtvAiq6sAgIIADAdBglghkgBZQMEAQIEEMjl5Qb+kk2urCvfle76I/cEQOBKvfFbwuQCzOJWlvgfy1D9I3P2Tnpw7FMkEf4+v9Nuuf7OWzowt9y1yPwxxiMOahfrqijxB3EeJ6LOFIW1w7U="),
+            ("3DES and SHA-256", "MIGSMFYGCSqGSIb3DQEFDTBJMDEGCSqGSIb3DQEFDDAkBBCpfShwp+zB0OdzGCbCanEgAgIIADAMBggqhkiG9w0CCQUAMBQGCCqGSIb3DQMHBAjdBaHJu/KY9QQ40QRdaMeeGX9lra/XFS1fxVcKnL8nDs8iWrl/sxY8vI+MIb6uhYcMB7UbShjyUGkGLS1wLoIROsI="),
+            ("3DES and SHA-1", "MIGEMEgGCSqGSIb3DQEFDTA7MCMGCSqGSIb3DQEFDDAWBBB5+rDnKM6qc19uA4+73crsAgIIADAUBggqhkiG9w0DBwQIA0xMhBh2lQMEOF1N/HPEGwDamEbs5Yjr3gATGOnqPyDaDH8MrIg2mwy+9oDfm+xeo1cyyi0iAS2Dm0rKX8mKrKCq"),
+        ] {
+            let key = format!("-----BEGIN ENCRYPTED PRIVATE KEY-----\n{body}\n-----END ENCRYPTED PRIVATE KEY-----\n");
+            assert_eq!(passphrase_problem(&key, "secret"), None, "{name}");
+            for i in 0..20 {
+                assert_eq!(passphrase_problem(&key, &format!("wrong {i}")), Some(KeyProblem::WrongPassphrase), "{name}");
+            }
+        }
+    }
+
     /// Keys of every kind and file format that `ssh-keygen` writes.
     #[test]
     fn openssh_keys_are_checked() {

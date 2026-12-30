@@ -37,7 +37,8 @@ rxing = { version = "0.9.4", default-features = false, features = ["qrcode", "de
 aes = "0.9"
 cbc = "0.2"
 md5 = "0.8"
-pkcs8 = { version = "0.11", default-features = false, features = ["encryption"] }
+# sha1 and 3des only to check the passphrase of older keys; nothing is encrypted with them.
+pkcs8 = { version = "0.11", default-features = false, features = ["encryption", "sha1-insecure", "3des"] }
 russh = { version = "0.65.4", default-features = false, features = ["ring"] }
 tokio = { version = "1.54.1", default-features = false, features = ["rt", "net", "time", "io-util"] }
 
