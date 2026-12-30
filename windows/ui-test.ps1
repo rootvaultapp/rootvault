@@ -52,7 +52,7 @@ function Save-Pages([string]$Look) {
     Press 'ClearFilter'
     Set-Filter 'Active', 'Trash'
     Close-Filter
-    Select-Element (Wait-For { $r = @(Get-Rows 'Items'); if ($r.Count -eq 1) { $r[0] } } 'the trash')
+    Select-Element (Wait-For { @(Get-Rows 'Items') | Where-Object { $_.Current.Name -like 'Forum*' } | Select-Object -First 1 } 'the trash')
     [void](Wait-For { Find-Id 'PurgeButton' } 'the item in the trash')
     Save-Shot "trash-$Look"
     Press 'PurgeButton'; [void](Wait-For { Find-Id 'Question' } 'the question')
@@ -60,6 +60,15 @@ function Save-Pages([string]$Look) {
     Answer 'Cancel'
     Press 'ClearFilter'
     [void](Wait-For { -not (Find-Id 'ClearFilter') } 'the end of the filter')
+    # This one has a date.
+    Open-Item 'Passport'
+    Save-Shot "date-item-$Look"
+    Press 'EditButton'; Press-Name 'Pick Valid until from a calendar'
+    [void](Wait-For { Find-Id 'Calendar' } 'the calendar')
+    Save-Shot "date-$Look"
+    Send-Keys '{ESC}'; [void](Wait-For { -not (Find-Id 'Calendar') } 'the end of the calendar' 5)
+    Press 'CancelButton'; [void](Wait-For { Find-Id 'EditButton' } 'the item')
+    Search-Items ''
     Press 'NewButton'
     [void](Wait-For { Find-Name 'Credit Card' } 'the types' 5)
     Save-Shot "types-$Look"
@@ -664,13 +673,17 @@ try {
     # Never confirmed here: the test asks no server.
     Answer 'Cancel'
     # The page can be used again once the question has faded out.
-    [void](Wait-For { (Find-Id 'CheckBreaches').Current.IsEnabled } 'the button' 5)
-    $state = Get-Name 'BreachState'
+    [void](Wait-For { $b = Find-Id 'CheckBreaches'; $b -and $b.Current.IsEnabled } 'the button' 5)
+    $state = Wait-For { Get-Name 'BreachState' } 'the state' 5
     Check ($state -like 'Online, with*' -and -not ((Get-Texts) -match 'known breaches|breaches failed')) "without a yes nothing is asked ($state)"
     Invoke-Element $finding
     Check ([bool](Wait-For { (Get-Name 'ItemTitle') -eq 'Forum 01' } 'the item' 5)) 'a finding leads to its item'
 
     Write-Host 'item types'
+    $newType = 'New item type' + [char]0x2026
+    # How long Windows shows notifications, in seconds; the user can change it.
+    [void][Windows.UI.ViewManagement.UISettings, Windows.UI.ViewManagement, ContentType = WindowsRuntime]
+    $stay = [int](New-Object Windows.UI.ViewManagement.UISettings).MessageDuration
     Go-To 'TypesItem'
     Press 'NewType'
     Press 'SaveType'
@@ -687,7 +700,8 @@ try {
     Save-Shot 'type-form-light'
     Press-Name 'Move up: Building'
     Press 'SaveType'
-    [void](Wait-For { Find-Name 'Edit the item type Door <b>code</b>' } 'the new type' 10)
+    $use = Wait-For { Find-Name 'New item of the type Door <b>code</b>' } 'the new type' 10
+    Check ([bool](Wait-For { $use.Current.HasKeyboardFocus } 'the focus' 5)) 'after saving, one press makes an item of it'
     Check ([bool](Find-Name 'Building, Code')) 'an item type gets its fields in the order of the form'
     Save-Shot 'item-types-light'
     Go-To 'ItemsItem'
@@ -701,6 +715,98 @@ try {
     Answer 'Delete'
     Check ([bool](Wait-For { -not (Find-Name 'Edit the item type Door <b>code</b>') } 'the end of the type' 10)) 'deleting it asks first'
     Go-To 'ItemsItem'
+    Press 'NewButton'
+    Press-Name $newType
+    [void](Wait-For { $b = Find-Id 'TypeName'; $b -and $b.Current.HasKeyboardFocus } 'the form of the type' 5)
+    Press 'CancelType'
+    Check ([bool](Wait-For { Find-Id 'NewButton' } 'the list' 5)) 'the menu of the list leads to a new type, and cancelling back'
+    Press 'NewButton'
+    Press-Name $newType
+    Set-Text (Wait-For { Find-Id 'TypeName' } 'the form of the type' 5) 'Document'
+    Set-Text (Find-Id 'TypeFieldName') 'Valid until'
+    Select-Choice 'TypeFieldKind' 'Date'
+    Press 'SaveType'
+    Set-Text (Wait-For { Find-Id 'ItemName' } 'the form' 20) 'Passport'
+    Check $true 'a type made from there leads right to the form for its first item'
+
+    Write-Host 'dates'
+    # As this Windows is set up, but always with the whole year.
+    $short = (Get-ItemProperty 'HKCU:\Control Panel\International').sShortDate -replace '(?<!y)yy?(?!y)', 'yyyy' -replace '(?<!d)d(?!d)', 'dd' -replace '(?<!M)M(?!M)', 'MM'
+    function Show-Date([string]$Day) { ([DateTime]$Day).ToString($short, [Globalization.CultureInfo]::InvariantCulture) }
+    $label = "Valid until ($($short.ToUpperInvariant()))"
+    $box = Wait-For { Find-Box $label } "the box $label" 5
+    Set-Text $box 'soon'
+    $box.SetFocus()
+    Send-Keys '{TAB}'
+    Check ([bool](Wait-For { (Get-Texts) -like 'Not a date like *' } 'the remark' 5)) "the box asks for a date as Windows writes it ($short), and remarks what is none"
+    Press 'SaveButton'
+    [void](Wait-For { (Get-Name 'ItemTitle') -eq 'Passport' } 'the item' 20)
+    Check ([bool](Find-Name 'soon')) 'and keeps it all the same'
+    Press 'EditButton'
+    [void](Wait-For { Find-Box $label } 'the form' 5)
+    Press 'CancelButton'
+    Check ([bool](Wait-For { if (Find-Id 'Question') { throw 'the app asks' }; Find-Id 'EditButton' } 'the item' 5)) 'untouched, it counts as unchanged'
+    Press 'EditButton'
+    $box = Wait-For { Find-Box $label } 'the form' 5
+    Set-Text $box ((Show-Date '2020-05-07') -replace '2020', '20')
+    [void](Wait-For { -not ((Get-Texts) -like 'Not a date like *') } 'the end of the remark' 5)
+    $box.SetFocus()
+    Send-Keys '{TAB}'
+    Check ([bool](Wait-For { (Get-Value $box) -eq (Show-Date '2020-05-07') } 'the whole date' 5)) 'a year of two digits is written out'
+    Set-Text $box '2020-05-09'
+    Press-Name 'Pick Valid until from a calendar'
+    $calendar = Wait-For { Find-Id 'Calendar' } 'the calendar' 5
+    $days = Wait-For { $d = @($calendar.FindAll($scope, (New-Object System.Windows.Automation.PropertyCondition($automation::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)))); if ($d.Count -gt 27) { $d } } 'the days' 5
+    $chosen = @($days | Where-Object { $_.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected })
+    Check ($chosen.Count -eq 1 -and $chosen[0].Current.Name -match '\b9\b' -and [bool]((Get-Texts) -match 'May.*2020')) 'the calendar opens at the date in the box, typed as YYYY-MM-DD'
+    Check ([bool](Wait-For { $chosen[0].Current.HasKeyboardFocus } 'the focus' 5)) 'with the focus on that day'
+    Save-Shot 'date-light'
+    Select-Element (@($days | Where-Object { $_.Current.Name -match '\b12\b' })[0])
+    Check ([bool](Wait-For { -not (Find-Id 'Calendar') -and (Get-Value (Find-Box $label)) -eq (Show-Date '2020-05-12') } 'the picked day' 5) -and (Find-Box $label).Current.HasKeyboardFocus) "a picked day goes into the box ($(Show-Date '2020-05-12')), and the focus too"
+    Press 'SaveButton'
+    Check ([bool](Wait-For { Find-Name (Show-Date '2020-05-12') } 'the date' 20)) 'the item shows it in the same format'
+    Save-Shot 'date-item-light'
+
+    Write-Host 'messages'
+    [void](Wait-For { Find-Name 'Saved.' } 'the message' 10)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    [void](Wait-For { -not (Find-Name 'Saved.') } 'the end of the message' ($stay + 10))
+    Check ($clock.Elapsed.TotalSeconds -gt $stay - 2) ("good news goes by itself (after about {0:0} s)" -f $clock.Elapsed.TotalSeconds)
+    Press 'EditButton'; [void](Wait-For { Find-Box $label } 'the form' 5)
+    Press 'SaveButton'
+    $message = Wait-For { Find-Name 'Saved.' } 'the message' 10
+    Use-MouseOn $message { Start-Sleep -Seconds ($stay + 4) }
+    Check ([bool](Find-Name 'Saved.')) 'but not while the pointer is on it'
+    Use-MouseOn (Find-Name 'Saved.') { Click-Right }
+    Check ([bool](Wait-For { -not (Find-Name 'Saved.') } 'the end of the message' 2)) 'a right click closes it at once'
+    Go-To 'TypesItem'
+    Press 'NewType'
+    Press 'SaveType'
+    [void](Wait-For { Find-Name 'Enter a name for the item type.' } 'the message' 5)
+    Start-Sleep -Seconds ($stay + 4)
+    $message = Find-Name 'Enter a name for the item type.'
+    Check ([bool]$message) 'an error stays'
+    Use-MouseOn $message { Click-Right }
+    Check ([bool](Wait-For { -not (Find-Name 'Enter a name for the item type.') } 'the end of the message' 2)) 'until somebody closes it'
+    Press 'CancelType'
+    Go-To 'WatchtowerItem'
+    [void](Wait-For { (Get-Name 'WatchtowerSummary') -like '*checked on this computer.*' } 'the findings' 15)
+    # Only what is on screen is there, and the weak passwords come first.
+    $pageScroll = Wait-For { $script:root.FindAll($scope, (New-Object System.Windows.Automation.PropertyCondition($automation::IsScrollPatternAvailableProperty, $true))) | ForEach-Object { $_.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern) } | Where-Object { $_.Current.VerticallyScrollable } | Select-Object -First 1 } 'the page to scroll' 5
+    $said = @()
+    for ($percent = 0; $percent -le 100 -and -not $said.Count; $percent += 5) {
+        $pageScroll.SetScrollPercent(-1, $percent)
+        Start-Sleep -Milliseconds 300
+        $said = @((Get-Texts) -like 'Passport, Valid until*')
+    }
+    # It could not read a date in any other form than the stored one.
+    Check ($said.Count -gt 0 -and $said[0] -like "Passport, Valid until $(Show-Date '2020-05-12') (* ago).") 'the Watchtower knows the date, so it is stored as all apps store it'
+    Go-To 'ItemsItem'
+    Open-Item 'Passport'
+    Press 'HistoryButton'
+    Check ([bool](Wait-For { (Find-Name (Show-Date '2020-05-12')) -and (Find-Name 'soon') } 'the history' 10)) 'the history shows dates in that format too'
+    Press 'BackButton'
+    Search-Items ''
     Wait-Synced 'the sync'
 
     Write-Host 'Wi-Fi'
@@ -722,8 +828,8 @@ try {
     Check ([bool](Wait-For { (Get-Name 'ScanProblem') -like '?*' } 'the message' 10)) 'a code of a kind the app cannot use is explained'
     & $bridgeCheck draw-qr $camera $wifiCode | Out-Null
     [void](Wait-For { -not (Find-Id 'Question') } 'the end of the scan' 20)
-    $hidden = Wait-For { Find-Name 'Hidden network' } 'the switch' 5
-    Check ((Get-Value (Find-Id 'ItemName')) -eq ('Test caf' + [char]0xE9) -and (Get-Value (Find-Box 'Security')) -eq 'WPA/WPA2 Personal' -and (Test-On $hidden)) 'the camera fills in the form: name, security and that it is hidden'
+    # The form is filled in after the scan is gone.
+    Check ([bool](Wait-For { (Get-Value (Find-Id 'ItemName')) -eq ('Test caf' + [char]0xE9) -and (Get-Value (Find-Box 'Security')) -eq 'WPA/WPA2 Personal' -and (Find-Switch 'Hidden network' $true) } 'the network in the form' 5)) 'the camera fills in the form: name, security and that it is hidden'
     Check (-not ((Get-Texts) -match 'made up')) 'the password stays hidden'
     Save-Shot 'wifi-form-light'
     if ($mayCopy -and (Test-MayCopy)) {
@@ -1024,6 +1130,17 @@ try {
     Go-To 'SettingsItem'
     Switch-Element (Wait-For { Find-Id 'Tray' } 'the switch' 5)
     Check ([bool](Wait-For { -not (Get-Settings).tray -and -not [Test.Win]::HasTrayIcon($process.Id) } 'the end of the icon' 5)) 'switched off, it goes'
+    # Its window opens over the app; nothing in it is touched.
+    $settingsWindow = New-Object System.Windows.Automation.PropertyCondition($automation::ClassNameProperty, 'ApplicationFrameWindow')
+    $open = @($automation::RootElement.FindAll('Children', $settingsWindow)).Count
+    if ($open) { Write-Host '  SKIP the taskbar settings: a window of that kind is open already' }
+    else {
+        Press 'OpenTaskbar'
+        $opened = Wait-For { $automation::RootElement.FindFirst('Children', $settingsWindow) } 'the settings of Windows' 20
+        # Only the ids: the window also names the account of whoever runs this.
+        Check ([bool](Wait-For { $opened.FindAll($scope, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.AutomationId -like 'SystemSettings_DesktopTaskbar_*' } | Select-Object -First 1 } 'the page' 15)) 'the button opens the taskbar settings of Windows'
+        $opened.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+    }
     Check (Close-App) 'and closing the window ends the app again'
 
     if ($Looks) {
@@ -1134,6 +1251,7 @@ try {
     if ($_.Exception.Message -eq $leave) { $stopped = $true }
     $failures++
     Write-Host "  FAIL $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
+    if ($process -and $process.HasExited) { Write-Host ("       the app has ended with code 0x{0:x}" -f $process.ExitCode) }
     if ($process -and -not $process.HasExited) { try { Save-Shot 'failure' } catch { } }
 } finally {
     $ending = $true

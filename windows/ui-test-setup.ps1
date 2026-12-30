@@ -75,8 +75,10 @@ function Answer-FileDialog([string]$Path) {
     [void][Test.Win]::PostMessageW($box, 0xB1, [IntPtr]::Zero, [IntPtr](-1)) # EM_SETSEL
     foreach ($letter in $Path.ToCharArray()) { [void][Test.Win]::PostMessageW($box, 0x102, [IntPtr][int]$letter, [IntPtr]::Zero) } # WM_CHAR
     [void](Wait-For { [Test.Win]::TextOf($box) -eq $Path } 'the typed file name' 10)
-    # The one for a folder first only goes there.
-    for ($i = 0; $i -lt 3 -and (Find-FileDialog); $i++) {
+    # The one for a folder first only goes there. When it was there already, it takes the folder
+    # only with an empty box.
+    for ($i = 0; $i -lt 5 -and (Find-FileDialog); $i++) {
+        if ($i -ge 2) { [void][Test.Win]::PostMessageW($box, 0xB1, [IntPtr]::Zero, [IntPtr](-1)); [void][Test.Win]::PostMessageW($box, 0x102, [IntPtr]8, [IntPtr]::Zero) }
         [void][Test.Win]::PostMessageW($handle, 0x111, [IntPtr]1, [IntPtr]::Zero) # WM_COMMAND, IDOK
         Start-Sleep -Milliseconds 1500
     }
@@ -242,12 +244,22 @@ try {
     [void](Wait-Text 'Saved. Delete the file once it is printed.')
     $code = [regex]::Matches([IO.File]::ReadAllText($sheet, [Text.Encoding]::GetEncoding(28591)), '(?:[A-Z0-9]{5} ){4}[A-Z0-9]{5}') | ForEach-Object Value
     Check (@($code).Count -eq 6 -and -not [IO.File]::ReadAllText($sheet, [Text.Encoding]::GetEncoding(28591)).Contains($key)) 'the PDF has the code to type, and not the key'
+    Press 'CheckWritten'
+    [void](Wait-For { $b = Find-Id 'PaperKeyAgain'; $b -and $b.Current.HasKeyboardFocus } 'the box' 5)
+    Check (-not (Find-Id 'PaperKeyText') -and -not ((Get-Texts) -match [regex]::Escape($key))) 'while it is checked, the key is hidden, also for screen readers'
+    Save-Look 'paper-check'
     Fill 'PaperKeyAgain' 'wrong'
     Press 'CheckPaperKey'
     [void](Wait-For { $r = Get-Name 'PaperKeyResult'; $r -and $r -ne 'Correct.' } 'the answer' 30)
+    Press 'ShowPaperKey'
+    Check ((Wait-For { Find-Id 'PaperKeyText' } 'the key' 5).Current.Name -eq $key -and -not (Find-Id 'PaperKeyAgain')) 'and comes back when it is wanted'
+    Press 'CheckWritten'
+    [void](Wait-For { Find-Id 'PaperKeyAgain' } 'the box' 5)
+    Check (-not (Get-Name 'PaperKeyResult')) 'then the check begins again'
     Fill 'PaperKeyAgain' $key
     Press 'CheckPaperKey'
-    Check ([bool](Wait-For { (Get-Name 'PaperKeyResult') -eq 'Correct.' } 'the answer' 30)) 'the key can be checked after writing it down'
+    Check ([bool](Wait-For { (Get-Name 'PaperKeyResult') -eq 'Correct.' } 'the answer' 30) -and -not (Find-Id 'PaperKeyText')) 'the key can be checked after writing it down, and stays hidden'
+    Save-Look 'paper-checked'
     Press 'PaperDone'
     [void](Test-Page 'Devices')
     Check (-not (Find-Id 'Question')) 'then nothing is left to ask'
@@ -527,7 +539,7 @@ try {
     Save-Film (Join-Path $temp 'film2')
     Save-Look 'answer-qr'
     $end = @(Invoke-Check 'finish-qr', $scanned, (Join-Path $temp 'film2'), $store)
-    Check ($end -match '^Personal: \d+$') "the new device reads the answer from the screen and is in ($end)"
+    Check (@($end -match '^Personal: \d+$').Count -eq 1) "the new device reads the answer from the screen and is in ($end)"
     Answer 'Done'
     Clear-Camera
 
@@ -644,7 +656,7 @@ try {
     Go-To 'VaultItem'
     Press 'Travel'
     [void](Wait-For { Find-Id 'Question' } 'the list for the trip')
-    Check ([bool]((Get-Texts) -like '*Windows may remember the folders*') -and [bool]((Get-Texts) -like "*$new*stays there*")) 'the list for the trip names what Windows remembers and the folder on this computer'
+    Check ([bool]((Get-Texts) -like '*Windows may remember the folders*') -and [bool]((Get-Texts) -like "*all optional*$new*")) 'the ideas for the trip name what Windows remembers and the folder on this computer'
     Save-Look 'travel'
     Answer 'Continue'
     Answer-Secrets 'Take it off this computer' $password, 'a secret for the trip, long', 'a secret for the trip, long'
@@ -737,6 +749,7 @@ try {
     $failures++
     Write-Host "  FAIL $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
     Write-Host "       $($_.ScriptStackTrace -replace "`r?`n", ' | ')"
+    if ($process -and $process.HasExited) { Write-Host ("       the app has ended with code 0x{0:x}" -f $process.ExitCode) }
     if ($process -and -not $process.HasExited) {
         try { Write-Host "       on screen: $((Get-Texts | Where-Object { $_ } | Select-Object -Unique -First 60) -join ' / ')" } catch { }
         try { Save-Shot 'failure' } catch { }

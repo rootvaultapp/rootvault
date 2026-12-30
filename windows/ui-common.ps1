@@ -63,6 +63,17 @@ public static bool HasMenu(uint process) {
     return false;
 }
 [StructLayout(LayoutKind.Sequential)] struct IconId { public int Size; public IntPtr Window; public uint Id; public Guid Item; }
+// Menus that may reach over the edge of the window are windows of their own.
+public static System.Collections.Generic.List<IntPtr> Popups(IntPtr window) {
+    uint app; GetWindowThreadProcessId(window, out app);
+    var found = new System.Collections.Generic.List<IntPtr>();
+    for (IntPtr w = FindWindowExW(IntPtr.Zero, IntPtr.Zero, null, null); w != IntPtr.Zero; w = FindWindowExW(IntPtr.Zero, w, null, null)) {
+        uint process; GetWindowThreadProcessId(w, out process);
+        var name = new System.Text.StringBuilder(100); GetClassNameW(w, name, 100);
+        if (process == app && IsWindowVisible(w) && name.ToString().Contains("PopupWindowSiteBridge")) found.Insert(0, w);
+    }
+    return found;
+}
 [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref IconId id, out Rect where);
 public static bool HasTrayIcon(uint process) {
     IconId id = new IconId(); id.Window = TrayWindow(process); id.Id = 1;
@@ -187,6 +198,12 @@ function Find-Box([string]$Name) {
 function Get-Value($Element) { $Element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value }
 function Get-Name([string]$Id) { $e = Find-Id $Id; if ($e) { $e.Current.Name } else { '' } }
 function Test-On($Element) { $Element.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq 'On' }
+# Its label has the same name.
+function Find-Switch([string]$Name, [bool]$On) {
+    $script:root.FindFirst($scope, (New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.TogglePattern]::ToggleStateProperty, $(if ($On) { [System.Windows.Automation.ToggleState]::On } else { [System.Windows.Automation.ToggleState]::Off }))),
+        (New-Object System.Windows.Automation.PropertyCondition($automation::NameProperty, $Name)))))
+}
 function Switch-Element($Element) { $Element.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
 function Press([string]$Id) { Invoke-Element (Wait-For { $b = Find-Id $Id; if ($b -and $b.Current.IsEnabled) { $b } } "the button $Id") }
 function Press-Name([string]$Name) { Invoke-Element (Wait-For { $b = Find-Name $Name; if ($b -and $b.Current.IsEnabled) { $b } } "the button $Name") }
@@ -260,6 +277,22 @@ function Use-Mouse([scriptblock]$Do) {
         Start-Sleep -Milliseconds 200
     } finally { [System.Windows.Forms.Cursor]::Position = $before; Set-OwnInput }
 }
+# The mouse on a part of the window, and only while the app is what lies there.
+function Use-MouseOn($Element, [scriptblock]$Do) {
+    if ([Test.Win]::GetForegroundWindow() -ne $window) { throw 'the app is not in front' }
+    $r = $Element.Current.BoundingRectangle
+    $before = [System.Windows.Forms.Cursor]::Position
+    $spot = New-Object System.Drawing.Point([int]($r.Left + $r.Width / 2), [int]($r.Top + $r.Height / 2))
+    try {
+        [System.Windows.Forms.Cursor]::Position = $spot
+        if ([Test.Win]::GetAncestor([Test.Win]::WindowFromPoint($spot), 2) -ne $window) { throw 'something else is over the app' }
+        # A pointer that is only put there does not count as moving.
+        foreach ($step in 2, -2) { [Test.Win]::mouse_event(1, $step, 0, 0, [IntPtr]::Zero); Set-OwnInput }
+        & $Do
+    } finally { [System.Windows.Forms.Cursor]::Position = $before; [Test.Win]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Set-OwnInput }
+}
+function Click-Right { [Test.Win]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Test.Win]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Set-OwnInput; Start-Sleep -Milliseconds 300 }
+function Show-Element([string]$Id) { (Wait-For { Find-Id $Id } $Id).GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() }
 function Test-Locked { [bool]((Find-Id 'UnlockButton') -and -not (Find-Id 'Items')) }
 function Save-Shot([string]$Name) {
     if (-not $Shots) { return }
@@ -274,6 +307,25 @@ function Save-Window([string]$Path) {
     $dc = $graphics.GetHdc()
     [void][Test.Win]::PrintWindow($window, $dc, 2)
     $graphics.ReleaseHdc($dc)
+    foreach ($popup in [Test.Win]::Popups($window)) {
+        $p = New-Object Test.Win+Rect
+        [void][Test.Win]::GetWindowRect($popup, [ref]$p)
+        if ($p.Right -le $p.Left -or $p.Bottom -le $p.Top) { continue }
+        # A picture that is large enough for both.
+        $larger = New-Object System.Drawing.Bitmap([Math]::Max($bitmap.Width, $p.Right - $r.Left), [Math]::Max($bitmap.Height, $p.Bottom - $r.Top))
+        $graphics.Dispose()
+        $graphics = [System.Drawing.Graphics]::FromImage($larger)
+        $graphics.DrawImageUnscaled($bitmap, 0, 0)
+        $bitmap.Dispose()
+        $bitmap = $larger
+        $menu = New-Object System.Drawing.Bitmap(($p.Right - $p.Left), ($p.Bottom - $p.Top))
+        $menuGraphics = [System.Drawing.Graphics]::FromImage($menu)
+        $dc = $menuGraphics.GetHdc()
+        [void][Test.Win]::PrintWindow($popup, $dc, 2)
+        $menuGraphics.ReleaseHdc($dc)
+        $graphics.DrawImageUnscaled($menu, $p.Left - $r.Left, $p.Top - $r.Top)
+        $menuGraphics.Dispose(); $menu.Dispose()
+    }
     $bitmap.Save($Path)
     $graphics.Dispose(); $bitmap.Dispose()
 }
