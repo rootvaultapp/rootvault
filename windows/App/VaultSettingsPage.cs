@@ -12,6 +12,9 @@ internal sealed partial class VaultSettingsPage : Sheet
     private readonly VaultSync sync;
     private readonly Files files;
     private readonly Action<string> removed;
+    private readonly Action travelled;
+    private string location = "";
+    private bool bound; // To the TPM, which limits guessing the unlock secret.
     private readonly StackPanel storage = Ui.Column(4), links = Ui.Column(4);
     private readonly RadioButtons kind = new() { Name = "ExportKind", Header = "Export the items outside the trash as" };
     private readonly TextBox query = new() { Name = "ExportQuery", Header = "Only items matching (empty = all)", PlaceholderText = "Same as the search box, e.g. type:login" };
@@ -25,9 +28,10 @@ internal sealed partial class VaultSettingsPage : Sheet
     private bool busy;
 
     /// <param name="removed">Gets the local id of the vault when it is not on this computer any more.</param>
-    internal VaultSettingsPage(VaultWorker worker, VaultSync sync, Dialogs dialogs, Files files, Action<string> removed) : base(worker, dialogs, "Vault")
+    /// <param name="travelled">Called when Travel Mode took the vault off this computer.</param>
+    internal VaultSettingsPage(VaultWorker worker, VaultSync sync, Dialogs dialogs, Files files, Action<string> removed, Action travelled) : base(worker, dialogs, "Vault")
     {
-        (this.sync, this.files, this.removed) = (sync, files, removed);
+        (this.sync, this.files, this.removed, this.travelled) = (sync, files, removed, travelled);
         Body.Children.Add(Ui.Section("Storage"));
         Body.Children.Add(storage);
         Body.Children.Add(Ui.Section("Linked vaults"));
@@ -46,6 +50,9 @@ internal sealed partial class VaultSettingsPage : Sheet
         Body.Children.Add(Ui.Card(Ui.Column(12, kind, plain, query, tag, Ui.Button("Export", "Export…", Export))));
         Body.Children.Add(Ui.Section("This computer"));
         Body.Children.Add(Ui.Card("Remove the vault from this computer", "The vault and its other devices are not changed.", Ui.Button("RemoveVault", "Remove…", Remove, spoken: "Remove the vault from this computer")));
+        var travel = Ui.Button("Travel", "Travel Mode…", Travel);
+        travel.IsEnabled = sync.View.Status == VaultStatus.Active;
+        Body.Children.Add(Ui.Card("Travel Mode", "Before a trip: take this vault off this computer without a trace in Rootvault, and bring it back later with its master password.", travel));
         Loaded += async (_, _) => await Load();
     }
 
@@ -64,7 +71,8 @@ internal sealed partial class VaultSettingsPage : Sheet
 
     private async Task Load()
     {
-        if (await Try(engine => Tuple.Create(engine.StoreLogin(), engine.StoreLocation(), engine.Links(), engine.Tags())) is not { } known) return;
+        if (await Try(engine => Tuple.Create(engine.StoreLogin(), engine.StoreLocation(), engine.Links(), engine.Tags(), engine.IsTpmBound())) is not { } known) return;
+        (location, bound) = (known.Item2, known.Item5);
         if (tag.Items.Count == 0)
         {
             tag.Items.Add("(all items)");
@@ -243,6 +251,20 @@ internal sealed partial class VaultSettingsPage : Sheet
         Tell(text);
         await Load();
         sync.Start();
+    }
+
+    // ---- Travel Mode
+
+    private async void Travel()
+    {
+        List<string> before = [.. Bridge.TravelChecklist(),
+            "Windows may remember the folders and files that were picked in its dialogs, also the vault's folder and exported files. Clear the recent files in the options of File Explorer."];
+        // The files of the vault are not Rootvault's own data.
+        if (Path.IsPathFullyQualified(location)) before.Add($"This vault is stored in a folder of this computer, {location}, and stays there. Take the folder off this computer too, and keep a copy of it elsewhere: you need it to come back.");
+        var text = $"Travel Mode takes “{sync.View.Name}” off this computer until you return. Its data, settings and storage location are erased here; a hidden sign-in that only its master password opens stays. Other vaults stay. To come back: Add a vault → Return from Travel Mode.\n\nBefore the trip:\n{string.Join('\n', before.Select(line => $"• {line}"))}\n\nThe unlock secret of this computer changes now: choose one you have never used for Rootvault.";
+        var done = await Dialogs.AskSecrets("Travel Mode", text, ["Master password", "New unlock secret", "Repeat the new unlock secret"], "Take it off this computer",
+            values => Attempt(engine => engine.EnterTravel(values[0], values[1], values[2])), rated: 1, target: bound ? "" : Passwords.HomeCopy);
+        if (done) travelled();
     }
 
     // ---- files

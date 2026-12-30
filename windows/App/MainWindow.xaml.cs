@@ -431,6 +431,22 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         ShowVaults(NewPicker("The vault was removed from this computer."));
     }
 
+    /// <summary>
+    /// Travel Mode took the open vault off this computer (design.md §6). The core erased it, with
+    /// the note which vault was open last and the key for Windows Hello; here goes what the window
+    /// still knows. Nothing is written about it.
+    /// </summary>
+    private async void OnTravelled()
+    {
+        clipboard.Clear();
+        paperReminder = null;
+        CloseOffer();
+        CloseVault();
+        ShowVaults(NewPicker("Travel Mode: the vault is off this computer, and the unlock secret has changed."));
+        _ = worker.Clean();
+        await hello.Refresh();
+    }
+
     /// <summary>What belongs to the entry “Vaults” besides the list.</summary>
     private void ShowVaults(UIElement view)
     {
@@ -546,7 +562,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
             _ when item == WatchtowerItem && sync != null => new WatchtowerPage(worker, sync, dialogs, breaches, ShowItem),
             _ when item == DevicesItem && sync != null => given ?? NewDevices(null),
             _ when item == SecurityItem && sync != null => new SecurityPage(worker, sync, dialogs, hello, SaveHelloAsked, CloseOffer),
-            _ when item == VaultItem && sync != null => new VaultSettingsPage(worker, sync, dialogs, files, OnRemoved),
+            _ when item == VaultItem && sync != null => new VaultSettingsPage(worker, sync, dialogs, files, OnRemoved, OnTravelled),
             _ when item == VaultsItem => given ?? NewPicker(null),
             _ when item == SettingsItem => new SettingsPage(settings, Save, browser, dialogs),
             _ => new AboutPage(),

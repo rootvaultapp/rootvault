@@ -17,12 +17,12 @@ What it does:
 * **Security.** Alerts, settling a fork, the master password and the unlock secret of this computer.
 * **TPM and Windows Hello.** Binds Rootvault to the computer's TPM, by default when you set it up. If you switch it on, the Windows PIN, face or finger unlocks it.
 * **After unlocking** it opens the vault you used last.
+* **Travel Mode** (design.md §6). Takes the open vault off this computer until you come back.
 * **The vault.** Its storage and the login for it, linked vaults, import, export, and removing the vault from this computer.
 * **Settings** for locking and the clipboard, shared with the other desktop apps (`gui.json`).
 
 Not there yet; use `rootvault-tui` or `rootvault` for it:
 
-* Travel Mode
 * the camera: pairing with a QR code (use the storage or the files instead), and reading the QR code of a paper backup from paper or a picture (type the code below it instead)
 * the tray icon, Wi-Fi sync
 

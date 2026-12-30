@@ -12,7 +12,7 @@ namespace Rootvault.App;
 /// </summary>
 internal sealed partial class AddVaultView : Sheet
 {
-    private enum Way { Create, Join, JoinWithFile, Paper }
+    private enum Way { Create, Join, JoinWithFile, Paper, Travel }
 
     private readonly bool first;
     private readonly Action<Opened> opened;
@@ -48,6 +48,8 @@ internal sealed partial class AddVaultView : Sheet
         way.Items.Add("Join a vault that another device has, through its storage");
         way.Items.Add("Join a vault with files, for example on a USB stick");
         way.Items.Add("Restore from a paper backup");
+        // Always, so that it tells nothing about this computer.
+        if (!first) way.Items.Add("Return from Travel Mode");
         store = new StoreForm(worker, dialogs, files, "An empty folder for a new vault. A sync tool, such as Syncthing, can keep it in step with your other devices.");
         place = Ui.Column(4, Ui.Section("Where the vault is stored"), store);
         names = Ui.Column(12, Ui.Section("Names"), name, device);
@@ -129,13 +131,14 @@ internal sealed partial class AddVaultView : Sheet
     {
         var create = Current == Way.Create;
         name.Visibility = master2.Visibility = masterRating.Visibility = Ui.Shown(create);
-        place.Visibility = Ui.Shown(Current is Way.Create or Way.Join);
-        names.Visibility = Ui.Shown(Current != Way.Paper);
+        place.Visibility = Ui.Shown(Current is Way.Create or Way.Join or Way.Travel);
+        names.Visibility = Ui.Shown(Current is not (Way.Paper or Way.Travel));
         // To join, the master password is only needed when this computer unlocks with it.
-        master.Visibility = Ui.Shown(create || (first && UsesMaster));
+        master.Visibility = Ui.Shown(create || Current == Way.Travel || (first && UsesMaster));
         master1.Header = create ? "Master password" : "Master password of the vault";
         masterNote.Text = create
             ? "Protects your vault, and approves new devices. Choose a long one you can remember: it cannot be recovered."
+            : Current == Way.Travel ? "The master password of the vault this computer left for Travel Mode. It opens the hidden sign-in."
             : Current == Way.Paper ? "The current master password of the vault. This computer unlocks with it. If it is lost, enter a new one: the entries then go into a new vault with it."
             : "The master password of the vault you join. This computer unlocks with it.";
         secrets.Visibility = Ui.Shown(first && !UsesMaster);
@@ -143,6 +146,7 @@ internal sealed partial class AddVaultView : Sheet
         {
             Way.Create => "Create the vault",
             Way.Join => "Ask to join",
+            Way.Travel => "Return",
             _ => "Continue",
         };
         ShowButtons();
@@ -184,7 +188,7 @@ internal sealed partial class AddVaultView : Sheet
         try
         {
             if (chosen == Way.Create && vaultName.Trim().Length == 0) Refuse("Enter a name for the vault.", name);
-            else if (chosen != Way.Paper && deviceName.Trim().Length == 0) Refuse("Enter a name for this computer.", device);
+            else if (chosen is not (Way.Paper or Way.Travel) && deviceName.Trim().Length == 0) Refuse("Enter a name for this computer.", device);
             else if (master.Visibility == Visibility.Visible && one.Length == 0) Refuse("Enter the master password.", master1);
             else if (!SecretText.IsText(one)) Refuse(Passwords.NotText, master1);
             else if (chosen == Way.Create && one != two) Refuse("The two master passwords differ.", master2);
@@ -198,13 +202,13 @@ internal sealed partial class AddVaultView : Sheet
                 if (Gone || current != attempt) return;
                 checking = true;
                 ShowButtons();
-                if (chosen is Way.Create or Way.Join)
+                if (chosen is Way.Create or Way.Join or Way.Travel)
                 {
                     if ((where = await store.Place()) is not { } target || current != attempt) return;
                     // Before anything is written, and stopped by just not waiting for it.
                     await Worker.Aside(engine =>
                     {
-                        engine.CheckPlace(target, chosen == Way.Join);
+                        engine.CheckPlace(target, chosen != Way.Create);
                         return true;
                     });
                     if (current != attempt) return;
@@ -261,6 +265,8 @@ internal sealed partial class AddVaultView : Sheet
             {
                 case Way.Create:
                     return engine.CreateVaultAt(where!, vaultName, deviceName, password);
+                case Way.Travel:
+                    return engine.ReturnFromTravelAt(where!, password);
                 case Way.Join:
                     return engine.JoinVaultAt(where!, deviceName);
                 default:

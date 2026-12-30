@@ -69,6 +69,9 @@ internal sealed class VaultWorker(string home)
         });
     }
 
+    /// <summary>A vault left this computer: do not wait for the lock to free what was shown of it.</summary>
+    public Task Clean() => Enqueue(Collect);
+
     private async Task<T> UnlessLocked<T>(int started, Task<T> running)
     {
         T result;

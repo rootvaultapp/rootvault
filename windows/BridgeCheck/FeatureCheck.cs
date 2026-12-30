@@ -3,7 +3,7 @@ using Rootvault.Core;
 
 namespace Rootvault.BridgeCheck;
 
-/// <summary>What the pages besides the items do: web addresses, Watchtower, item types.</summary>
+/// <summary>What the pages besides the items do: web addresses, Watchtower, item types, Travel Mode.</summary>
 internal static class FeatureCheck
 {
     private const string Master = "pw";
@@ -18,6 +18,7 @@ internal static class FeatureCheck
         Addresses();
         Watchtower();
         Types();
+        Travel();
     }
 
     private static string Folder(string name) => Directory.CreateDirectory(Path.Combine(temp, name)).FullName;
@@ -78,6 +79,49 @@ internal static class FeatureCheck
         var pins = engine.SaveItemType(null, "Door", [new TypeFieldSpec(null, "Password", FieldType.Secret)], false);
         engine.SaveItem(new Draft(null, pins, "Shed", [new DraftField("password", "1234", null)], []));
         check(engine.Audit().Groups.SelectMany(g => g.Findings).All(f => f.Title != "Shed"), "nor about a type that is left out");
+    }
+
+    private static void Travel()
+    {
+        Console.WriteLine("travel mode");
+        var home = Path.Combine(temp, "Main-7431");
+        var store = new StorePlace.Address(Folder("Main-7431 store"), "", "");
+        using var engine = Ready("Main-7431");
+        engine.SaveItem(new Draft(null, "note", "Secret", [], []));
+        var open = engine.View().LocalId;
+        engine.CreateVaultAt(new StorePlace.Address(Folder("small store"), "", ""), "Small", "PC", "small pw");
+        engine.OpenVault(open);
+        engine.Sync();
+        string[] Files() => [.. Directory.GetFiles(home, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(home, f)).Order()];
+        string? Fails(Action action)
+        {
+            try
+            {
+                action();
+                return null;
+            }
+            catch (RvException e)
+            {
+                return Errors.Text(e);
+            }
+        }
+        check(Bridge.TravelChecklist().Length > 3, "there is a list of what to do before");
+        check(Fails(() => engine.EnterTravel("wrong", "trip", "trip")) != null && Fails(() => engine.EnterTravel(Master, Master, Master)) != null && engine.View().Name == "Main-7431", "a wrong master password or the old unlock secret changes nothing");
+        engine.EnterTravel(Master, "trip", "trip");
+        check(engine.Vaults().Single().Name == "Small" && Fails(() => engine.View()) != null, "the vault is gone, the other one stays");
+        var files = Files();
+        check(!files.Any(f => f.Contains(open)) && files.All(f => System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(Path.Combine(home, f))) is var text && !text.Contains("Main-7431") && !text.Contains(open)), $"no file of Rootvault names it ({string.Join(", ", files)})");
+        engine.Lock();
+        check(Fails(() => engine.Unlock(Master)) != null, "the old secret unlocks no more");
+        engine.Unlock("trip");
+        check(engine.StartVault() is var last && last != open, "nor is it the vault used last");
+
+        // An installation that never travelled answers the same.
+        using var other = Ready("travel-other");
+        var never = Fails(() => other.ReturnFromTravelAt(store, "wrong"));
+        check(never != null && Fails(() => engine.ReturnFromTravelAt(store, "wrong")) == never, $"without its master password nobody can tell ({never})");
+        check(engine.ReturnFromTravelAt(store, Master) is Opened.Vault { View: { Name: "Main-7431", Items.Length: 1 } } && engine.Members().Length == 1 && engine.Vaults().Length == 2, "with it the vault is back, as the same device");
+        check(Fails(() => other.ReturnFromTravelAt(store, Master)) != null, "and only here");
     }
 
     private static void Types()
