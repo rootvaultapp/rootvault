@@ -84,7 +84,7 @@ cargo run --release -p rootvault-core --example update_sign -- manifest rootvaul
 cargo run --release -p rootvault-core --example update_sign -- sign manifest.json latest.json KEYFILE
 ```
 
-This runs on Linux too. In Windows PowerShell, `>` writes a file the tool does not read. `changes.txt` has one line for each change. Put the installer on the server first, then `latest.json` next to it. `keygen KEYFILE` makes the key and prints its public half for `crates/rootvault-core/keys/windows-update.json`. **That list is empty so far, so no build takes updates yet.** Without the key file, installed apps can never be updated again: keep a copy offline. To change it, add the new public key to the list, sign with both keys until everybody has that version, then remove the old one.
+This runs on Linux too. In Windows PowerShell, `>` writes a file the tool does not read. `changes.txt` has one line for each change. Put the installer on the server first, then `latest.json` next to it. `keygen KEYFILE` makes the key and prints its public half for `crates/rootvault-core/keys/windows-update.json`. Without the key file, installed apps can never be updated again: keep a copy offline. To change it, add the new public key to the list, sign with both keys until everybody has that version, then remove the old one.
 
 ## Install
 
