@@ -13,6 +13,7 @@ What it does:
 * **SSH keys.** Makes a key pair, encrypted with the passphrase in the form if there is one. It asks before it saves a key and a passphrase that do not fit together.
 * **Browser extension** (design.md §15). Switched on in the settings, it fills and saves logins from the open vault. You allow each browser once, after comparing a code, and can remove it again. While the terminal app serves the browsers, this one waits and takes over within about 5 seconds after that one is closed.
 * **Devices.** The list and its history, requests to approve or to reject, removing a device.
+* **Paper backups** (design.md §16). Makes one, prints it or saves it as a PDF, and lists it with the devices. Getting back in with one works on the first start too, with the PDF or by typing the code from the sheet.
 * **Security.** Alerts, settling a fork, the master password and the unlock secret of this computer.
 * **TPM and Windows Hello.** Binds Rootvault to the computer's TPM, by default when you set it up. If you switch it on, the Windows PIN, face or finger unlocks it.
 * **After unlocking** it opens the vault you used last.
@@ -22,7 +23,7 @@ What it does:
 Not there yet; use `rootvault-tui` or `rootvault` for it:
 
 * Travel Mode
-* pairing with a QR code. Use the storage or the files instead
+* the camera: pairing with a QR code (use the storage or the files instead), and reading the QR code of a paper backup from paper or a picture (type the code below it instead)
 * the tray icon, Wi-Fi sync
 
 ## Keys
@@ -80,7 +81,7 @@ powershell -ExecutionPolicy Bypass -File windows\ui-test.ps1
 powershell -ExecutionPolicy Bypass -File windows\ui-test-setup.ps1
 ```
 
-`bridge-check` tests the bridge from C#: text, errors, object lifetime, memory, callbacks from Rust threads, and the app's code for the clipboard (on a clipboard other than the user's) and the idle lock. It also changes a vault the way the app does and syncs it over a local folder with a second device: items of all types, changes on both sides, archive, trash, history, a store that is away, a lock during a sync, a rollback and a fork. And it does what the pages for setting up do: create, join and approve or reject, link, move, remove and export vaults, change the secrets, settle a fork. It checks that the text on a tag is readable on any color, and that SSH keys fit their passphrase. For Windows Hello it checks when the app asks and what each answer leads to, with a stand-in: it never makes Windows ask. For WebDAV and the browser login of Nextcloud it starts a small server of its own that only this computer reaches. S3 and SFTP have no server in these tests; only the addresses, the form and the question about the key of an SFTP server are covered.
+`bridge-check` tests the bridge from C#: text, errors, object lifetime, memory, callbacks from Rust threads, and the app's code for the clipboard (on a clipboard other than the user's) and the idle lock. It also changes a vault the way the app does and syncs it over a local folder with a second device: items of all types, changes on both sides, archive, trash, history, a store that is away, a lock during a sync, a rollback and a fork. And it does what the pages for setting up do: create, join and approve or reject, link, move, remove and export vaults, change the secrets, settle a fork. It checks that the text on a tag is readable on any color, and that SSH keys fit their passphrase. It makes, prints and reads paper backups; the print goes into a file through “Microsoft Print to PDF” and is left out where that printer is missing. For Windows Hello it checks when the app asks and what each answer leads to, with a stand-in: it never makes Windows ask. For WebDAV and the browser login of Nextcloud it starts a small server of its own that only this computer reaches. S3 and SFTP have no server in these tests; only the addresses, the form and the question about the key of an SFTP server are covered.
 
 `bridge-check memory` prints how much memory the core and `VaultWorker` keep, with the key derivation at its normal cost. Measured on 2026-12-25: 18 MiB before the first unlock, 274 MiB at most while it runs, then 17, 12 after five minutes and 11 after 20 more locks and unlocks. Making a vault takes 1 GiB for a moment. The window is not part of this.
 
@@ -111,11 +112,13 @@ It leaves out `--uninstall` when the app is already in use in your account, and 
 
 `BrowserConnection` switches the connection of the browser extension on and off and tells the core on every lock and unlock what a browser may get. `TagColors` picks black or white for the text on a tag, whichever has more contrast; `Tags` has the chips and the choice of a color.
 
-`MainWindow` holds what is open and when it locks, and shows one page at a time next to the pane on the left. A new page is a `UserControl`, an entry in `MainWindow.xaml` and a line in `ShowPage`. An entry is only there while it leads somewhere. What a page shows of a vault has to go on a lock, also while the page is not on screen (see `VaultPage.Forget`).
+`MainWindow` holds what is open and when it locks, and shows one page at a time next to the pane on the left. `Printer` shows Windows' print dialog and draws a PDF page by page on the printer.
+
+A new page is a `UserControl`, an entry in `MainWindow.xaml` and a line in `ShowPage`. An entry is only there while it leads somewhere. What a page shows of a vault has to go on a lock, also while the page is not on screen (see `VaultPage.Forget`).
 
 `VaultPage` shows the list and an item; the form (`ItemEditor`), the history (`HistoryView`) and, inside the form, the generator (`GeneratorView`) take its place while they are open. `Dialogs` asks questions, also for passwords, and `Files` opens Windows' dialogs for files; a lock closes both. Whether a form has changes is found by comparing its boxes with what they held at the start, not from their events, which WinUI reports late.
 
-The pages for setting up and looking after a vault are made in code from the parts in `Ui`, on the base `Sheet` (one column, a message on top, one task at a time): `AddVaultView` and `JoinView`, `WatchtowerPage`, `ItemTypesPage`, `DevicesPage`, `SecurityPage`, `VaultSettingsPage`. `StoreForm` is the choice of the storage in all of them, and `CodeView` the code to compare, with the names of the emoji for screen readers. `SecurityPage` lists what unlocks and protects this computer in rows.
+The pages for setting up and looking after a vault are made in code from the parts in `Ui`, on the base `Sheet` (one column, a message on top, one task at a time): `AddVaultView` and `JoinView`, `WatchtowerPage`, `ItemTypesPage`, `DevicesPage`, `PaperPage`, `PaperRestoreView`, `SecurityPage`, `VaultSettingsPage`. `StoreForm` is the choice of the storage in all of them, and `CodeView` the code to compare, with the names of the emoji for screen readers. `SecurityPage` lists what unlocks and protects this computer in rows.
 
 `HelloUnlock` decides when Windows Hello is asked and what its answers lead to; `WindowsHello` is the real one behind it. The keys and the calls to Windows are in the core (`hello.rs`, `tpm/windows.rs`), and the key that unlocks never reaches C#. The offers after unlocking are in `MainWindow`.
 

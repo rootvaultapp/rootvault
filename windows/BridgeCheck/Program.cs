@@ -116,6 +116,7 @@ internal static class Program
             WriteCheck.Run(temp, Check);
             SetupCheck.Run(temp, Check);
             FeatureCheck.Run(temp, Check);
+            PaperCheck.Run(temp, Check);
             HelloCheck.Run(temp, Check);
             // Last: the sealer stays installed until the process ends.
             Callbacks(temp);

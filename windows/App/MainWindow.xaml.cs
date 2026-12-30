@@ -34,7 +34,8 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
     private UnlockView? unlock;
     private AddVaultView? setup;
     private int locks;
-    private UIElement? next; // For the entry “Vaults”, instead of the list.
+    private UIElement? next; // For the entry that is shown next, instead of its usual page.
+    private string? paperReminder; // The key of a paper backup that a lock interrupted; it opens nothing without the sheet.
     private VaultPage? vault;
     private VaultSync? sync; // of the vault in `vault`
     private Breaches breaches = new(); // in that vault
@@ -302,7 +303,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         setup?.Forget();
         (unlock, setup) = (null, null);
         if (worker.IsSetUp) unlock = new UnlockView(worker, OnUnlocked, AskHello, notice);
-        else setup = new AddVaultView(worker, dialogs, files, first: true, notice, OnOpened, () => { });
+        else setup = new AddVaultView(worker, dialogs, files, first: true, notice, OnOpened, OfferPaper, ShowRestore, () => { });
         Go(unlock != null ? UnlockItem : SetupItem);
     }
 
@@ -319,12 +320,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
 
     private void OnOpened(Opened result)
     {
-        if (setup != null)
-        {
-            setup.Forget();
-            setup = null;
-            idle.Input();
-        }
+        EndSetup();
         switch (result)
         {
             case Opened.Vault opened:
@@ -336,6 +332,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
                 if (opened.Notice.Length > 0) vault.Tell(opened.Notice);
                 // The items are there already, from this computer's copy.
                 sync.Start();
+                RemindOfPaper();
                 break;
             case Opened.Joining join:
                 CloseVault();
@@ -345,6 +342,57 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
                 ChooseCopy(copy);
                 break;
         }
+    }
+
+    /// <summary>There is a keystore now.</summary>
+    private void EndSetup()
+    {
+        if (setup == null) return;
+        setup.Forget();
+        setup = null;
+        idle.Input();
+    }
+
+    // ---- paper backups
+
+    /// <summary>Once, after a vault was made.</summary>
+    private void OfferPaper() => Offer(InfoBarSeverity.Informational, "Print a paper backup?", "If you lose all devices of this vault, only a paper backup gets you back in. It takes a printer and a pen. You can also do it later under Devices.", "Make one…", async () =>
+    {
+        CloseOffer();
+        if (sync != null && await MayLeave()) ShowPaper();
+    });
+
+    private void ShowPaper()
+    {
+        if (sync == null) return;
+        next = new PaperPage(worker, sync, dialogs, files, reminder => paperReminder = reminder, notice =>
+        {
+            next = NewDevices(notice);
+            Go(DevicesItem);
+        });
+        Go(DevicesItem);
+    }
+
+    private DevicesPage NewDevices(string? notice) => new(worker, sync!, dialogs, files, ShowPaper, notice);
+
+    /// <summary>
+    /// The app locked while the key of a paper backup was on screen: show it again until the user
+    /// has written it down (design.md §16).
+    /// </summary>
+    private async void RemindOfPaper()
+    {
+        if (paperReminder is not { } text) return;
+        if (await dialogs.Ask("Finish your paper backup", text, "I wrote it down", close: "Later") == true) paperReminder = null;
+    }
+
+    private void ShowRestore()
+    {
+        EndSetup();
+        ShowVaults(new PaperRestoreView(worker, dialogs, files, j => OnOpened(new Opened.Vault(j.View, j.Message)), () =>
+        {
+            if (!worker.IsSetUp) ShowStart(null);
+            else ShowVaults(NewPicker(null));
+        }));
     }
 
     /// <summary>The user picked storage with another copy of a vault this computer has.</summary>
@@ -391,7 +439,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
     }
 
     private VaultPicker NewPicker(string? notice, bool failed = false) => new(worker, dialogs, sync?.View.LocalId, notice, failed, OnOpenedAgain, OnRemoved, () =>
-        ShowVaults(new AddVaultView(worker, dialogs, files, first: false, null, OnOpened, () => ShowVaults(NewPicker(null)))));
+        ShowVaults(new AddVaultView(worker, dialogs, files, first: false, null, OnOpened, OfferPaper, ShowRestore, () => ShowVaults(NewPicker(null)))));
 
     /// <summary>Opening what is open already keeps its page.</summary>
     private void OnOpenedAgain(Opened result)
@@ -496,7 +544,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
             _ when item == TypesItem && sync != null => new ItemTypesPage(worker, sync, dialogs, files),
             _ when item == GeneratorItem => NewGenerator(),
             _ when item == WatchtowerItem && sync != null => new WatchtowerPage(worker, sync, dialogs, breaches, ShowItem),
-            _ when item == DevicesItem && sync != null => new DevicesPage(worker, sync, dialogs, files),
+            _ when item == DevicesItem && sync != null => given ?? NewDevices(null),
             _ when item == SecurityItem && sync != null => new SecurityPage(worker, sync, dialogs, hello, SaveHelloAsked, CloseOffer),
             _ when item == VaultItem && sync != null => new VaultSettingsPage(worker, sync, dialogs, files, OnRemoved),
             _ when item == VaultsItem => given ?? NewPicker(null),

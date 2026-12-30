@@ -12,6 +12,7 @@ internal sealed partial class DevicesPage : Sheet
 
     private readonly VaultSync sync;
     private readonly Files files;
+    private readonly Button paper;
     private readonly StackPanel requests = Ui.Column(8), members = Ui.Column(4);
     private readonly TextBlock none = Ui.Live(Ui.Note(""));
     private readonly Button byFile;
@@ -20,11 +21,14 @@ internal sealed partial class DevicesPage : Sheet
     private int load;
     private bool saving; // A sign-in file is not written yet; without it the new device cannot get in.
 
-    internal DevicesPage(VaultWorker worker, VaultSync sync, Dialogs dialogs, Files files) : base(worker, dialogs, "Devices")
+    /// <param name="makePaper">Goes to the page that makes a paper backup.</param>
+    /// <param name="notice">What the page before has to say.</param>
+    internal DevicesPage(VaultWorker worker, VaultSync sync, Dialogs dialogs, Files files, Action makePaper, string? notice) : base(worker, dialogs, "Devices")
     {
         (this.sync, this.files) = (sync, files);
         none.Name = "NoRequests";
         byFile = Ui.Button("ApproveFile", "Approve a request file…", ApproveFile);
+        paper = Ui.Button("MakePaper", "Make one…", makePaper, spoken: "Make a paper backup");
         AutomationProperties.SetName(history, "History of the devices");
         Body.Children.Add(Ui.Section("Waiting for approval"));
         Body.Children.Add(none);
@@ -32,10 +36,13 @@ internal sealed partial class DevicesPage : Sheet
         Body.Children.Add(Ui.Card("A device that cannot reach the vault's storage yet", "On it choose “Join a vault with files”, bring its request file here and take the sign-in file back.", byFile));
         Body.Children.Add(Ui.Section("Devices of this vault"));
         Body.Children.Add(members);
+        Body.Children.Add(Ui.Section("Paper backup"));
+        Body.Children.Add(Ui.Card("A way back in without any device", "If you lose all devices of this vault, only a paper backup gets you back in: a printed sheet that can add a new device.", paper));
         Body.Children.Add(Ui.Section("History"));
         Body.Children.Add(Ui.Note("Every change of the devices and the master password, newest first."));
         Body.Children.Add(history);
         sync.Changed += OnSync;
+        if (notice != null) Tell(notice);
         Loaded += async (_, _) => await Load();
     }
 
@@ -78,7 +85,7 @@ internal sealed partial class DevicesPage : Sheet
         }
         if (Gone || current != load) return;
         var writable = !sync.View.ReadOnly;
-        var now = string.Join('\n', [writable, problem, .. (waiting ?? []).Select(r => r.Id), "", .. known.Item1.Select(m => m.Id + m.Name), known.Item2.FirstOrDefault()?.Hash ?? ""]);
+        var now = string.Join('\n', [writable, problem, .. (waiting ?? []).Select(r => r.Id), "", .. known.Item1.Select(m => m.Id + m.Name + string.Join('\n', m.Paper?.Hints ?? [])), known.Item2.FirstOrDefault()?.Hash ?? ""]);
         if (now == shown) return;
         shown = now;
         Fill(waiting ?? [], problem, known.Item1, known.Item2, writable);
@@ -91,7 +98,7 @@ internal sealed partial class DevicesPage : Sheet
             : waiting.Length == 0 ? "No device is waiting. A new device asks through the same storage this vault uses."
             : Compare;
         if (before.Length > 0 && none.Text != before) Ui.Announce(none);
-        byFile.IsEnabled = writable;
+        byFile.IsEnabled = paper.IsEnabled = writable;
         requests.Children.Clear();
         foreach (var r in waiting)
         {
@@ -109,7 +116,11 @@ internal sealed partial class DevicesPage : Sheet
                 remove = Ui.Button("RemoveDevice", "Remove…", () => Remove(m), spoken: $"Remove {m.Name}");
                 remove.IsEnabled = writable;
             }
-            members.Children.Add(Ui.Card(m.ThisDevice ? $"{m.Name} (this computer)" : m.Name, $"Added {Times.Text(m.Added)} by {m.AddedBy}", remove));
+            var about = m.Paper is { } sheet ? $"Paper backup, made {Times.Text(m.Added)} by {m.AddedBy}; {sheet.Summary}" : $"Added {Times.Text(m.Added)} by {m.AddedBy}";
+            var text = Ui.Column(2, Ui.Text(m.ThisDevice ? $"{m.Name} (this computer)" : m.Name), Ui.Note(about));
+            foreach (var hint in m.Paper?.Hints ?? []) text.Children.Add(Ui.Text(hint, "Problem"));
+            text.VerticalAlignment = VerticalAlignment.Center;
+            members.Children.Add(Ui.Card(text, remove));
         }
         history.ItemsSource = changes.Select(c => $"{(c.Time is { } time ? $"{Times.Text(time)} · " : "")}{c.Text} (block {c.Height} · {c.Hash})").ToList();
     }
@@ -139,7 +150,8 @@ internal sealed partial class DevicesPage : Sheet
     {
         var done = await Dialogs.AskSecrets(
             $"Remove “{member.Name}”",
-            "The device loses access to everything saved from now on. It may still hold a copy of what it has seen: change the passwords it knew if it was lost or stolen.",
+            member.Paper != null ? "The sheet no longer opens the vault. Someone who already used it may still hold a copy of the entries: change the passwords if it was stolen."
+            : "The device loses access to everything saved from now on. It may still hold a copy of what it has seen: change the passwords it knew if it was lost or stolen.",
             ["Master password"], "Remove",
             values => Attempt(engine => engine.Revoke(member.Id, values[0])));
         if (!done || Gone) return;

@@ -298,6 +298,10 @@ internal static class Passwords
             : $"Anyone who gets {target} can try one password after another on it, without limit. A large GPU cluster would guess this one {Time(check)}.{(check.Warning is { } warning ? $" {warning}" : "")} Four or more random words are far harder to guess and still easy to remember.";
     }
 
+    /// <summary>Asks about a weak password; false when the user wants another one.</summary>
+    public static async Task<bool> Accept(Dialogs dialogs, string what, string password, string target) =>
+        Weakness(password, target) is not { } weak || await dialogs.Ask($"Use this weak {what}?", weak, "Use it anyway", danger: true) == true;
+
     /// <summary>What somebody needs to guess a password: for the master password and for the unlock secret.</summary>
     public const string VaultCopy = "a copy of your vault (for example from your storage)", HomeCopy = "a copy of this computer's data";
 

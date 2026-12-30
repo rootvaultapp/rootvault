@@ -11,7 +11,6 @@ namespace Rootvault.App;
 /// </summary>
 internal sealed partial class JoinView : Sheet
 {
-
     private readonly bool file;
     private readonly Files files;
     private readonly Action<Joined> joined;

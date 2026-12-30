@@ -4,7 +4,7 @@ using Microsoft.Windows.Storage.Pickers;
 
 namespace Rootvault.App;
 
-/// <summary>Windows' dialogs for a folder or a file. A lock closes them and drops the answer.</summary>
+/// <summary>Windows' dialogs for a folder, a file or a printer. A lock closes them and drops the answer.</summary>
 internal sealed partial class Files(nint window)
 {
     private const uint CloseMessage = 0x0010; // WM_CLOSE
@@ -31,16 +31,38 @@ internal sealed partial class Files(nint window)
         return (await picker.PickSaveFileAsync())?.Path;
     });
 
+    /// <summary>Windows' print dialog. It blocks the thread it runs on, so it gets one of its own.</summary>
+    public Task<Printer?> ChoosePrinter(bool letter) => Ask(() =>
+    {
+        var answer = new TaskCompletionSource<Printer?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                answer.SetResult(Printer.Choose(window, letter));
+            }
+            catch (Exception e)
+            {
+                answer.SetException(e);
+            }
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return answer.Task;
+    });
+
     /// <summary>Null when the user cancelled or the app locked.</summary>
-    private async Task<string?> Ask(Func<Task<string?>> show)
+    private async Task<T?> Ask<T>(Func<Task<T?>> show) where T : class
     {
         if (open) return null;
         open = true;
         var before = closed;
         try
         {
-            var path = await show();
-            return before == closed ? path : null;
+            var picked = await show();
+            if (before == closed) return picked;
+            (picked as IDisposable)?.Dispose();
+            return null;
         }
         catch (COMException)
         {

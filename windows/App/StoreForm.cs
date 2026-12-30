@@ -98,8 +98,10 @@ internal sealed partial class StoreForm : UserControl
     }
 
     /// <summary>Fill in what another device said about the store. It never tells a login.</summary>
-    internal void Suggest(string location)
+    /// <param name="folder">Take a folder of this computer over too, if it is there.</param>
+    internal void Suggest(string location, bool folder = false)
     {
+        if (folder && Path.IsPathFullyQualified(location) && Directory.Exists(location)) path.Text = location;
         if (!Uri.TryCreate(location, UriKind.Absolute, out var uri) || uri.IsFile) return;
         switch (uri.Scheme)
         {
@@ -116,8 +118,8 @@ internal sealed partial class StoreForm : UserControl
                 host.Text = uri.Host;
                 port.Text = uri.Port > 0 ? $"{uri.Port}" : "";
                 login.Text = Uri.UnescapeDataString(uri.UserInfo);
-                var folder = Uri.UnescapeDataString(uri.AbsolutePath);
-                remoteFolder.Text = folder.StartsWith("/~/", StringComparison.Ordinal) ? folder[3..] : folder;
+                var remote = Uri.UnescapeDataString(uri.AbsolutePath);
+                remoteFolder.Text = remote.StartsWith("/~/", StringComparison.Ordinal) ? remote[3..] : remote;
                 break;
         }
     }

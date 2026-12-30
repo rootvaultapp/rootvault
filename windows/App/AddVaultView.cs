@@ -12,13 +12,14 @@ namespace Rootvault.App;
 /// </summary>
 internal sealed partial class AddVaultView : Sheet
 {
-    private enum Way { Create, Join, JoinWithFile }
+    private enum Way { Create, Join, JoinWithFile, Paper }
 
     private readonly bool first;
     private readonly Action<Opened> opened;
+    private readonly Action created, restore;
     private readonly RadioButtons way = new() { Name = "Way" };
     private readonly StoreForm store;
-    private readonly StackPanel place, vault, master, secrets;
+    private readonly StackPanel place, names, master, secrets;
     private readonly TextBox name = new() { Name = "VaultName", Header = "Name of the vault", Text = "Personal" };
     private readonly TextBox device = new() { Name = "DeviceName", Header = "Name of this computer in the vault", Text = Environment.MachineName };
     private readonly PasswordBox master1 = new() { Name = "Master" };
@@ -36,17 +37,20 @@ internal sealed partial class AddVaultView : Sheet
 
     /// <param name="first">There is no keystore on this computer yet.</param>
     /// <param name="notice">Shown above the form.</param>
+    /// <param name="created">Called after <paramref name="opened"/> when the vault is a new one.</param>
+    /// <param name="restore">Goes on with a paper backup, once this computer has a keystore.</param>
     /// <param name="back">Called for Cancel; there is no way back on the first start.</param>
-    internal AddVaultView(VaultWorker worker, Dialogs dialogs, Files files, bool first, string? notice, Action<Opened> opened, Action back)
+    internal AddVaultView(VaultWorker worker, Dialogs dialogs, Files files, bool first, string? notice, Action<Opened> opened, Action created, Action restore, Action back)
         : base(worker, dialogs, first ? "Set up Rootvault" : "Add a vault")
     {
-        (this.first, this.opened) = (first, opened);
+        (this.first, this.opened, this.created, this.restore) = (first, opened, created, restore);
         way.Items.Add("Create a new vault");
         way.Items.Add("Join a vault that another device has, through its storage");
         way.Items.Add("Join a vault with files, for example on a USB stick");
+        way.Items.Add("Restore from a paper backup");
         store = new StoreForm(worker, dialogs, files, "An empty folder for a new vault. A sync tool, such as Syncthing, can keep it in step with your other devices.");
         place = Ui.Column(4, Ui.Section("Where the vault is stored"), store);
-        vault = Ui.Column(12, name, device);
+        names = Ui.Column(12, Ui.Section("Names"), name, device);
         unlock.Items.Add("The master password");
         unlock.Items.Add("A separate unlock secret");
         secrets = Ui.Column(12, secret1, secretRating, secret2);
@@ -61,7 +65,7 @@ internal sealed partial class AddVaultView : Sheet
         });
         form = Ui.Column(12,
             Ui.Note(first ? "Rootvault keeps your passwords encrypted in storage you choose. Only your devices can open them." : "A computer can hold several vaults, for example one of your own and one for the family."),
-            way, place, Ui.Section("Names"), vault, master);
+            way, place, names, master);
         if (first)
         {
             form.Children.Add(Ui.Section("Unlocking this computer"));
@@ -125,12 +129,14 @@ internal sealed partial class AddVaultView : Sheet
     {
         var create = Current == Way.Create;
         name.Visibility = master2.Visibility = masterRating.Visibility = Ui.Shown(create);
-        place.Visibility = Ui.Shown(Current != Way.JoinWithFile);
+        place.Visibility = Ui.Shown(Current is Way.Create or Way.Join);
+        names.Visibility = Ui.Shown(Current != Way.Paper);
         // To join, the master password is only needed when this computer unlocks with it.
         master.Visibility = Ui.Shown(create || (first && UsesMaster));
         master1.Header = create ? "Master password" : "Master password of the vault";
         masterNote.Text = create
             ? "Protects your vault, and approves new devices. Choose a long one you can remember: it cannot be recovered."
+            : Current == Way.Paper ? "The current master password of the vault. This computer unlocks with it. If it is lost, enter a new one: the entries then go into a new vault with it."
             : "The master password of the vault you join. This computer unlocks with it.";
         secrets.Visibility = Ui.Shown(first && !UsesMaster);
         go.Content = Current switch
@@ -178,21 +184,21 @@ internal sealed partial class AddVaultView : Sheet
         try
         {
             if (chosen == Way.Create && vaultName.Trim().Length == 0) Refuse("Enter a name for the vault.", name);
-            else if (deviceName.Trim().Length == 0) Refuse("Enter a name for this computer.", device);
+            else if (chosen != Way.Paper && deviceName.Trim().Length == 0) Refuse("Enter a name for this computer.", device);
             else if (master.Visibility == Visibility.Visible && one.Length == 0) Refuse("Enter the master password.", master1);
             else if (!SecretText.IsText(one)) Refuse(Passwords.NotText, master1);
             else if (chosen == Way.Create && one != two) Refuse("The two master passwords differ.", master2);
             else if (first && !usesMaster && own.Length == 0) Refuse("Enter the unlock secret.", secret1);
             else if (first && !usesMaster && !SecretText.IsText(own)) Refuse(Passwords.NotText, secret1);
             else if (first && !usesMaster && own != repeated) Refuse("The two unlock secrets differ.", secret2);
-            else if (chosen == Way.Create && !await Accept("master password", one, Passwords.VaultCopy)) master1.Focus(FocusState.Programmatic);
-            else if (first && !usesMaster && !usesTpm && !await Accept("unlock secret", own, Passwords.HomeCopy)) secret1.Focus(FocusState.Programmatic);
+            else if (chosen == Way.Create && !await Passwords.Accept(Dialogs, "master password", one, Passwords.VaultCopy)) master1.Focus(FocusState.Programmatic);
+            else if (first && !usesMaster && !usesTpm && !await Passwords.Accept(Dialogs, "unlock secret", own, Passwords.HomeCopy)) secret1.Focus(FocusState.Programmatic);
             else
             {
                 if (Gone || current != attempt) return;
                 checking = true;
                 ShowButtons();
-                if (chosen != Way.JoinWithFile)
+                if (chosen is Way.Create or Way.Join)
                 {
                     if ((where = await store.Place()) is not { } target || current != attempt) return;
                     // Before anything is written, and stopped by just not waiting for it.
@@ -207,9 +213,23 @@ internal sealed partial class AddVaultView : Sheet
                 writing = true;
                 ShowButtons();
                 Bridge.RenewHardening();
+                if (chosen == Way.Paper)
+                {
+                    // The core needs the keystore before it reads a sheet; giving up removes it again.
+                    if (first) await Worker.Run(engine =>
+                    {
+                        engine.SetupProtected(usesMaster, usesMaster ? one : own, usesTpm, asked);
+                        return true;
+                    });
+                    writing = false;
+                    if (!Gone) restore();
+                    return;
+                }
                 var result = await Worker.Run(engine => Write(engine, chosen, where, vaultName, deviceName, one, usesMaster, usesMaster ? one : own, usesTpm, asked));
                 writing = false;
-                if (!Gone) opened(result);
+                if (Gone) return;
+                opened(result);
+                if (chosen == Way.Create && result is Opened.Vault) created();
             }
         }
         catch (OperationCanceledException)
@@ -253,7 +273,4 @@ internal sealed partial class AddVaultView : Sheet
             throw;
         }
     }
-
-    private async Task<bool> Accept(string what, string password, string target) =>
-        Passwords.Weakness(password, target) is not { } weak || await Dialogs.Ask($"Use this weak {what}?", weak, "Use it anyway", danger: true) == true;
 }
