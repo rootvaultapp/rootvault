@@ -41,7 +41,10 @@ pub fn decode_gray(w: usize, h: usize, stride: usize, data: &[u8]) -> Option<Str
     // Big frames are halved first: a code that fills part of a 1080p picture still has
     // several pixels per module, and decoding gets about four times faster.
     let (w, h, pixels) = thinned(w, h, stride, data, if w > 1280 { 2 } else { 1 }, false);
-    read(HybridBinarizer::new(source(w, h, pixels)?))
+    // rxing misses about 5 in 100 of the codes for pairing, however sharp they are, and always the
+    // same ones: a camera that stands still would never get past them. Upside down it reads them.
+    let turned = pixels.iter().rev().copied().collect();
+    read(HybridBinarizer::new(source(w, h, pixels)?)).or_else(|| read(HybridBinarizer::new(source(w, h, turned)?)))
 }
 
 /// The text of the QR code in a PNG, JPEG or WebP picture. Takes more time than

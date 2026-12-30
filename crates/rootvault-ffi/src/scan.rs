@@ -64,6 +64,12 @@ mod tests {
             out = scan.push(text).unwrap();
         }
         assert_eq!(out.unwrap(), payload);
+        // Every part has to be read, also when nothing in the picture moves.
+        let long: Vec<u8> = (0..480 * 60u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+        for frame in qr_frames(long) {
+            let (side, img) = draw(&qr_modules(frame.clone()).unwrap(), 4);
+            assert_eq!(read_qr_frame(side as u32, side as u32, side as u32, img), Some(frame));
+        }
         assert!(qr_modules("x".repeat(5000)).is_err());
         assert!(read_qr_frame(100, 100, 100, vec![255; 50]).is_none() && read_qr_frame(0, 0, 0, vec![]).is_none());
         assert!(read_qr_picture(b"%PDF-1.7".to_vec()).is_err());
