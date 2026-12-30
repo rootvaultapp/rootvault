@@ -43,7 +43,7 @@ public static partial class Program
         Application.Start(parameters =>
         {
             var queue = DispatcherQueue.GetForCurrentThread();
-            SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(queue));
+            SynchronizationContext.SetSynchronizationContext(new GuardedQueue.Context(queue));
             _ = new App(home, show);
         });
         return 0;

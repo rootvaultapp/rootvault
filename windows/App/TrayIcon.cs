@@ -108,11 +108,11 @@ internal sealed partial class TrayIcon : IDisposable
             switch ((uint)data & 0xFFFF)
             {
                 case Selected or SelectedByKey:
-                    queue.TryEnqueue(() => open());
+                    queue.Enqueue(open);
                     break;
                 case ContextMenu:
                     var (x, y) = ((short)(what & 0xFFFF), (short)((what >> 16) & 0xFFFF));
-                    queue.TryEnqueue(() => Choose(x, y));
+                    queue.Enqueue(() => Choose(x, y));
                     break;
             }
         }

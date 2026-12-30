@@ -19,15 +19,18 @@ public partial class App : Application
         UnhandledException += (_, e) =>
         {
             e.Handled = true;
-            window?.LockAfterError(e.Exception);
+            OnError(e.Exception);
         };
     }
+
+    /// <summary>A bug. The window goes on, locked.</summary>
+    internal static void OnError(Exception e) => ((App)Current).window?.LockAfterError(e);
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         window = new MainWindow(home);
         window.Activate();
-        waiting = ThreadPool.RegisterWaitForSingleObject(show, (_, _) => window.DispatcherQueue.TryEnqueue(window.BringToFront), null, Timeout.Infinite, executeOnlyOnce: false);
+        waiting = ThreadPool.RegisterWaitForSingleObject(show, (_, _) => window.DispatcherQueue.Enqueue(window.BringToFront), null, Timeout.Infinite, executeOnlyOnce: false);
 #if CRASH_TEST
         CrashTest.Run();
 #endif

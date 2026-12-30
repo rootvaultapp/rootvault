@@ -148,7 +148,7 @@ internal sealed partial class BrowserConnection : BrowserWindow
 
     void BrowserWindow.AskPairing(ulong question, string name, PairingCode code)
     {
-        if (!queue.TryEnqueue(async () =>
+        if (!queue.Enqueue(async () =>
         {
             var allowed = On && await window.AllowBrowser(name, code);
             link.Answer(question, allowed);
@@ -159,9 +159,9 @@ internal sealed partial class BrowserConnection : BrowserWindow
         })) link.Answer(question, false);
     }
 
-    void BrowserWindow.ShowUnlock() => queue.TryEnqueue(window.ComeForward);
+    void BrowserWindow.ShowUnlock() => queue.Enqueue(window.ComeForward);
 
-    void BrowserWindow.Copy(string value, string what) => queue.TryEnqueue(() =>
+    void BrowserWindow.Copy(string value, string what) => queue.Enqueue(() =>
     {
         window.CopyForBrowser(value, what);
         SecretText.Wipe(value);
@@ -171,8 +171,8 @@ internal sealed partial class BrowserConnection : BrowserWindow
     {
         // The window locks at its next look at the clock. This request must not get through before.
         if (unlocked && idle.Expired) link.SetState(false, null);
-        queue.TryEnqueue(DispatcherQueuePriority.High, window.OnBrowserInput);
+        queue.Enqueue(window.OnBrowserInput, DispatcherQueuePriority.High);
     }
 
-    void BrowserWindow.Changed() => queue.TryEnqueue(window.OnBrowserChange);
+    void BrowserWindow.Changed() => queue.Enqueue(window.OnBrowserChange);
 }

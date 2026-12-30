@@ -161,7 +161,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         if (!Locked && idle.Expired)
         {
             // Not from within the message hook.
-            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.High, () => LockIfIdle());
+            DispatcherQueue.Enqueue(() => LockIfIdle(), DispatcherQueuePriority.High);
             return false;
         }
         idle.Input();
@@ -528,7 +528,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
             return;
         }
         // Stay until the user has decided. Not from within the event.
-        DispatcherQueue.TryEnqueue(() =>
+        DispatcherQueue.Enqueue(() =>
         {
             Navigation.SelectedItem = page;
             Leave(item);

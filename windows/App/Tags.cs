@@ -48,7 +48,7 @@ internal sealed partial class TagChip : Grid
         Unloaded += (_, _) => { if (theme != null) theme.Changed -= OnTheme; };
     }
 
-    private void OnTheme(ThemeSettings sender, object args) => DispatcherQueue.TryEnqueue(Paint);
+    private void OnTheme(ThemeSettings sender, object args) => DispatcherQueue.Enqueue(Paint);
 
     private void Paint()
     {

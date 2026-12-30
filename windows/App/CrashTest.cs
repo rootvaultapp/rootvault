@@ -17,6 +17,9 @@ internal static partial class CrashTest
     {
         switch (Environment.GetEnvironmentVariable("ROOTVAULT_CRASH"))
         {
+            case "in-window":
+                // Not a crash: the app has to lock and go on.
+                throw new InvalidOperationException("crash test");
             case "exception":
                 new Thread(() => throw new InvalidOperationException("crash test")).Start();
                 break;
