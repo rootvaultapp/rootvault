@@ -131,25 +131,46 @@ internal sealed partial class PaperPage : Sheet
         Body.Children.Clear();
         var print = Ui.Button("PrintPaper", "Print…", Print, accent: true);
         var step = 1;
+        TextBlock? shown = null;
+        var covered = Ui.Note("Hidden while you check what you wrote.");
+        covered.Visibility = Visibility.Collapsed;
         var body = Ui.Column(12,
             Ui.Section(paper.Pages == 1 ? "1. Print the sheet, at actual size" : $"1. Print the {paper.Pages} pages, each on its own paper, at actual size"),
             Ui.Row(print, Ui.Button("SavePaper", "Save as PDF…", Save)));
         if (paper.Key is { } secret)
         {
-            var shown = new TextBlock { Name = "PaperKeyText", Text = secret, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 24, TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Center };
+            shown = new TextBlock { Name = "PaperKeyText", Text = secret, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 24, TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Center };
             body.Children.Add(Ui.Section($"{++step}. Write down this key. It is shown only now"));
-            body.Children.Add(Ui.Card(shown));
+            body.Children.Add(Ui.Card(Ui.Column(0, shown, covered)));
         }
         foreach (var what in paper.Steps) body.Children.Add(Ui.Text($"• {what}"));
-        if (paper.Key != null)
+        if (shown != null)
         {
             var typed = new PasswordBox { Name = "PaperKeyAgain", Header = "Type the key from the paper", PasswordRevealMode = PasswordRevealMode.Peek };
             var result = Ui.Live(Ui.Note(""));
             result.Name = "PaperKeyResult";
+            Button begin = null!;
+            StackPanel form = null!;
+            // With the key in sight one would only copy it from the screen.
+            void Cover(bool on)
+            {
+                shown.Text = on ? "" : paper.Key!;
+                shown.Visibility = begin.Visibility = Ui.Shown(!on);
+                covered.Visibility = form.Visibility = Ui.Shown(on);
+                typed.Password = result.Text = "";
+                Body.UpdateLayout();
+                (on ? (Control)typed : begin).Focus(FocusState.Programmatic);
+                // With its buttons, also in a small window.
+                if (on) form.StartBringIntoView();
+            }
+            begin = Ui.Button("CheckWritten", "Check what I wrote…", () => Cover(true));
+            form = Ui.Column(12, typed, result, Ui.Row(
+                Ui.Button("CheckPaperKey", "Check", () => Check(typed, result), spoken: "Check the key"),
+                Ui.Button("ShowPaperKey", "Show the key again", () => Cover(false))));
+            form.Visibility = Visibility.Collapsed;
             body.Children.Add(Ui.Section("Check what you wrote (optional)"));
-            body.Children.Add(typed);
-            body.Children.Add(result);
-            body.Children.Add(Ui.Button("CheckPaperKey", "Check", () => Check(typed, result), spoken: "Check the key"));
+            body.Children.Add(begin);
+            body.Children.Add(form);
         }
         var finish = Ui.Row(Ui.Button("PaperDone", "Done", Finish));
         finish.Margin = new Thickness(0, 20, 0, 0);
