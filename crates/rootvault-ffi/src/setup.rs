@@ -10,7 +10,8 @@ use rootvault_core::vault::{Status, UnlockLink};
 use rootvault_core::{Error, export};
 use zeroize::Zeroizing;
 
-use crate::{Core, Engine, ExportKind, NextcloudLogin, Opened, PairingCode, R, code, holds_a_vault, holds_no_vault, invalid};
+use crate::paper::PaperNext;
+use crate::{Core, Engine, ExportKind, Joined, NextcloudLogin, Opened, PairingCode, R, code, holds_a_vault, holds_no_vault, invalid};
 
 /// Where a vault is stored, as a form gives it.
 #[derive(uniffi::Enum, Clone)]
@@ -133,6 +134,19 @@ impl Engine {
             c.pending_signin = Some(p);
             Ok(k)
         })?
+    }
+
+    /// [`Engine::paper_reach`] for any place.
+    pub fn paper_reach_at(&self, place: StorePlace) -> R<PaperNext> {
+        let store = self.spec_of(&place)?;
+        self.call(move |c| c.paper_step(|p, app| p.reach(app, &store)))?
+    }
+
+    /// [`Engine::paper_copy`] into any empty place.
+    pub fn paper_copy_at(&self, place: StorePlace, name: String, device: String, master: String) -> R<Joined> {
+        let store = self.spec_of(&place)?;
+        let master = Zeroizing::new(master);
+        self.call(move |c| c.paper_copy(&store, &name, &device, &master))?
     }
 
     /// The first vault was not created or joined after all: remove the keystore that

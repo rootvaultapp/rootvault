@@ -141,7 +141,7 @@ pub(crate) struct Making {
 }
 
 impl Core {
-    fn paper_step(&mut self, step: impl FnOnce(&mut PaperRestore, &App) -> rootvault_core::Result<PaperStep>) -> R<PaperNext> {
+    pub(crate) fn paper_step(&mut self, step: impl FnOnce(&mut PaperRestore, &App) -> rootvault_core::Result<PaperStep>) -> R<PaperNext> {
         let app = self.app.as_ref().ok_or_else(|| invalid("locked"))?;
         Ok(step(&mut self.paper, app)?.into())
     }
@@ -160,7 +160,7 @@ impl Core {
         self.making.as_ref().ok_or_else(|| invalid("The paper backup is gone. Remove it under Devices and make a new one."))
     }
 
-    fn paper_copy(&mut self, store: &StoreSpec, name: &str, device: &str, master: &str) -> R<Joined> {
+    pub(crate) fn paper_copy(&mut self, store: &StoreSpec, name: &str, device: &str, master: &str) -> R<Joined> {
         self.paper_finish(|p, app, unlock| p.copy(app, store, name.trim(), device.trim(), master.as_bytes(), unlock))
     }
 }
