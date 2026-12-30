@@ -262,7 +262,7 @@ try {
         Start-App $App 'Way'
         Skip-Tpm
         Choose 'Restore from a paper backup'
-        Fill 'Master' $password; Fill 'MasterRepeat' $password
+        Fill 'Master' $password
         Save-Look 'paper-first-start'
         Press 'Go'
         [void](Test-Page 'Restore from a paper backup')
@@ -281,7 +281,8 @@ try {
         [void](Wait-For { Find-Id 'PaperKeyBox' } 'the box for the key')
         Fill 'PaperKeyBox' $key; Fill 'PaperMaster' 'wrong'
         Press 'PaperUnlock'
-        [void](Wait-For { (Find-Id 'PaperUnlock').Current.IsEnabled -and (Get-Texts) -match 'password|key.* wrong|wrong' } 'the refusal' 60)
+        [void](Wait-For { (Find-Id 'Message') -and (Find-Id 'PaperUnlock') } 'the refusal' 60)
+        Check (-not (Find-Id 'PaperReach') -and -not (Find-Id 'PaperWhat')) 'a wrong password does not open the sheet'
         Save-Look 'paper-unlock'
         Fill 'PaperKeyBox' $key; Fill 'PaperMaster' $password
         Press 'PaperUnlock'
@@ -298,7 +299,7 @@ try {
         Press 'PaperFinish'
         [void](Wait-For { Find-Id 'SyncButton' } 'the vault' 90)
         Go-To 'DevicesItem'
-        Check ([bool](Wait-For { Find-Name "Back with $how" } 'the device' 10)) "a new computer gets into the vault with the sheet ($how)"
+        Check ([bool](Wait-For { Find-Name "Back with $how (this computer)" } 'the device' 10)) "a new computer gets into the vault with the sheet ($how)"
         Check (Close-App) 'the app closes'
     }
 
@@ -571,10 +572,10 @@ try {
     [void](Wait-For { @(Get-Rows 'List').Count -eq 0 -and (Find-Id 'AddButton') } 'the empty list' 60)
     Save-Look 'travel-gone'
     $traces = @(Get-ChildItem -Recurse -File $env:ROOTVAULT_HOME | Where-Object { $t = [IO.File]::ReadAllText($_.FullName); $t.Contains('Home') -or $t.Contains('new store') })
-    Check ($traces.Count -eq 0) "no file of Rootvault names the vault or its folder ($($traces.Name -join ', '))"
+    Check ($traces.Count -eq 0) "no file of Rootvault names the vault or its folder ($(@($traces | ForEach-Object { $_.Name }) -join ', '))"
     Lock-App
     Enter-Password $password
-    [void](Wait-For { (Find-Id 'UnlockButton').Current.IsEnabled -and ((Get-Texts) -match '^Wrong') } 'the refusal')
+    [void](Wait-Text 'Wrong unlock secret.')
     Enter-Password 'a secret for the trip, long'
     [void](Wait-For { Find-Id 'AddButton' } 'the list')
     Check (@(Get-Rows 'List').Count -eq 0 -and -not (Find-Id 'ItemsItem') -and -not ((Get-Texts) -match 'Home|Travel')) 'the new secret opens Rootvault, and nothing in it tells of a trip'
