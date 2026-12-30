@@ -89,7 +89,8 @@ const
 var
   Sources, Targets: TStringList; { what was moved, in this order }
   Before: TStringList; { the files of the version that was there }
-  InPlace, Done: Boolean;
+  Replaced: String; { the folder for them }
+  InPlace, Done, Failed: Boolean;
 
 { The app itself starts this setup for an update. }
 function IsUpdate: Boolean;
@@ -163,11 +164,15 @@ begin
   Sources.Clear;
   Targets.Clear;
   InPlace := False;
+  { Only what is empty: whatever could not go back is still there. }
+  RemoveEmptyFolders(Replaced, Before);
+  RemoveDir(Replaced);
+  RemoveDir(ExtractFileDir(Replaced));
 end;
 
 function MoveAll: Boolean;
 var
-  App, New, Old: String;
+  App, New: String;
   Names: TStringList;
   I, Number: Integer;
 begin
@@ -178,15 +183,15 @@ begin
   Number := 1;
   while DirExists(App + '\{#OldFolder}\' + IntToStr(Number)) do
     Number := Number + 1;
-  Old := App + '\{#OldFolder}\' + IntToStr(Number);
+  Replaced := App + '\{#OldFolder}\' + IntToStr(Number);
   Before := ReadList(App + '\{#List}');
   for I := 0 to Before.Count - 1 do
-    if FileExists(App + '\' + Before[I]) and not Move(App + '\' + Before[I], Old + '\' + Before[I]) then
+    if FileExists(App + '\' + Before[I]) and not Move(App + '\' + Before[I], Replaced + '\' + Before[I]) then
       exit;
   Names := ReadList(New + '\{#List}');
   for I := 0 to Names.Count - 1 do
   begin
-    if FileExists(App + '\' + Names[I]) and not Move(App + '\' + Names[I], Old + '\' + Names[I]) then
+    if FileExists(App + '\' + Names[I]) and not Move(App + '\' + Names[I], Replaced + '\' + Names[I]) then
       exit;
     if not Move(New + '\' + Names[I], App + '\' + Names[I]) then
       exit;
@@ -203,16 +208,35 @@ begin
     exit;
   PutBack;
   SuppressibleMsgBox('A file of Rootvault could not be replaced. Another program may be using it.' + #13#10#13#10 + 'Nothing was changed. Try it again later, or after a restart of Windows.', mbCriticalError, MB_OK, IDOK);
-  Abort;
+  { An exception here would only be logged, and Setup would go on. As if the user had cancelled, it
+    takes everything back. It does not listen to a window that is hidden (/VERYSILENT). }
+  Failed := True;
+  WizardForm.Visible := True;
+  WizardForm.Close;
+end;
+
+procedure CancelButtonClick(Page: Integer; var Cancel, Confirm: Boolean);
+begin
+  if Failed then
+    Confirm := False;
+end;
+
+{ Setup would call it "Next", but nothing else comes before the installation. }
+procedure CurPageChanged(Page: Integer);
+begin
+  if Page = wpSelectTasks then
+    WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall);
 end;
 
 procedure CurStepChanged(Step: TSetupStep);
 begin
-  if Step <> ssPostInstall then
+  if (Step <> ssPostInstall) or Failed then
     exit;
   Done := True;
   RemoveEmptyFolders(ExpandConstant('{app}'), Before);
   DelTree(ExpandConstant('{app}\{#NewFolder}'), True, True, True);
+  { What an installer left that was killed. }
+  DelTree(ExpandConstant('{app}\is-*.tmp'), False, True, False);
   { What is in use stays. The app and the next installation try it again. }
   DelTree(ExpandConstant('{app}\{#OldFolder}'), True, True, True);
 end;
@@ -234,7 +258,7 @@ const
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   while not CloseApp do
-    if WizardSilent or (MsgBox(OpenText + #13#10#13#10 + 'Close it, then go on.', mbInformation, MB_RETRYCANCEL) <> IDRETRY) then
+    if WizardSilent or (MsgBox(OpenText + #13#10#13#10 + 'Close it, then try again.', mbInformation, MB_RETRYCANCEL) <> IDRETRY) then
     begin
       Result := OpenText + ' Nothing was changed.';
       exit;
@@ -249,6 +273,14 @@ begin
   { Something failed or was cancelled after the files changed places. }
   if InPlace and not Done then
     PutBack;
+  if not Done then
+    try
+      { The files of a version that was not installed. }
+      DelTree(ExpandConstant('{app}\{#NewFolder}'), True, True, True);
+      RemoveDir(ExpandConstant('{app}'));
+    except
+      { It ended before it knew the folder. }
+    end;
   if not IsUpdate then
     exit;
   if Done then
@@ -258,7 +290,7 @@ begin
   try
     Exec(ExpandConstant('{app}\{#Exe}'), Argument, '', SW_SHOWNORMAL, ewNoWait, Code);
   except
-    { It ended before it knew the folder. }
+    { The same. }
   end;
 end;
 
@@ -270,7 +302,7 @@ var
 begin
   if Step = usAppMutexCheck then
     while not CloseApp do
-      if UninstallSilent or (MsgBox(OpenText + #13#10#13#10 + 'Close it, then go on.', mbInformation, MB_RETRYCANCEL) <> IDRETRY) then
+      if UninstallSilent or (MsgBox(OpenText + #13#10#13#10 + 'Close it, then try again.', mbInformation, MB_RETRYCANCEL) <> IDRETRY) then
         Abort;
   if Step <> usUninstall then
     exit;
