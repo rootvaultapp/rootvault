@@ -227,6 +227,14 @@ try {
     Press 'CreatePaper'
     Answer-Secrets 'Create' $password
     $key = (Wait-For { Find-Id 'PaperKeyText' } 'the key' 60).Current.Name
+    # Only looked at: the test prints nothing.
+    Press 'PrintPaper'
+    $dialog = Wait-For { Find-FileDialog } "Windows' print dialog" 20
+    Start-Sleep -Milliseconds 700
+    [void][Test.Win]::PostMessageW([IntPtr]$dialog.Current.NativeWindowHandle, 0x111, [IntPtr]2, [IntPtr]::Zero) # WM_COMMAND, IDCANCEL
+    [void](Wait-For { -not (Find-FileDialog) } 'the end of the dialog' 15)
+    Start-Sleep -Seconds 1
+    Check ([bool](Wait-For { (Find-Id 'PaperKeyText') -and (Find-Id 'SavePaper').Current.IsEnabled } 'the page' 5) -and -not ((Get-Texts) -match 'Sent to the printer')) "Windows' print dialog opens, and cancelling it prints nothing"
     $sheet = Join-Path $temp 'sheet.pdf'
     Press 'SavePaper'
     Answer-FileDialog $sheet

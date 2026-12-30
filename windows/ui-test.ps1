@@ -1024,6 +1024,10 @@ try {
             [void]$process.Handle
             Check ($process.WaitForExit(40000) -and $process.ExitCode -ne 0) ("the test build crashes ($kind, code {0:x8})" -f $process.ExitCode)
         }
+        $env:ROOTVAULT_CRASH = 'in-window'
+        Start-App $crashing
+        Check ([bool](Wait-For { Find-Name 'Rootvault locked itself after an internal error (InvalidOperationException).' } 'the message' 30)) 'an unexpected exception in the window locks the app instead of ending it'
+        Check (Close-App) 'and it goes on until it is closed'
         $env:ROOTVAULT_CRASH = $env:ROOTVAULT_CRASH_AFTER = $null
         # Windows writes its events and dumps a moment later.
         Start-Sleep -Seconds 8
