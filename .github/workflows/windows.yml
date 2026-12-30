@@ -49,7 +49,7 @@ jobs:
           dotnet --version
 
       - name: Tests of the core and the bridge
-        run: cargo test --locked -p rootvault-core -p rootvault-ffi -p rootvault-native-host
+        run: cargo test --locked --no-fail-fast -p rootvault-core -p rootvault-ffi -p rootvault-native-host
 
       # The commit of the tag v0.12.1+v0.32.2, which windows/build.ps1 asks for.
       - name: Bindings generator
