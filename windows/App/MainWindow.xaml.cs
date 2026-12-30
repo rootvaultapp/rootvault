@@ -334,7 +334,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
             case Opened.Vault opened:
                 CloseVault();
                 sync = new VaultSync(worker, opened.View, DispatcherQueue);
-                vault = new VaultPage(worker, sync, dialogs, Copy, () => Leave(SecurityItem), () => Leave(DevicesItem));
+                vault = new VaultPage(worker, sync, dialogs, files, Copy, () => Leave(SecurityItem), () => Leave(DevicesItem));
                 sync.Changed += _ => ShowBadges();
                 Go(ItemsItem);
                 if (opened.Notice.Length > 0) vault.Tell(opened.Notice);

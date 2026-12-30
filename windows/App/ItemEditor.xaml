@@ -37,6 +37,15 @@
                     <StackPanel MaxWidth="720" Padding="24,0,24,24" HorizontalAlignment="Stretch">
                         <TextBox x:Name="ItemName" Header="Title" Margin="0,0,0,12" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False" />
                         <Button x:Name="NewKey" Content="Generate a new key pair (Ed25519)" Margin="0,0,0,12" Visibility="Collapsed" Click="OnNewKey" />
+                        <DropDownButton x:Name="WifiCode" Content="Fill in from a QR code" Margin="0,0,0,12" Visibility="Collapsed">
+                            <DropDownButton.Flyout>
+                                <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                                    <MenuFlyoutItem x:Name="WifiCamera" Text="Scan it with the camera…" Click="OnWifiCamera" />
+                                    <MenuFlyoutItem x:Name="WifiPicture" Text="Open a picture of it…" Click="OnWifiPicture" />
+                                    <MenuFlyoutItem x:Name="WifiClipboard" Text="Use the picture on the clipboard" Click="OnWifiClipboard" />
+                                </MenuFlyout>
+                            </DropDownButton.Flyout>
+                        </DropDownButton>
                         <StackPanel x:Name="Fields" />
 
                         <TextBlock Text="Add a field" Style="{StaticResource Section}" />

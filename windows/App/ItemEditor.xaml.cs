@@ -17,6 +17,7 @@ internal sealed partial class ItemEditor : UserControl
 
     private readonly VaultWorker worker;
     private readonly Dialogs dialogs;
+    private readonly Files files;
     private readonly ItemForm form;
     private readonly Func<string, string, string?> copy;
     private readonly List<FieldEditor> fields = [];
@@ -32,9 +33,9 @@ internal sealed partial class ItemEditor : UserControl
     /// <summary>The generator put a value into the vault's history.</summary>
     internal event Action? Changed;
 
-    internal ItemEditor(VaultWorker worker, Dialogs dialogs, ItemForm form, Func<string, string, string?> copy)
+    internal ItemEditor(VaultWorker worker, Dialogs dialogs, Files files, ItemForm form, Func<string, string, string?> copy)
     {
-        (this.worker, this.dialogs, this.form, this.copy) = (worker, dialogs, form, copy);
+        (this.worker, this.dialogs, this.files, this.form, this.copy) = (worker, dialogs, files, form, copy);
         InitializeComponent();
         FieldKinds.Fill(FieldKind);
         Heading.Text = $"{(form.Item == null ? "New" : "Edit")} {form.TypeName}";
@@ -61,6 +62,7 @@ internal sealed partial class ItemEditor : UserControl
         PickColor(NextColor());
         if (fields.Any(f => f.IsUrl)) ItemName.PlaceholderText = "Empty: taken from the web address";
         NewKey.Visibility = form.TypeId == "ssh_key" ? Visibility.Visible : Visibility.Collapsed;
+        WifiCode.Visibility = Ui.Shown(form.TypeId == "wifi");
         NewTagColors.Opening += OnTagColors;
         NewTagColors.Closed += (_, _) => NewTagColors.Content = null;
         ItemName.TextChanged += (_, _) => RatePasswords();
@@ -237,6 +239,69 @@ internal sealed partial class ItemEditor : UserControl
         }
         SecretText.Wipe(key.PrivateKey);
         Changed?.Invoke();
+    }
+
+    // ---- the QR code of a Wi-Fi network
+
+    private async void OnWifiCamera(object sender, RoutedEventArgs e)
+    {
+        Message.IsOpen = false;
+        if (await QrScan.Ask(dialogs, "Scan a Wi-Fi QR code",
+            "Hold a Wi-Fi QR code in front of this computer's camera. Android shows it under Settings → Internet → (network) → Share; some routers have it on a sticker.",
+            "Open a picture of the code instead, or type what it says.", QrScan.Wifi) is { } network) FillWifi(network);
+    }
+
+    private async void OnWifiPicture(object sender, RoutedEventArgs e)
+    {
+        Message.IsOpen = false;
+        if (await files.Open(SmallFile.Pictures) is not { } path || gone) return;
+        var (bytes, problem) = await SmallFile.Read(path, "This picture is too large.", 256 << 20);
+        if (gone) return;
+        if (bytes == null) Fail(problem!);
+        else await ReadWifi(bytes);
+    }
+
+    private async void OnWifiClipboard(object sender, RoutedEventArgs e)
+    {
+        Message.IsOpen = false;
+        byte[]? bytes;
+        try
+        {
+            bytes = await ClipboardPicture.Read();
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            if (!gone) Fail("The clipboard cannot be read. Copy the picture once more.");
+            return;
+        }
+        if (gone) return;
+        if (bytes == null) Fail("There is no picture on the clipboard. Copy a screenshot first.");
+        else await ReadWifi(bytes);
+    }
+
+    private async Task ReadWifi(byte[] picture)
+    {
+        SetBusy(true);
+        try
+        {
+            // Next to the other calls: a photo takes a moment, and a lock must not wait for it.
+            if (await Try(_ => Bridge.ParseWifiQr(Bridge.ReadQrPicture(picture)), aside: true) is { } network) FillWifi(network);
+        }
+        finally
+        {
+            Array.Clear(picture);
+            SetBusy(false);
+        }
+    }
+
+    private void FillWifi(WifiQr network)
+    {
+        if (gone) return;
+        foreach (var (key, value) in new[] { ("ssid", network.Ssid), ("password", network.Password), ("security", network.Security), ("hidden", network.Hidden ? "yes" : "no") }) fields.Find(f => f.Key == key)?.Set(value);
+        SecretText.Wipe(network.Password);
+        if (ItemName.Text.Trim().Length == 0) ItemName.Text = network.Ssid;
+        WifiCode.Focus(FocusState.Programmatic);
+        Show(InfoBarSeverity.Success, $"The form has the network “{network.Ssid}” from the code now. Save it to keep it.");
     }
 
     // ---- generator

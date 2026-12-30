@@ -37,6 +37,7 @@ internal sealed partial class VaultPage : UserControl, IPage
     private readonly VaultWorker worker;
     private readonly VaultSync sync;
     private readonly Dialogs dialogs;
+    private readonly Files files;
     private readonly Func<string, string, string?> copy;
     private readonly DispatcherQueueTimer seconds;
     private ItemFilterSpec filter = Active;
@@ -55,9 +56,9 @@ internal sealed partial class VaultPage : UserControl, IPage
 
     /// <param name="security">Goes to where alerts are settled.</param>
     /// <param name="devices">Goes to where devices are approved.</param>
-    internal VaultPage(VaultWorker worker, VaultSync sync, Dialogs dialogs, Func<string, string, string?> copy, Action security, Action devices)
+    internal VaultPage(VaultWorker worker, VaultSync sync, Dialogs dialogs, Files files, Func<string, string, string?> copy, Action security, Action devices)
     {
-        (this.worker, this.sync, this.dialogs, this.copy) = (worker, sync, dialogs, copy);
+        (this.worker, this.sync, this.dialogs, this.files, this.copy) = (worker, sync, dialogs, files, copy);
         InitializeComponent();
         ShowAlerts.Click += (_, _) => security();
         ShowRequests.Click += (_, _) => devices();
@@ -617,7 +618,7 @@ internal sealed partial class VaultPage : UserControl, IPage
         var form = await Try(read);
         opening = false;
         if (form == null) return;
-        var editor = new ItemEditor(worker, dialogs, form, copy);
+        var editor = new ItemEditor(worker, dialogs, files, form, copy);
         editor.Leaving += async () =>
         {
             if (!await MayLeave()) return;
