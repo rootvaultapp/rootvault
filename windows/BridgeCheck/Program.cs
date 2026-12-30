@@ -79,6 +79,32 @@ internal static class Program
             Demo.Answer(answerHome, answerMaster, asked, signinFile);
             return 0;
         }
+        // The same with QR codes: the folders hold pictures of what one screen shows.
+        if (args is ["request-qr", var codeHome, var codeName, var codeScreen])
+        {
+            Demo.RequestQr(codeHome, codeName, codeScreen);
+            return 0;
+        }
+        if (args is ["answer-qr", var scanHome, var scanMaster, var seen, var shown])
+        {
+            Demo.AnswerQr(scanHome, scanMaster, seen, shown);
+            return 0;
+        }
+        if (args is ["finish-qr", var endHome, var endSeen, var endStore])
+        {
+            Demo.FinishQr(endHome, endSeen, endStore);
+            return 0;
+        }
+        if (args is ["draw-qr", var drawn, .. var texts])
+        {
+            Pictures.Draw(drawn, texts);
+            return 0;
+        }
+        if (args is ["page", var pdf, var picture])
+        {
+            File.WriteAllBytes(picture, Pictures.Page(File.ReadAllBytes(pdf), 0));
+            return 0;
+        }
         if (args is ["serve", var files])
         {
             using var server = new CloudServer(files);
@@ -117,6 +143,8 @@ internal static class Program
             SetupCheck.Run(temp, Check);
             FeatureCheck.Run(temp, Check);
             PaperCheck.Run(temp, Check);
+            QrCheck.Run(temp, Check);
+            WifiCheck.Run(temp, Check);
             HelloCheck.Run(temp, Check);
             // Last: the sealer stays installed until the process ends.
             Callbacks(temp);

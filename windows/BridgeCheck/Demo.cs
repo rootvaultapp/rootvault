@@ -132,6 +132,38 @@ internal static class Demo
         Console.WriteLine(answer.Code.Letters);
     }
 
+    /// <summary>A new device with this home shows its request as QR codes.</summary>
+    public static void RequestQr(string home, string name, string screen)
+    {
+        using var engine = new Engine(home, false);
+        engine.Setup(false, "x");
+        engine.JoinWithoutStore(name);
+        Pictures.Draw(screen, engine.JoinRequest().Frames);
+    }
+
+    /// <summary>The device with this home reads such a request, approves it and shows the answer.</summary>
+    public static void AnswerQr(string home, string password, string seen, string shown)
+    {
+        using var engine = new Engine(home, false);
+        engine.Unlock(password);
+        engine.OpenVault(engine.Vaults().First().LocalId);
+        engine.Sync();
+        var request = Pictures.Read(seen);
+        Console.WriteLine(Bridge.InspectRequest(request).Name);
+        Pictures.Draw(shown, engine.ApproveRequestQr(request, password));
+        engine.Sync();
+    }
+
+    /// <summary>The new device reads the answer. Prints the vault it is in now.</summary>
+    public static void FinishQr(string home, string seen, string store)
+    {
+        using var engine = new Engine(home, false);
+        engine.Unlock("x");
+        engine.OpenVault(engine.Vaults().Single().LocalId);
+        var done = (QrJoin.Joined)engine.FinishQrAt(Pictures.Read(seen), new StorePlace.Address(store, "", ""));
+        Console.WriteLine($"{done.JoinedValue.View.Name}: {done.JoinedValue.View.Items.Length}");
+    }
+
     private static Engine Open(string folder, string home, string password)
     {
         var engine = new Engine(Path.Combine(folder, home), false);

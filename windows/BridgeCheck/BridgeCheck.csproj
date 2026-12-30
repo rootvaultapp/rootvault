@@ -8,6 +8,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../App/Camera.cs" />
     <Compile Include="../App/EmojiNames.cs" />
     <Compile Include="../App/HelloUnlock.cs" />
     <Compile Include="../App/IdleLock.cs" />
