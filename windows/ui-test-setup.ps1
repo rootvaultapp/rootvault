@@ -138,6 +138,7 @@ try {
         Send-ThemeChange
     }
     Invoke-Check 'demo', $temp, $password | Out-Null
+    Use-StandIns
     $store = Join-Path $temp 'store-Personal'
     $member = Join-Path $temp 'other'
 
@@ -257,7 +258,7 @@ try {
     Check (Close-App) 'the app closes'
 
     Write-Host 'back in with paper'
-    foreach ($how in 'the PDF', 'typing') {
+    foreach ($how in 'the PDF', 'typing', 'a picture', 'the camera') {
         Use-Home "paper-$($how.Split(' ')[-1])"
         Start-App $App 'Way'
         Skip-Tpm
@@ -271,6 +272,24 @@ try {
             Save-Look 'paper-read'
             Press 'OpenPaperPdf'
             Answer-FileDialog $sheet
+        } elseif ($how -eq 'a picture') {
+            $picture = Join-Path $temp 'sheet.png'
+            [void](Invoke-Check 'draw-qr', (Join-Path $temp 'wrong code'), 'https://example.org')
+            Press 'OpenPaperPdf'
+            Answer-FileDialog (Join-Path $temp 'wrong code\00.png')
+            Check ([bool](Wait-Text '*not*Rootvault paper backup*')) 'a picture with another code is refused'
+            [void](Invoke-Check 'page', $sheet, $picture)
+            Press 'OpenPaperPdf'
+            Answer-FileDialog $picture
+        } elseif ($how -eq 'the camera') {
+            Clear-Camera
+            Press 'ScanPaper'
+            Check ([bool](Wait-For { (Get-Name 'ScanProblem') -like 'This computer has no camera *type its code.' } 'the message' 10)) 'without a camera the app names the other ways'
+            Save-Look 'scan-no-camera'
+            Answer 'Cancel'
+            [void](New-Item -ItemType Directory $camera)
+            [void](Invoke-Check 'page', $sheet, (Join-Path $camera '00.png'))
+            Press 'ScanPaper'
         } else {
             Fill 'PaperCode' ("$($code[0])".Replace($code[0][0], '#'))
             Check (-not (Find-Id 'PaperContinue').Current.IsEnabled -and [bool](Wait-For { Get-Name 'PaperTypingHelp' } 'the note' 5)) 'a mistake in the code is said while typing'
@@ -374,23 +393,23 @@ try {
     Use-Home 'joiner2'
     Start-App $App 'Way'
     Skip-Tpm
-    Choose 'Join a vault with files, for example on a USB stick'
+    Choose 'Join a vault with QR codes or files'
     Choose 'A separate unlock secret'
     Fill 'UnlockSecret' $password; Fill 'UnlockSecretRepeat' $password
     Fill 'DeviceName' 'Test stick'
     Press 'Go'
-    [void](Test-Page 'Join with files')
+    [void](Test-Page 'Join with QR codes or files')
     Press 'CancelJoin'; Answer 'Cancel the request'
     Check ((Test-Page 'Set up Rootvault') -and -not (Test-Path (Join-Path $env:ROOTVAULT_HOME 'settings.json'))) 'nothing stays, and setting up starts again'
 
     Write-Host 'join with files'
     Skip-Tpm
-    Choose 'Join a vault with files, for example on a USB stick'
+    Choose 'Join a vault with QR codes or files'
     Choose 'A separate unlock secret'
     Fill 'UnlockSecret' $password; Fill 'UnlockSecretRepeat' $password
     Fill 'DeviceName' 'Test stick'
     Press 'Go'
-    [void](Test-Page 'Join with files')
+    [void](Test-Page 'Join with QR codes or files')
     $request = Join-Path $temp 'request.txt'; $signin = Join-Path $temp 'signin.txt'
     Press 'SaveRequest'
     Answer-FileDialog $request
@@ -410,6 +429,52 @@ try {
     [void](Wait-For { @(Get-Rows 'Items').Count -gt 0 } 'the items of the joined vault' 60)
     Check $true 'then the vault opens'
     Check (Close-App) 'the app closes'
+
+    Write-Host 'join with QR codes'
+    Use-Home 'joiner3'
+    Start-App $App 'Way'
+    Skip-Tpm
+    Choose 'Join a vault with QR codes or files'
+    Choose 'A separate unlock secret'
+    Fill 'UnlockSecret' $password; Fill 'UnlockSecretRepeat' $password
+    Fill 'DeviceName' 'Test camera'
+    Press 'Go'
+    [void](Test-Page 'Join with QR codes or files')
+    $film = Join-Path $temp 'film'
+    Save-Film $film
+    Save-Look 'join-qr'
+    $answer = Join-Path $temp 'answer'
+    $name = @(Invoke-Check 'answer-qr', $member, $password, $film, $answer)
+    Check ($name -contains 'Test camera') 'another device reads the request from the screen'
+    # Something else in front of the camera first.
+    [void](Invoke-Check 'draw-qr', $camera, 'https://example.org')
+    Press 'ScanAnswer'
+    [void](Wait-For { (Get-Name 'ScanProblem') -like '?*' } 'the message about another code' 10)
+    Check ([bool](Find-Id 'CameraPicture')) 'the scan shows what the camera sees, and says when it is another code'
+    Save-Look 'scan'
+    Send-ScreenLock
+    [void](Wait-For { Test-Locked } 'the lock' 5)
+    Check (-not (Find-Id 'CameraPicture') -and -not (Find-Id 'ScanState')) 'a lock closes the camera'
+    Enter-Password $password
+    [void](Test-Page 'Join with QR codes or files')
+    Press 'ScanAnswer'
+    [void](Wait-For { Find-Id 'CameraPicture' } 'the camera' 10)
+    [void][Test.Win]::ShowWindow($window, 6)
+    Start-Sleep -Milliseconds 700
+    [void][Test.Win]::ShowWindow($window, 9)
+    Check ([bool](Wait-For { -not (Find-Id 'ScanState') } 'the end of the scan' 5)) 'and so does minimizing the window'
+    Press 'ScanAnswer'
+    [void](Wait-For { Find-Id 'CameraPicture' } 'the camera' 10)
+    Remove-Item (Join-Path $camera '*.png')
+    Copy-Item (Join-Path $answer '*.png') $camera
+    [void](Wait-Text 'The other device keeps the vault in *' 60)
+    Check ((Get-Value (Find-Id 'StoreFolder')) -eq $store) 'the answer is read, and names the folder of the vault'
+    Save-Look 'join-qr-folder'
+    Press 'CheckSignin'
+    [void](Wait-For { @(Get-Rows 'Items').Count -gt 0 } 'the items of the joined vault' 60)
+    Check $true 'then the vault opens'
+    Check (Close-App) 'the app closes'
+    Clear-Camera
 
     Write-Host 'devices'
     Use-Home 'home'
@@ -451,6 +516,20 @@ try {
     Check ((Get-Item $answer).Length -gt 0) 'and is answered with a sign-in file'
     Answer 'Done'
     Save-Look 'devices'
+    $scanned = Join-Path $temp 'scanned'
+    [void](Invoke-Check 'request-qr', $scanned, 'From the camera', $camera)
+    Press 'ScanDevice'
+    [void](Wait-For { Find-Id 'Secret1' } 'the question for the master password' 60)
+    Check ([bool](Wait-Text 'Approve *From the camera*' 5)) 'the QR code of a new device is read, and its name shown'
+    Save-Look 'approve-scanned'
+    Answer-Secrets 'Approve' $password
+    [void](Wait-Text 'Answer for the new device' 60)
+    Save-Film (Join-Path $temp 'film2')
+    Save-Look 'answer-qr'
+    $end = @(Invoke-Check 'finish-qr', $scanned, (Join-Path $temp 'film2'), $store)
+    Check ($end -match '^Personal: \d+$') "the new device reads the answer from the screen and is in ($end)"
+    Answer 'Done'
+    Clear-Camera
 
     Write-Host 'a lock with something open'
     Go-To 'VaultItem'
@@ -665,6 +744,7 @@ try {
 } finally {
     $ending = $true
     $env:ROOTVAULT_HOME = $oldHome
+    Remove-StandIns
     if ($null -ne $light) { Set-ItemProperty $theme AppsUseLightTheme $before; Send-ThemeChange }
     if ($process -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
     if ($server -and -not $server.HasExited) { $server.StandardInput.Close(); if (-not $server.WaitForExit(5000)) { $server.Kill() } }

@@ -97,12 +97,21 @@ function Save-Pages([string]$Look) {
     Press 'NewType'; [void](Wait-For { Find-Id 'TypeName' } 'the form of the type')
     Save-Shot "type-form-$Look"
     Press 'CancelType'
-    Go-To 'DevicesItem'; Press 'MakePaper'; [void](Wait-For { $n = Find-Id 'PaperName'; $n -and (Get-Value $n) } 'the form of the paper backup')
+    Go-To 'DevicesItem'; [void](Wait-For { $b = Find-Id 'ScanDevice'; $b -and $b.Current.IsEnabled } 'the devices')
+    Save-Shot "devices-$Look"
+    [void](& $bridgeCheck draw-qr $camera 'https://example.org')
+    Press 'ScanDevice'; [void](Wait-For { (Get-Name 'ScanProblem') -like '?*' } 'the message about another code' 10)
+    Save-Shot "scan-$Look"
+    Answer 'Cancel'
+    Clear-Camera
+    Press 'MakePaper'; [void](Wait-For { $n = Find-Id 'PaperName'; $n -and (Get-Value $n) } 'the form of the paper backup')
     Save-Shot "paper-$Look"
     (Find-Id 'CreatePaper').GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()
     Save-Shot "paper-end-$Look"
     Press 'CancelPaper'
     Go-To 'VaultItem'
+    (Wait-For { Find-Id 'WifiSync' } 'the switch for the networks').GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()
+    Save-Shot "wifi-$Look"
     (Wait-For { Find-Id 'Travel' } 'Travel Mode').GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()
     Save-Shot "vault-end-$Look"
     Press 'Travel'; [void](Wait-For { Find-Id 'Question' } 'the list for the trip')
@@ -120,6 +129,13 @@ function Save-Pages([string]$Look) {
     Go-To 'SecurityItem'
     (Wait-For { Find-Id 'UseHello' } 'the switch for Windows Hello').GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()
     Save-Shot "security-$Look"
+    Go-To 'VaultsItem'; Press 'AddButton'
+    Select-Element (Wait-For { Find-Name 'Join a vault with QR codes or files' } 'the ways to a vault')
+    Press 'Go'; [void](Wait-For { Find-Id 'QrCode' } 'the QR code' 20)
+    Save-Shot "join-qr-$Look"
+    Press 'CancelJoin'; Answer 'Cancel the request'
+    Invoke-Element (Wait-For { Get-Rows 'List' | Where-Object { $_.Current.Name -like 'Personal*' } } 'the list of vaults')
+    [void](Wait-For { @(Get-Rows 'Items').Count -gt 5 } 'the items')
     Go-To 'AboutItem'; [void](Wait-For { Find-Name 'Licenses of the Rust libraries' } 'the about page')
     Save-Shot "about-$Look"
     Lock-App
@@ -192,6 +208,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $testHome 'gui.json'), ('{"clipboard_seconds": 3, "browser_extension": ' + (-not $hostInUse).ToString().ToLowerInvariant() + ', "width": 900, "height": 640}'))
     $store = Join-Path $temp 'store-Personal'
     $env:ROOTVAULT_HOME = $testHome
+    Use-StandIns
 
     Write-Host 'start'
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -686,6 +703,62 @@ try {
     Go-To 'ItemsItem'
     Wait-Synced 'the sync'
 
+    Write-Host 'Wi-Fi'
+    $wifiCode = 'WIFI:T:WPA;S:Test caf' + [char]0xE9 + ';P:made up & 1;H:true;;'
+    Press 'NewButton'
+    Press-Name 'Wi-Fi Network'
+    [void](Wait-For { Find-Id 'WifiCode' } 'the form' 5)
+    function Use-WifiCode([string]$From) {
+        (Find-Id 'WifiCode').GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+        Press $From
+    }
+    if ($mayCopy -and (Test-MayCopy)) {
+        [Test.Win]::ClearClipboard()
+        Use-WifiCode 'WifiClipboard'
+        Check ([bool](Wait-For { (Get-Texts) -match 'There is no picture on the clipboard' } 'the message' 10)) 'without a picture on the clipboard the form says so'
+    }
+    & $bridgeCheck draw-qr $camera 'WIFI:T:WPA2-EAP;S:Office;;' | Out-Null
+    Use-WifiCode 'WifiCamera'
+    Check ([bool](Wait-For { (Get-Name 'ScanProblem') -like '?*' } 'the message' 10)) 'a code of a kind the app cannot use is explained'
+    & $bridgeCheck draw-qr $camera $wifiCode | Out-Null
+    [void](Wait-For { -not (Find-Id 'Question') } 'the end of the scan' 20)
+    $hidden = Wait-For { Find-Name 'Hidden network' } 'the switch' 5
+    Check ((Get-Value (Find-Id 'ItemName')) -eq ('Test caf' + [char]0xE9) -and (Get-Value (Find-Box 'Security')) -eq 'WPA/WPA2 Personal' -and (Test-On $hidden)) 'the camera fills in the form: name, security and that it is hidden'
+    Check (-not ((Get-Texts) -match 'made up')) 'the password stays hidden'
+    Save-Shot 'wifi-form-light'
+    if ($mayCopy -and (Test-MayCopy)) {
+        Set-Text (Find-Id 'ItemName') ''
+        $data = New-Object System.Windows.Forms.DataObject
+        foreach ($mark in 'ExcludeClipboardContentFromMonitorProcessing', 'CanIncludeInClipboardHistory') { $data.SetData($mark, (New-Object IO.MemoryStream(, [byte[]](0, 0, 0, 0)))) }
+        $copied = [System.Drawing.Image]::FromFile((Join-Path $camera '00.png'))
+        $data.SetImage($copied)
+        [System.Windows.Forms.Clipboard]::SetDataObject($data, $true, 10, 50)
+        $copied.Dispose()
+        Use-WifiCode 'WifiClipboard'
+        Check ([bool](Wait-For { (Get-Value (Find-Id 'ItemName')) -eq ('Test caf' + [char]0xE9) } 'the name' 10)) 'and so does a copied picture'
+        if ($ClipboardText) { Copy-Other $ClipboardText } else { [Test.Win]::ClearClipboard() }
+    } else { Write-Host '  SKIP there is something in the clipboard; it stays untouched' }
+    Clear-Camera
+    Press 'SaveButton'
+    [void](Wait-For { (Get-Name 'ItemTitle') -eq ('Test caf' + [char]0xE9) } 'the network' 20)
+    Go-To 'VaultItem'
+    $switch = Wait-For { $s = Find-Id 'WifiSync'; if ($s -and $s.Current.IsEnabled) { $s } } 'the switch for the networks'
+    Check (-not (Test-On $switch) -and (Wait-For { (Get-Name 'WifiState') -eq 'Off for this vault.' } 'the state' 5)) 'networks stay out of Windows until somebody wants them there'
+    Switch-Element $switch
+    Check ([bool](Wait-For { (Get-Name 'WifiState') -like '*no Wi-Fi adapter*' } 'the message' 10)) 'a computer without Wi-Fi says so'
+    [IO.File]::WriteAllText($networks, '')
+    Press 'WifiNow'
+    [void](Wait-For { (Get-Item $networks).Length -gt 0 } 'the network in the list' 10)
+    $saved = [IO.File]::ReadAllText($networks)
+    Check ($saved -match "^own\tTest caf$([char]0xE9)\t" -and $saved -match '<nonBroadcast>true<' -and $saved -notmatch 'made up') 'then the network is saved, for this user only'
+    Save-Shot 'wifi-on-light'
+    Go-To 'ItemsItem'
+    Open-Item ('Test caf' + [char]0xE9)
+    Press 'TrashButton'
+    [void](Wait-For { (Get-Item $networks).Length -eq 0 } 'the end of the network' 20)
+    Check $true 'deleted in the vault, it goes from Windows by itself'
+    Search-Items ''
+
     Write-Host 'ssh keys'
     Press 'NewButton'
     Press-Name 'SSH Key'
@@ -1065,6 +1138,7 @@ try {
 } finally {
     $ending = $true
     $env:ROOTVAULT_HOME = $oldHome
+    Remove-StandIns
     $env:ROOTVAULT_CRASH = $env:ROOTVAULT_CRASH_AFTER = $null
     if ($null -ne $light) { Set-ItemProperty $theme AppsUseLightTheme $light; Send-ThemeChange }
     if ($null -ne $contrast -and [Test.Win]::Contrast($null) -ne $contrast) { [void][Test.Win]::Contrast($contrast) }

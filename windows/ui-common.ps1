@@ -264,6 +264,9 @@ function Test-Locked { [bool]((Find-Id 'UnlockButton') -and -not (Find-Id 'Items
 function Save-Shot([string]$Name) {
     if (-not $Shots) { return }
     Start-Sleep -Milliseconds 700
+    Save-Window (Join-Path $Shots "$Name.png")
+}
+function Save-Window([string]$Path) {
     $r = New-Object Test.Win+Rect
     [void][Test.Win]::GetWindowRect($window, [ref]$r)
     $bitmap = New-Object System.Drawing.Bitmap(($r.Right - $r.Left), ($r.Bottom - $r.Top))
@@ -271,7 +274,7 @@ function Save-Shot([string]$Name) {
     $dc = $graphics.GetHdc()
     [void][Test.Win]::PrintWindow($window, $dc, 2)
     $graphics.ReleaseHdc($dc)
-    $bitmap.Save((Join-Path $Shots "$Name.png"))
+    $bitmap.Save($Path)
     $graphics.Dispose(); $bitmap.Dispose()
 }
 # The color the app draws at a spot, as rrggbb. The spot is relative to an element.
@@ -314,8 +317,32 @@ function Remove-Host {
 
 function Send-ThemeChange { $x = [IntPtr]::Zero; [void][Test.Win]::SendMessageTimeoutW([IntPtr]0xffff, 0x1A, [IntPtr]::Zero, 'ImmersiveColorSet', 2, 1000, [ref]$x) }
 
+# No test switches on a camera or touches the Wi-Fi networks of this computer: the pictures in a
+# folder and a list in a file take their place. Without the folder there is no camera, and without
+# the file no Wi-Fi.
+$standIns = $env:ROOTVAULT_CAMERA_SOURCE, $env:ROOTVAULT_WIFI_LIST
+function Use-StandIns {
+    $script:camera = Join-Path $temp 'camera'
+    $script:networks = Join-Path $temp 'networks.txt'
+    ($env:ROOTVAULT_CAMERA_SOURCE, $env:ROOTVAULT_WIFI_LIST) = $camera, $networks
+}
+function Remove-StandIns { ($env:ROOTVAULT_CAMERA_SOURCE, $env:ROOTVAULT_WIFI_LIST) = $standIns }
+# What a camera in front of the window sees of an animated code, as pictures.
+function Save-Film([string]$Folder) {
+    $code = Wait-For { Find-Id 'QrCode' } 'the QR code' 10
+    try { $code.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch [InvalidOperationException] { }
+    Start-Sleep -Milliseconds 400
+    New-Item -ItemType Directory -Force $Folder | Out-Null
+    $parts = if ((Get-Name 'QrPart') -match 'of (\d+)$') { [int]$Matches[1] } else { 1 }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    # Each part stays for 350 ms.
+    for ($i = 0; $clock.ElapsedMilliseconds -lt 800 * $parts + 500; $i++) { Save-Window (Join-Path $Folder ('{0:000}.png' -f $i)); Start-Sleep -Milliseconds 40 }
+}
+function Clear-Camera { if (Test-Path $camera) { Remove-Item -Recurse $camera } }
+
 # Ready is the id of what is there when the first page is.
 function Start-App([string]$Path = $App, [string]$Ready = 'Password') {
+    if (-not $env:ROOTVAULT_CAMERA_SOURCE -or -not $env:ROOTVAULT_WIFI_LIST) { throw 'the test would use the camera and the networks of this computer' }
     $script:process = Start-Process $Path -PassThru
     [void]$process.Handle # keeps the exit code readable
     $script:window = Wait-For { $process.Refresh(); if ($process.HasExited) { throw "the app ended with code $($process.ExitCode)" }; $h = $process.MainWindowHandle; if ($h -ne 0) { $h } } 'the window'
