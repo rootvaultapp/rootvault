@@ -69,18 +69,19 @@
                         AutomationProperties.LabeledBy="{x:Bind ClipboardLabel}" />
                 </Grid>
 
-                <TextBlock Text="Taskbar" Style="{StaticResource Section}" />
+                <TextBlock Text="System tray" Style="{StaticResource Section}" />
                 <Grid Style="{StaticResource Card}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Center" Spacing="2">
-                        <TextBlock x:Name="TrayLabel" Text="Show an icon next to the clock" TextWrapping="Wrap" />
+                        <TextBlock x:Name="TrayLabel" Text="Show Rootvault in the system tray" TextWrapping="Wrap" />
                         <TextBlock
                             x:Name="TrayNote"
-                            Text="Closing the window then keeps Rootvault running there, locked. Windows may put the icon behind the arrow in the taskbar."
+                            Text="Closing the window then keeps Rootvault running there, locked. Windows puts new icons behind the arrow next to the clock; in its taskbar settings you can keep this one in sight."
                             Style="{StaticResource Note}" />
+                        <Button x:Name="OpenTaskbar" Content="Taskbar settings of Windows" Margin="0,8,0,0" Click="OnTaskbar" />
                     </StackPanel>
                     <ToggleSwitch
                         x:Name="Tray"

@@ -1,7 +1,9 @@
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Rootvault.Core;
+using Windows.System;
 
 namespace Rootvault.App;
 
@@ -29,6 +31,12 @@ internal sealed partial class SettingsPage : UserControl
         Screen.Toggled += (_, _) => Change(this.settings with { LockOnScreenLock = Screen.IsOn });
         Tray.Toggled += (_, _) => Change(this.settings with { Tray = Tray.IsOn });
         Seconds.ValueChanged += (box, args) => { if (Number(box, args) is { } seconds) Change(this.settings with { ClipboardSeconds = seconds }); };
+    }
+
+    /// <summary>Only the user decides there which icons are always in sight.</summary>
+    private async void OnTaskbar(object sender, RoutedEventArgs e)
+    {
+        if (!await Launcher.LaunchUriAsync(new Uri("ms-settings:taskbar"))) Message.Say(InfoBarSeverity.Error, "Windows did not open its settings. Look there under Personalization → Taskbar.");
     }
 
     /// <summary>The new number, or null when the box has to be put right first, which calls this again.</summary>
