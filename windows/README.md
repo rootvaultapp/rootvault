@@ -5,7 +5,7 @@ A native Windows app: C# and WinUI 3 on the Rust core, through the same bridge a
 What it does:
 
 * **Set up.** Creates the first vault or joins one, and more vaults later. Storage: a folder, Nextcloud (login in the browser or an app password), WebDAV, S3 and SFTP, where you compare the key of the server first.
-* **Pair.** Joins through the storage or through files, with the emoji and the letters to compare on both devices.
+* **Pair.** Joins through the storage or through files, with the emoji and the letters to compare on both devices, or with QR codes: the new device shows its request, and scans the answer.
 * **Items.** Shows, copies, adds and changes items of all types with their own fields. It opens web addresses in the browser, only http and https. It has the archive, the trash, the history of earlier values, filters, one-time codes and the generator.
 * **Tags.** Chips in the color of the tag: in the list, below the title of an item, in the form and in the filter. A page of their own adds, renames, recolors and deletes them, with a palette or any other color, and shows the items of a tag.
 * **Watchtower.** Weak, reused and old passwords and what else needs attention, with the way to the item. It asks Have I Been Pwned about data breaches only when you start that.
@@ -13,7 +13,8 @@ What it does:
 * **SSH keys.** Makes a key pair, encrypted with the passphrase in the form if there is one. It asks before it saves a key and a passphrase that do not fit together.
 * **Browser extension** (design.md §15). Switched on in the settings, it fills and saves logins from the open vault. You allow each browser once, after comparing a code, and can remove it again. While the terminal app serves the browsers, this one waits and takes over within about 5 seconds after that one is closed.
 * **Devices.** The list and its history, requests to approve or to reject, removing a device.
-* **Paper backups** (design.md §16). Makes one, prints it or saves it as a PDF, and lists it with the devices. Getting back in with one works on the first start too, with the PDF or by typing the code from the sheet.
+* **Paper backups** (design.md §16). Makes one, prints it or saves it as a PDF, and lists it with the devices. Getting back in with one works on the first start too, with the camera, the PDF or a picture of the sheet, or by typing its code.
+* **Wi-Fi networks** (design.md §9). A QR code fills in a new network: from the camera, a picture or a copied screenshot. Per vault you can switch on that its networks are saved in Windows, for your account only. The other way does not work, because Windows tells the passwords of saved networks only to administrators.
 * **Security.** Alerts, settling a fork, the master password and the unlock secret of this computer.
 * **TPM and Windows Hello.** Binds Rootvault to the computer's TPM, by default when you set it up. If you switch it on, the Windows PIN, face or finger unlocks it.
 * **After unlocking** it opens the vault you used last.
@@ -21,11 +22,6 @@ What it does:
 * **The vault.** Its storage and the login for it, linked vaults, import, export, and removing the vault from this computer.
 * **An icon in the taskbar.** Off by default. With it, closing the window hides and locks Rootvault, and "Quit" in the icon's menu ends it.
 * **Settings** for locking, the clipboard and the icon, shared with the other desktop apps (`gui.json`).
-
-Not there yet; use `rootvault-tui` or `rootvault` for it:
-
-* the camera: pairing with a QR code (use the storage or the files instead), and reading the QR code of a paper backup from paper or a picture (type the code below it instead)
-* Wi-Fi sync
 
 ## Keys
 
@@ -82,7 +78,7 @@ powershell -ExecutionPolicy Bypass -File windows\ui-test.ps1
 powershell -ExecutionPolicy Bypass -File windows\ui-test-setup.ps1
 ```
 
-`bridge-check` tests the bridge from C#: text, errors, object lifetime, memory, callbacks from Rust threads, and the app's code for the clipboard (on a clipboard other than the user's) and the idle lock. It also changes a vault the way the app does and syncs it over a local folder with a second device: items of all types, changes on both sides, archive, trash, history, a store that is away, a lock during a sync, a rollback and a fork. And it does what the pages for setting up do: create, join and approve or reject, link, move, remove and export vaults, change the secrets, settle a fork. It checks which web addresses may be opened, what Watchtower and the item types return, and that after Travel Mode no file of Rootvault names the vault. It checks that the text on a tag is readable on any color, and that SSH keys fit their passphrase. It makes, prints and reads paper backups; the print goes into a file through “Microsoft Print to PDF” and is left out where that printer is missing. For Windows Hello it checks when the app asks and what each answer leads to, with a stand-in: it never makes Windows ask. For WebDAV and the browser login of Nextcloud it starts a small server of its own that only this computer reaches. S3 and SFTP have no server in these tests; only the addresses, the form and the question about the key of an SFTP server are covered.
+`bridge-check` tests the bridge from C#: text, errors, object lifetime, memory, callbacks from Rust threads, and the app's code for the clipboard (on a clipboard other than the user's) and the idle lock. It also changes a vault the way the app does and syncs it over a local folder with a second device: items of all types, changes on both sides, archive, trash, history, a store that is away, a lock during a sync, a rollback and a fork. And it does what the pages for setting up do: create, join and approve or reject, link, move, remove and export vaults, change the secrets, settle a fork. It checks which web addresses may be opened, what Watchtower and the item types return, and that after Travel Mode no file of Rootvault names the vault. It checks that the text on a tag is readable on any color, and that SSH keys fit their passphrase. It pairs two devices with QR codes, with pictures in place of the camera, and reads the codes of a Wi-Fi network and of a paper backup. It saves the vault's Wi-Fi networks into a list in a file, never into Windows. It makes, prints and reads paper backups; the print goes into a file through “Microsoft Print to PDF” and is left out where that printer is missing. For Windows Hello it checks when the app asks and what each answer leads to, with a stand-in: it never makes Windows ask. For WebDAV and the browser login of Nextcloud it starts a small server of its own that only this computer reaches. S3 and SFTP have no server in these tests; only the addresses, the form and the question about the key of an SFTP server are covered.
 
 `bridge-check memory` prints how much memory the core and `VaultWorker` keep, with the key derivation at its normal cost. Measured on 2026-12-25: 18 MiB before the first unlock, 274 MiB at most while it runs, then 17, 12 after five minutes and 11 after 20 more locks and unlocks. Making a vault takes 1 GiB for a moment. The window is not part of this.
 
@@ -95,7 +91,9 @@ With the window, measured on the same day: 42 MiB after the start, 57 MiB unlock
 * `-Looks` also tries dark, high contrast and 150 % text. It changes these settings of Windows for a moment and puts them back.
 * With `-CrashTest`, `build.ps1` also makes an app that crashes on purpose, in `windows\out\crash-test`. The test then crashes it 12 seconds after its start and looks for traces in the event log and in the user's folder for dumps. In the seconds before that a dump is possible, see "Crash reports" below.
 
-**Not tested (2026-12-30):** a paper backup on a real printer, and reading its QR code from that paper; the check for data breaches against the real service; opening a web address in a browser.
+Both scripts give the app a folder of pictures in place of the camera and a list in a file in place of Windows' Wi-Fi networks. They never switch on a camera, and never read or change the networks of your computer.
+
+**Not tested (2026-12-30):** a real camera; saving networks in Windows itself, for which an ignored test waits for a computer with Wi-Fi (design.md §9); a paper backup on a real printer, and reading its QR code from that paper; the check for data breaches against the real service; opening a web address in a browser.
 
 It leaves out `--uninstall` when the app is already in use in your account, and it does not start while the browser extension is registered for you.
 
@@ -121,7 +119,7 @@ A new page is a `UserControl`, an entry in `MainWindow.xaml` and a line in `Show
 
 `VaultPage` shows the list and an item; the form (`ItemEditor`), the history (`HistoryView`) and, inside the form, the generator (`GeneratorView`) take its place while they are open. `Dialogs` asks questions, also for passwords, and `Files` opens Windows' dialogs for files; a lock closes both. Whether a form has changes is found by comparing its boxes with what they held at the start, not from their events, which WinUI reports late.
 
-The pages for setting up and looking after a vault are made in code from the parts in `Ui`, on the base `Sheet` (one column, a message on top, one task at a time): `AddVaultView` and `JoinView`, `WatchtowerPage`, `ItemTypesPage`, `DevicesPage`, `PaperPage`, `PaperRestoreView`, `SecurityPage`, `VaultSettingsPage`. `StoreForm` is the choice of the storage in all of them, and `CodeView` the code to compare, with the names of the emoji for screen readers. `SecurityPage` lists what unlocks and protects this computer in rows.
+The pages for setting up and looking after a vault are made in code from the parts in `Ui`, on the base `Sheet` (one column, a message on top, one task at a time): `AddVaultView` and `JoinView`, `WatchtowerPage`, `ItemTypesPage`, `DevicesPage`, `PaperPage`, `PaperRestoreView`, `SecurityPage`, `VaultSettingsPage`. `StoreForm` is the choice of the storage in all of them, and `CodeView` the code to compare, with the names of the emoji for screen readers. `QrCodeView` shows an animated QR code. `QrScan` is the dialog that reads one, with `Cameras` behind it: the real ones or the pictures of a test. `SecurityPage` lists what unlocks and protects this computer in rows.
 
 `HelloUnlock` decides when Windows Hello is asked and what its answers lead to; `WindowsHello` is the real one behind it. The keys and the calls to Windows are in the core (`hello.rs`, `tpm/windows.rs`), and the key that unlocks never reaches C#. The offers after unlocking are in `MainWindow`.
 
@@ -143,6 +141,8 @@ The decisions are in [docs/design.md](../docs/design.md) §9, "The Windows app".
   | after 12 s | – | – | 0 of 50 | 0 of 50 |
 
   Windows' dialogs for files and printing can lose the setting too: before 2026-12-30, each of 7 crashes right after such a dialog left a dump. The app now sets it again when one closes; after that, 0 of 3 did. A crash in the very moment of such a call can still leave a dump later. If .NET itself fails, it writes the reason and the names of the running methods into the event log, but no contents of memory. Reports about a window that does not respond are switched off with the documented setting for this user; that part is not tested.
+* **The camera** is on only while the dialog for scanning is open. A lock, minimizing or hiding the window closes it. No picture is written to disk.
+* **Wi-Fi networks in Windows.** Once saved there, their passwords are protected by Windows, not by Rootvault. They stay when you switch the sync off or take the vault off this computer; Travel Mode lists them.
 * **The icon in the taskbar.** With it, closing the window locks as always, but the process goes on: without keys, with what WinUI keeps of shown text (see above).
 * **Paper backups.** The key of a sheet is on the screen only, never in the PDF or the print job. Windows' print queue may keep the job on disk while it prints. After a lock the app keeps that key in memory to show it once more; it opens nothing without the sheet.
 * **Travel Mode** erases what Rootvault keeps about the vault. It cannot clean what Windows remembers, for example folders picked in its dialogs; the list before it says so. A vault stored in a folder of this computer stays in that folder.
