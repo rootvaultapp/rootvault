@@ -68,7 +68,8 @@ public static bool HasTrayIcon(uint process) {
     IconId id = new IconId(); id.Window = TrayWindow(process); id.Id = 1;
     if (id.Window == IntPtr.Zero) return false;
     id.Size = System.Runtime.InteropServices.Marshal.SizeOf(id);
-    Rect r; return Shell_NotifyIconGetRect(ref id, out r) == 0;
+    // S_FALSE: Windows has it behind the arrow, as it does with an icon it knows from before.
+    Rect r; return Shell_NotifyIconGetRect(ref id, out r) >= 0;
 }
 [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
 public static uint InputTime() { LastInput i = new LastInput(); i.Size = 8; GetLastInputInfo(ref i); return i.Time; }

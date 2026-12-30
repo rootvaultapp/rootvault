@@ -105,8 +105,10 @@ function Save-Pages([string]$Look) {
     Go-To 'VaultItem'
     (Wait-For { Find-Id 'Travel' } 'Travel Mode').GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()
     Save-Shot "vault-end-$Look"
-    Press 'Travel'; [void](Wait-For { Find-Id 'Secret1' } 'the question')
+    Press 'Travel'; [void](Wait-For { Find-Id 'Question' } 'the list for the trip')
     Save-Shot "travel-$Look"
+    Answer 'Continue'; [void](Wait-For { Find-Id 'Secret1' } 'the question')
+    Save-Shot "travel-secrets-$Look"
     Answer 'Cancel'
     Go-To 'SettingsItem'; [void](Wait-For { Find-Id 'Idle' } 'the settings')
     Save-Shot "settings-$Look"
@@ -636,8 +638,8 @@ try {
     Check ([bool](Find-Name 'Open Website')) 'a web address has a button that opens it'
     Go-To 'WatchtowerItem'
     [void](Wait-For { (Get-Name 'WatchtowerSummary') -like '*checked on this computer.*' } 'the findings' 15)
-    $finding = Wait-For { $script:root.FindAll($scope, (New-Object System.Windows.Automation.PropertyCondition($automation::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))) | Where-Object { $_.Current.Name -like 'Router*' } | Select-Object -First 1 } 'the weak password'
-    Check $true 'Watchtower names the weak password of the router'
+    $finding = Wait-For { $script:root.FindAll($scope, (New-Object System.Windows.Automation.PropertyCondition($automation::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))) | Where-Object { $_.Current.Name -like 'Forum 01, *' } | Select-Object -First 1 } 'the weak password'
+    Check $true 'Watchtower lists the weak passwords, and screen readers get the item with the reason'
     Save-Shot 'watchtower-light'
     Press 'CheckBreaches'
     [void](Wait-For { Find-Id 'Question' } 'the question' 5)
@@ -646,7 +648,7 @@ try {
     Answer 'Cancel'
     Check ((Get-Name 'BreachState') -like 'Online, with*' -and (Find-Id 'CheckBreaches').Current.IsEnabled) 'without a yes nothing is asked'
     Invoke-Element $finding
-    Check ([bool](Wait-For { (Get-Name 'ItemTitle') -eq 'Router' } 'the item' 5)) 'a finding leads to its item'
+    Check ([bool](Wait-For { (Get-Name 'ItemTitle') -eq 'Forum 01' } 'the item' 5)) 'a finding leads to its item'
 
     Write-Host 'item types'
     Go-To 'TypesItem'

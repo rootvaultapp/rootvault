@@ -555,9 +555,10 @@ try {
     Open-Unlocked $password 'Home'
     Go-To 'VaultItem'
     Press 'Travel'
-    [void](Wait-For { Find-Id 'Secret1' } 'the question')
+    [void](Wait-For { Find-Id 'Question' } 'the list for the trip')
     Check ([bool]((Get-Texts) -like '*Windows may remember the folders*') -and [bool]((Get-Texts) -like "*$new*stays there*")) 'the list for the trip names what Windows remembers and the folder on this computer'
     Save-Look 'travel'
+    Answer 'Continue'
     Answer-Secrets 'Take it off this computer' $password, 'a secret for the trip, long', 'a secret for the trip, long'
     [void](Wait-For { @(Get-Rows 'List').Count -eq 0 -and (Find-Id 'AddButton') } 'the empty list' 60)
     Save-Look 'travel-gone'
