@@ -1125,6 +1125,12 @@ fn install_into_folders(user_home: &Path, host: &Path, custom: &[PathBuf]) -> In
     out
 }
 
+/// The native host the browsers of this user start at the moment.
+#[cfg(windows)]
+pub fn registered_host() -> Option<PathBuf> {
+    windows_hosts::Places::new().ok()?.registered()
+}
+
 /// Remove the host manifests written by [`install_manifests`] (also for browsers no longer
 /// installed); returns the removed files, on Windows the removed registry keys.
 #[cfg(windows)]

@@ -286,9 +286,17 @@ impl BrowserLink {
     }
 }
 
-/// For uninstalling: undo [`BrowserLink::register`] without an engine.
+/// For uninstalling: undo [`BrowserLink::register`] without an engine. The registration of another
+/// copy of Rootvault stays.
 #[uniffi::export]
 pub fn unregister_browsers(home: String) -> R<()> {
+    let same = |a: &std::path::Path, b: &std::path::Path| a.as_os_str().eq_ignore_ascii_case(b.as_os_str());
+    if let (Some(registered), Some(ours)) = (browser::registered_host(), browser::host_next_to_exe())
+        && !same(&registered, &ours)
+        && registered.exists()
+    {
+        return Ok(());
+    }
     browser::uninstall_manifests(&user_home()?, &CustomHostDirs::load(&Home::new(home)).chromium);
     Ok(())
 }

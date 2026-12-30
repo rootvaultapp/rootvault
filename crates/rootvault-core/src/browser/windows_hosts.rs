@@ -86,6 +86,14 @@ impl Places {
         removed
     }
 
+    /// The host the manifests name.
+    pub fn registered(&self) -> Option<PathBuf> {
+        ["chromium.json", "firefox.json"].iter().find_map(|name| {
+            let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(self.manifests.join(name)).ok()?).ok()?;
+            Some(PathBuf::from(manifest["path"].as_str()?))
+        })
+    }
+
     /// Point the browser that reads `key` to the manifest at `path`.
     fn register(&self, key: &str, path: &Path) -> io::Result<()> {
         use std::os::windows::ffi::OsStrExt;
@@ -165,7 +173,9 @@ mod tests {
             assert_eq!(manifest(key)["allowed_origins"][0], format!("chrome-extension://{CHROMIUM_ID}/"));
         }
 
+        assert_eq!(places.registered().as_deref(), Some(host));
         assert_eq!(places.uninstall(&custom).len(), 5);
+        assert_eq!(places.registered(), None);
         assert!(read(&places, r"Software\Mozilla\NativeMessagingHosts").is_none());
         assert!(places.uninstall(&custom).is_empty(), "nothing left");
     }
