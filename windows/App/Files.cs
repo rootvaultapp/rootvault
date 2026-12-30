@@ -1,3 +1,4 @@
+using Rootvault.Core;
 using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.Windows.Storage.Pickers;
@@ -70,6 +71,8 @@ internal sealed partial class Files(nint window)
         }
         finally
         {
+            // Windows' dialogs load parts of other programs into this process, which can undo it.
+            Bridge.RenewHardening();
             open = false;
         }
     }
