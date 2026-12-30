@@ -61,9 +61,13 @@ jobs:
       - name: Check the bridge from C#
         run: windows\out\bridge-check\bridge-check.exe
 
+      # With the Inno Setup that the runner brings.
+      - name: Installer
+        run: windows\installer.ps1
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rootvault-windows-app
-          path: windows/out/app
+          name: rootvault-windows-installer
+          path: windows/out/installer
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
