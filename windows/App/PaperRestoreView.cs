@@ -356,7 +356,7 @@ internal sealed partial class PaperRestoreView : Sheet
         var entries = found.Items == 1 ? "1 entry" : $"{found.Items} entries";
         Put(what, go,
             Ui.Section("Vault found"),
-            Ui.Card(found.Name, $"{entries} · {found.LastChange}"),
+            Ui.Card(found.Name, $"{entries} · {Dates.InText(found.LastChange)}"),
             found.Problem != null ? Ui.Text(found.Problem, "Problem") : Ui.Text("If you know of newer changes, the storage holds an old copy. Do not continue then."),
             Ui.Column(12, what, device, join, copy));
     }

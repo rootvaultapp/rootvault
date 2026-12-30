@@ -56,6 +56,7 @@ internal static class DateCheck
         thai.DateTimeFormat.ShortDatePattern = "yyyy-MM-dd";
         check(Stored(Dates.Show("2027-05-01", thai), thai) == "2027-05-01", "also when the format looks like the stored one but is not");
 
+        check(Dates.InText("Last change 2027-05-01 by \"Paper 2026-12-30\"", german) == "Last change 01.05.2027 by \"Paper 2026-12-30\"", "the date of a text, but not one in a name");
         check(Dates.Finding("Expires 2027-05-01 (in 12 days).", german) == "Expires 01.05.2027 (in 12 days)." && Dates.Finding("Also used in 2027-05-01 (old).", german) == "Also used in 2027-05-01 (old).", "the Watchtower's dates too, and nothing else it says");
         var moment = new DateTime(2027, 5, 1, 18, 4, 0);
         check(Dates.Moment(moment, german) == "01.05.2027 18:04" && Dates.Moment(moment, american).StartsWith("05/01/2027 6:04", StringComparison.Ordinal), "moments too, with the time");

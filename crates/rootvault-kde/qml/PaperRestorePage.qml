@@ -284,7 +284,7 @@ ReadablePage {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
-                text: (page.now.items === 1 ? "1 entry" : (page.now.items || 0) + " entries") + " · " + (page.now.lastChange || "")
+                text: (page.now.items === 1 ? "1 entry" : (page.now.items || 0) + " entries") + " · " + applicationWindow().datesIn(page.now.lastChange || "")
             }
             Kirigami.InlineMessage {
                 Layout.fillWidth: true

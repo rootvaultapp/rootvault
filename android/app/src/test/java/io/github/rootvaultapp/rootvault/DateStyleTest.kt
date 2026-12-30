@@ -53,6 +53,7 @@ class DateStyleTest {
         val de = DateStyle("dd.MM.yy")
         for (v in listOf("2027-05", "12/28", "soon", "2026-02-30", "2026-12-04T10:00", "")) assertEquals(v, de.show(v))
         assertEquals("Expires 04.12.2026 (in 3 days).", de.inText("Expires 2026-12-04 (in 3 days)."))
+        assertEquals("Last change 04.12.2026 by \"Paper 2026-12-01\"", de.inText("Last change 2026-12-04 by \"Paper 2026-12-01\""))
         assertEquals("12026-12-04, 2026-12-041, 2026-13-04", de.inText("12026-12-04, 2026-12-041, 2026-13-04"))
         assertEquals(listOf(false, false, false, false, true, true), listOf("", "4.12.26", "2027-05", "12/28", "soon", "31.02.2027").map(de::isOdd))
     }

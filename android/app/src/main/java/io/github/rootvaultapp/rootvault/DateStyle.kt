@@ -72,13 +72,16 @@ class DateStyle(pattern: String) {
     /** Text in a date field that is no date: worth a note, but it may be saved. */
     fun isOdd(text: String) = text.isNotBlank() && parse(text) == null && !MONTH.matches(text.trim())
 
-    /** A text of the core with the dates in it as the user reads them. */
-    fun inText(text: String) = text.replace(DATE_IN_TEXT) { show(it.value) }
+    /** A text of the core with its date as the user reads it. Only the first one: a name of the user may follow. */
+    fun inText(text: String): String {
+        val date = DATES_IN_TEXT.findAll(text).firstOrNull { stored(it.value) != null } ?: return text
+        return text.replaceRange(date.range, show(date.value))
+    }
 
     companion object {
         private val PATTERN = Regex("([^A-Za-z']*)(y+|M+|d+)([^A-Za-z']+)(y+|M+|d+)([^A-Za-z']+)(y+|M+|d+)([^A-Za-z']*)")
         private val STORED = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
-        private val DATE_IN_TEXT = Regex("(?<![0-9])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])")
+        private val DATES_IN_TEXT = Regex("(?<![0-9])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])")
 
         /** `2027-05`, `05/27` and `05/2027` mean the end of the month; Watchtower reads them too. */
         private val MONTH = Regex("[0-9]{4}-(0?[1-9]|1[0-2])|(0?[1-9]|1[0-2])/([0-9]{2}|[0-9]{4})")

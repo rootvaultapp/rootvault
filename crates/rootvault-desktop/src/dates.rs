@@ -119,7 +119,8 @@ impl DateStyle {
         !text.trim().is_empty() && self.parse(text, this_year()).is_none() && rootvault_core::audit::expiry_day(text).is_none()
     }
 
-    /// A text of the core with the dates in it as the user reads them.
+    /// A text of the core with its date as the user reads it. Only the first one: a name of the
+    /// user may follow, such as "Paper backup 2026-12-30".
     pub fn in_text(&self, text: &str) -> String {
         let mut out = String::new();
         let mut rest = text;
@@ -129,7 +130,7 @@ impl DateStyle {
             match date {
                 Some(d) if alone => {
                     out.push_str(&self.show(d));
-                    rest = &rest[10..];
+                    return out + &rest[10..];
                 }
                 _ => {
                     let c = rest.chars().next().expect("not empty");
@@ -247,6 +248,7 @@ mod tests {
             assert_eq!(de.is_odd(text), odd, "{text}");
         }
         assert_eq!(de.in_text("Expires 2026-12-04 (in 3 days)."), "Expires 04.12.2026 (in 3 days).");
+        assert_eq!(de.in_text("Last change 2026-12-04 by \"Paper 2026-12-01\""), "Last change 04.12.2026 by \"Paper 2026-12-01\"");
         assert_eq!(de.in_text("“ü” 12026-12-04, 2026-12-041, 2026-13-04"), "“ü” 12026-12-04, 2026-12-041, 2026-13-04");
     }
 

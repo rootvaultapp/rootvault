@@ -52,6 +52,12 @@ internal static partial class Dates
     /// <summary>What the Watchtower says of a date: “Expires 2027-05-01 (in 12 days).”</summary>
     public static string Finding(string detail, CultureInfo? culture = null) => Expiry().Replace(detail, m => Show(m.Value, culture));
 
+    /// <summary>A text of the core with its date. Only the first one: a name of the user may follow, such as “Paper backup 2026-12-30”.</summary>
+    public static string InText(string text, CultureInfo? culture = null) => Stored().Replace(text, m => Show(m.Value, culture), 1);
+
+    [GeneratedRegex(@"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)")]
+    private static partial Regex Stored();
+
     [GeneratedRegex(@"(?<= )\d{4}-\d{2}-\d{2}(?= \((in )?\d+ days?\b)")]
     private static partial Regex Expiry();
 

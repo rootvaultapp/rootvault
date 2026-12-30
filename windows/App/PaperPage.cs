@@ -143,7 +143,7 @@ internal sealed partial class PaperPage : Sheet
             body.Children.Add(Ui.Section($"{++step}. Write down this key. It is shown only now"));
             body.Children.Add(Ui.Card(Ui.Column(0, shown, covered)));
         }
-        foreach (var what in paper.Steps) body.Children.Add(Ui.Text($"• {what}"));
+        foreach (var what in paper.Steps) body.Children.Add(Ui.Text($"• {Dates.InText(what)}"));
         if (shown != null)
         {
             var typed = new PasswordBox { Name = "PaperKeyAgain", Header = "Type the key from the paper", PasswordRevealMode = PasswordRevealMode.Peek };

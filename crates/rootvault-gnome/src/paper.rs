@@ -729,7 +729,7 @@ impl Restore {
 
     fn found(self: &Rc<Self>, name: &str, items: usize, last_change: &str, problem: Option<&str>) {
         let g = adw::PreferencesGroup::builder().title("Vault found").build();
-        g.add(&widgets::row(name, &format!("{} · {last_change}", flows::entries(items))));
+        g.add(&widgets::row(name, &format!("{} · {}", flows::entries(items), widgets::dates().in_text(last_change))));
         let note = match problem {
             Some(p) => p.to_string(),
             None => "If you know of newer changes, the store holds an old copy. Do not continue then.".into(),

@@ -417,7 +417,7 @@ private fun JoinOrCopy(c: Controller, now: PaperNext.Found, device: String, onDe
     var weak by remember { mutableStateOf<MasterCheck?>(null) }
     val store = rememberStoreForm()
     Heading("Vault found: ${now.name}")
-    Note("${if (now.items == 1u) "1 entry" else "${now.items} entries"} · ${now.lastChange}")
+    Note("${if (now.items == 1u) "1 entry" else "${now.items} entries"} · ${DateStyle.ofRegion().inText(now.lastChange)}")
     val problem = now.problem
     if (problem != null) Note(problem, warn = true)
     else Note("If you know of newer changes, the storage holds an old copy. Do not continue then.")
