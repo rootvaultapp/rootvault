@@ -61,10 +61,10 @@ ReadablePage {
     }
 
     function travel() {
-        let intro = "Travel Mode takes “" + info.name + "” off this device until you return. Its data, settings and store location are erased here; a hidden sign-in that only its master password opens stays. Other vaults stay. To come back: Add a vault → Return from Travel Mode.\n\nBefore the trip:"
+        let intro = "Travel Mode takes “" + info.name + "” off this device until you return. Its data, settings and store location are erased here; a hidden sign-in that only its master password opens stays. Other vaults stay. To come back: Add a vault → Return from Travel Mode.\n\nSome ideas for before the trip, all optional:"
         for (const l of info.checklist)
             intro += "\n• " + l
-        intro += "\n\nThe unlock secret changes now: choose one you have never used for Rootvault."
+        intro += "\n\nThe unlock secret changes now. One you have never used for Rootvault protects best, because older copies of its data still open with the old one."
         win().askSecrets("Travel Mode", intro, ["Master password", "New unlock secret", "Repeat the new unlock secret"], "Take it off this device", true, function(v, d) {
             page.win().call("travel", { password: v[0], new: v[1], repeat: v[2] }, function(msg) {
                 d.finish()

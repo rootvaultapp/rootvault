@@ -168,14 +168,14 @@ pub fn travel(p: &Rc<Panel>) {
     let Some(ui) = p.ui.upgrade() else { return };
     let Some(view) = ui.view() else { return };
     let mut intro = format!(
-        "Travel Mode takes “{}” off this device until you return. Its data, settings and store location are erased here; a hidden sign-in that only its master password opens stays. Other vaults stay. To come back: Add a vault → Return from Travel Mode.\n\nBefore the trip:",
+        "Travel Mode takes “{}” off this device until you return. Its data, settings and store location are erased here; a hidden sign-in that only its master password opens stays. Other vaults stay. To come back: Add a vault → Return from Travel Mode.\n\nSome ideas for before the trip, all optional:",
         view.name
     );
     for l in rootvault_core::travel::CHECKLIST {
         intro.push_str("\n• ");
         intro.push_str(l);
     }
-    intro.push_str("\n\nThe unlock secret changes now: choose one you have never used for Rootvault.");
+    intro.push_str("\n\nThe unlock secret changes now. One you have never used for Rootvault protects best, because older copies of its data still open with the old one.");
     let (p2, ui2, local_id) = (p.clone(), ui.clone(), view.local_id.clone());
     widgets::secret_dialog(
         &ui,

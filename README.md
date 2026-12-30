@@ -117,7 +117,7 @@ Run `cargo test --workspace` for the test suite, including multi-device scenario
 **Travel Mode and sub-vaults** (design.md §6): a main vault can link to other vaults on the device (`rootvault --vault Main link add Family`, `K` in the TUI); every device of the main vault can then add itself to them (`link open`) without pairing, and the sub-vault holds nothing about the main vault. `rootvault --vault Main travel enter` takes the main vault off the device for a trip and changes the unlock secret; only a hidden sign-in remains, opened by the master password. `rootvault travel return LOCATION` (or "Return from Travel Mode" when adding a vault) reconnects without pairing.
 
 ```sh
-rootvault travel checklist                        # what to sign out of before a trip
+rootvault travel checklist                        # ideas for before a trip
 rootvault --vault Main travel enter               # master password, then a NEW unlock secret
 rootvault travel return ~/Sync/vault              # back home: the store and the master password
 ```

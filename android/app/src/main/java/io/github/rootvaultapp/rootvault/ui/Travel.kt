@@ -38,18 +38,18 @@ fun TravelScreen(c: Controller) {
                 "Other vaults on this phone stay. To come back: Join your vault → Coming back from Travel Mode.",
             modifier = Modifier.padding(16.dp),
         )
-        Text("Before the trip", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 16.dp))
+        Text("Some ideas for before the trip, all optional", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 16.dp))
         travelChecklist().forEach { line ->
             Text("• $line", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
         }
         Text(
-            "If you copied a vault secret, it may still be on the clipboard. Clear it using your keyboard or system clipboard before you travel.",
+            "If you copied a vault secret, it may still be on the clipboard. You could clear it in your keyboard or the system clipboard.",
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
         )
         val savedWifi = c.wifi?.savedSsids.orEmpty()
         if (savedWifi.isNotEmpty()) {
             Text(
-                "Rootvault saved these Wi-Fi networks of $name in this phone's Wi-Fi settings, and they stay there: ${savedWifi.joinToString(", ")}. Remove them there if they should not be seen.",
+                "Rootvault saved these Wi-Fi networks of $name in this phone's Wi-Fi settings, and they stay there: ${savedWifi.joinToString(", ")}. You could remove them there if they should not be seen.",
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
             )
             TextButton(
@@ -58,7 +58,7 @@ fun TravelScreen(c: Controller) {
             ) { Text("Open the Wi-Fi settings") }
         }
         Text(
-            "The fingerprint unlock is turned off, and the unlock secret changes now: choose one you have never used for Rootvault.",
+            "The fingerprint unlock is turned off, and the unlock secret changes now. One you have never used for Rootvault protects best, because older copies of its data still open with the old one.",
             modifier = Modifier.padding(16.dp),
         )
         Field(master, { master = it }, "Master password of $name", secret = true)

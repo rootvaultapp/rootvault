@@ -142,11 +142,12 @@ impl Tui {
             Line::from("Its data, settings and store location are erased here; a hidden sign-in that only its master"),
             Line::from("password opens stays. Other vaults on this device stay. To come back: V, n, \"Return from Travel Mode\"."),
             Line::from(""),
-            Line::from("Before the trip:"),
+            Line::from("Some ideas for before the trip, all optional:"),
         ];
         intro.extend(rootvault_core::travel::CHECKLIST.iter().map(|l| Line::from(format!("  * {l}")).dim()));
         intro.push(Line::from(""));
-        intro.push(Line::from("The unlock secret changes now: choose one you have never used for Rootvault.".yellow()));
+        intro.push(Line::from("The unlock secret changes now. One you have never used for Rootvault protects best, because older".yellow()));
+        intro.push(Line::from("copies of its data still open with the old one.".yellow()));
         let mut d = Dialog::new(
             "Travel Mode",
             vec![

@@ -382,7 +382,7 @@ without pairing; a device that was removed from the vault meanwhile cannot retur
 
 #[derive(Subcommand)]
 enum TravelCmd {
-    /// What to take care of before a trip.
+    /// Ideas for before a trip.
     Checklist,
     /// Take the vault off this device (asks for its master password and a new unlock secret).
     Enter {
@@ -746,7 +746,7 @@ fn run(cli: Cli) -> Result<()> {
                 bail!("cancelled");
             }
             let pw = term::secret(Ask::Master, &format!("Master password of {:?}: ", v.name))?;
-            println!("Choose a NEW unlock secret for this device. Do not reuse the current one.");
+            println!("The unlock secret of this device changes now and has to differ from the current one.\nOne you have never used for Rootvault protects best, because older copies of its data still open with the old one.");
             let new = term::new_secret(Ask::NewUnlock, "New unlock secret: ")?;
             println!("Checking the master password and sealing the sign-in (this takes a few seconds)...");
             app.enter_travel(&v.local_id, pw.as_bytes(), new.as_bytes()).map_err(wrong_pw)?;
@@ -1201,7 +1201,7 @@ fn generate(g: GenCmd, vault: Option<&str>) -> Result<()> {
 }
 
 fn print_checklist() {
-    println!("Before a trip:");
+    println!("Some ideas for before a trip, all optional:");
     for line in rootvault_core::travel::CHECKLIST {
         println!("  * {line}");
     }

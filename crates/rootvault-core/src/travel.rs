@@ -101,14 +101,15 @@ pub fn empty() -> Vec<u8> {
     crypto::random::<SLOT_SIZE>().to_vec()
 }
 
-/// What to take care of before a trip (design.md §6 Pre-travel checklist).
+/// Ideas for before a trip (design.md §6 Pre-travel checklist). Travel Mode needs none of
+/// them, so they are worded as suggestions; the apps say that they are optional.
 pub const CHECKLIST: &[&str] = &[
-    "Sign out of sync clients and provider accounts that reach the main vault's store (Nextcloud client, Syncthing, Dropbox, a mounted share).",
-    "Remove app passwords, access keys and SSH keys for that store from this device.",
-    "Clear shell history and browser history that name the store's address.",
-    "Delete pairing files (rootvault-new-device.txt, rootvault-signin.txt) and exported files.",
-    "Backups of this device made before the trip still contain the main vault.",
-    "Remove other vaults that should not travel; the main vault's links bring them back later.",
+    "Logged-in sync clients and provider accounts can still reach the main vault's store (Nextcloud client, Syncthing, Dropbox, a mounted share). You could sign out of them.",
+    "App passwords, access keys and SSH keys for that store could come off this device too.",
+    "Shell history and browser history may name the store's address. You could clear them.",
+    "Pairing files (rootvault-new-device.txt, rootvault-signin.txt) and exported files may still be around. You could delete them.",
+    "Good to know: backups of this device made before the trip still contain the main vault.",
+    "Other vaults can stay at home as well: remove them here, and the main vault's links bring them back later.",
 ];
 
 #[cfg(test)]
