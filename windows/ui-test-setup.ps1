@@ -192,11 +192,107 @@ try {
     Press 'Go'
     [void](Wait-For { Find-Id 'SyncButton' } 'the new vault' 60)
     Check ((Test-Path (Join-Path $new 'chain')) -and (Find-Id 'DevicesItem') -and -not (Find-Id 'SetupItem')) 'the vault is created and opens'
+
+    Write-Host 'a paper backup'
+    [void](Wait-For { (Find-Id 'OfferButton') -and ((Get-Texts) -contains 'Print a paper backup?') } 'the offer' 10)
+    Save-Look 'offer-paper'
+    Press 'OfferButton'
+    [void](Test-Page 'Paper backup')
+    [void](Wait-For { (Find-Id 'CreatePaper').Current.IsEnabled } 'the form')
+    Save-Look 'paper-form'
+    Switch-Element (Find-Id 'PaperSplit')
+    [void](Wait-For { Find-Id 'PaperNeed' } 'the numbers' 5)
+    Save-Look 'paper-split'
+    Switch-Element (Find-Id 'PaperSplit')
+    Press 'CreatePaper'
+    Answer-Secrets 'Create' 'wrong' '?*'
+    Answer-Secrets 'Create' $password
+    $key = (Wait-For { Find-Id 'PaperKeyText' } 'the key' 60).Current.Name
+    Save-Look 'paper-made'
+    Go-To 'ItemsItem'
+    Answer 'Go back'
+    Check ([bool](Find-Id 'PaperKeyText')) 'leaving before it is printed or saved asks first'
+    Lock-App
+    Check (-not ((Get-Texts) -match [regex]::Escape($key))) 'a lock takes the key off the screen'
+    Open-Unlocked $password 'Home'
+    Check ([bool](Wait-For { (Find-Id 'Question') -and ((Get-Texts) -match [regex]::Escape($key)) } 'the reminder' 10)) 'and after unlocking the app reminds of it'
+    Save-Look 'paper-reminder'
+    Answer 'I wrote it down'
+    Go-To 'DevicesItem'
+    [void](Wait-Text 'Paper backup, made *')
+    Save-Look 'devices-paper'
+    Press 'MakePaper'
+    [void](Wait-For { (Find-Id 'CreatePaper').Current.IsEnabled } 'the form')
+    Fill 'PaperName' 'Safe'
+    Press 'CreatePaper'
+    Answer-Secrets 'Create' $password
+    $key = (Wait-For { Find-Id 'PaperKeyText' } 'the key' 60).Current.Name
+    $sheet = Join-Path $temp 'sheet.pdf'
+    Press 'SavePaper'
+    Answer-FileDialog $sheet
+    [void](Wait-Text 'Saved. Delete the file once it is printed.')
+    $code = [regex]::Matches([IO.File]::ReadAllText($sheet, [Text.Encoding]::GetEncoding(28591)), '(?:[A-Z0-9]{5} ){4}[A-Z0-9]{5}') | ForEach-Object Value
+    Check (@($code).Count -eq 6 -and -not [IO.File]::ReadAllText($sheet, [Text.Encoding]::GetEncoding(28591)).Contains($key)) 'the PDF has the code to type, and not the key'
+    Fill 'PaperKeyAgain' 'wrong'
+    Press 'CheckPaperKey'
+    [void](Wait-For { $r = Get-Name 'PaperKeyResult'; $r -and $r -ne 'Correct.' } 'the answer' 30)
+    Fill 'PaperKeyAgain' $key
+    Press 'CheckPaperKey'
+    Check ([bool](Wait-For { (Get-Name 'PaperKeyResult') -eq 'Correct.' } 'the answer' 30)) 'the key can be checked after writing it down'
+    Press 'PaperDone'
+    [void](Test-Page 'Devices')
+    Check (-not (Find-Id 'Question')) 'then nothing is left to ask'
     Lock-App
     Open-Unlocked $password 'Home'
     Start-Sleep -Seconds 2
     Check (-not ((Get-Texts) -match '^Protect Rootvault with')) 'its master password unlocks the app, and what was refused is not offered again'
     Check (Close-App) 'the app closes'
+
+    Write-Host 'back in with paper'
+    foreach ($how in 'the PDF', 'typing') {
+        Use-Home "paper-$($how.Split(' ')[-1])"
+        Start-App $App 'Way'
+        Skip-Tpm
+        Choose 'Restore from a paper backup'
+        Fill 'Master' $password; Fill 'MasterRepeat' $password
+        Save-Look 'paper-first-start'
+        Press 'Go'
+        [void](Test-Page 'Restore from a paper backup')
+        [void](Wait-For { Find-Id 'PaperCode' } 'the box for the code')
+        if ($how -eq 'the PDF') {
+            Save-Look 'paper-read'
+            Press 'OpenPaperPdf'
+            Answer-FileDialog $sheet
+        } else {
+            Fill 'PaperCode' ("$($code[0])".Replace($code[0][0], '#'))
+            Check (-not (Find-Id 'PaperContinue').Current.IsEnabled -and [bool](Wait-For { Get-Name 'PaperTypingHelp' } 'the note' 5)) 'a mistake in the code is said while typing'
+            Save-Look 'paper-typing'
+            Fill 'PaperCode' ($code -join "`r")
+            Press 'PaperContinue'
+        }
+        [void](Wait-For { Find-Id 'PaperKeyBox' } 'the box for the key')
+        Fill 'PaperKeyBox' $key; Fill 'PaperMaster' 'wrong'
+        Press 'PaperUnlock'
+        [void](Wait-For { (Find-Id 'PaperUnlock').Current.IsEnabled -and (Get-Texts) -match 'password|key.* wrong|wrong' } 'the refusal' 60)
+        Save-Look 'paper-unlock'
+        Fill 'PaperKeyBox' $key; Fill 'PaperMaster' $password
+        Press 'PaperUnlock'
+        # A folder is not on the sheet with its login, only as a hint.
+        $what = Wait-For { if (Find-Id 'PaperWhat') { 'found' } elseif (Find-Id 'PaperReach') { 'where' } } 'the vault' 60
+        if ($what -eq 'where') {
+            Save-Look 'paper-where'
+            Fill 'StoreFolder' $new
+            Press 'PaperReach'
+            [void](Wait-For { Find-Id 'PaperWhat' } 'the vault' 60)
+        }
+        Fill 'DeviceName' "Back with $how"; Fill 'PaperCurrent' $password
+        Save-Look 'paper-found'
+        Press 'PaperFinish'
+        [void](Wait-For { Find-Id 'SyncButton' } 'the vault' 90)
+        Go-To 'DevicesItem'
+        Check ([bool](Wait-For { Find-Name "Back with $how" } 'the device' 10)) "a new computer gets into the vault with the sheet ($how)"
+        Check (Close-App) 'the app closes'
+    }
 
     if ($Tpm) {
         Write-Host 'the TPM'
@@ -452,6 +548,41 @@ try {
     [void](Wait-Text 'The vault was removed from this computer.')
     Check (@(Get-Rows 'List').Count -eq 2 -and (Test-Path (Join-Path $temp 'third store\chain')) -and -not (Find-Id 'ItemsItem')) 'a removed vault is gone here, and its files stay'
     Check (Close-App) 'the app closes'
+
+    Write-Host 'Travel Mode'
+    Use-Home 'new'
+    Start-App
+    Open-Unlocked $password 'Home'
+    Go-To 'VaultItem'
+    Press 'Travel'
+    [void](Wait-For { Find-Id 'Secret1' } 'the question')
+    Check ([bool]((Get-Texts) -like '*Windows may remember the folders*') -and [bool]((Get-Texts) -like "*$new*stays there*")) 'the list for the trip names what Windows remembers and the folder on this computer'
+    Save-Look 'travel'
+    Answer-Secrets 'Take it off this computer' $password, 'a secret for the trip, long', 'a secret for the trip, long'
+    [void](Wait-For { @(Get-Rows 'List').Count -eq 0 -and (Find-Id 'AddButton') } 'the empty list' 60)
+    Save-Look 'travel-gone'
+    $traces = @(Get-ChildItem -Recurse -File $env:ROOTVAULT_HOME | Where-Object { $t = [IO.File]::ReadAllText($_.FullName); $t.Contains('Home') -or $t.Contains('new store') })
+    Check ($traces.Count -eq 0) "no file of Rootvault names the vault or its folder ($($traces.Name -join ', '))"
+    Lock-App
+    Enter-Password $password
+    [void](Wait-For { (Find-Id 'UnlockButton').Current.IsEnabled -and ((Get-Texts) -match '^Wrong') } 'the refusal')
+    Enter-Password 'a secret for the trip, long'
+    [void](Wait-For { Find-Id 'AddButton' } 'the list')
+    Check (@(Get-Rows 'List').Count -eq 0 -and -not (Find-Id 'ItemsItem') -and -not ((Get-Texts) -match 'Home|Travel')) 'the new secret opens Rootvault, and nothing in it tells of a trip'
+    Press 'AddButton'
+    [void](Test-Page 'Add a vault')
+    Choose 'Return from Travel Mode'
+    Fill 'StoreFolder' $new; Fill 'Master' 'wrong'
+    Press 'Go'
+    [void](Wait-For { (Find-Id 'Go').Current.IsEnabled -and (Find-Id 'Message') } 'the refusal' 60)
+    Save-Look 'travel-return'
+    Check (-not (Find-Id 'SyncButton')) 'another password brings nothing back'
+    Fill 'Master' $password
+    Press 'Go'
+    [void](Wait-For { Find-Id 'SyncButton' } 'the vault' 60)
+    Check $true 'its master password brings the vault back'
+    Check (Close-App) 'the app closes'
+    Use-Home 'home'
 
     Write-Host 'WebDAV'
     $start = New-Object Diagnostics.ProcessStartInfo $bridgeCheck, "serve `"$(Join-Path $temp 'cloud')`""

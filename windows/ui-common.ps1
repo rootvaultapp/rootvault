@@ -46,6 +46,30 @@ public static IntPtr FileNameBox(IntPtr dialog) {
 [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")] static extern IntPtr ReadInto(IntPtr window, uint message, IntPtr size, System.Text.StringBuilder text);
 public static string TextOf(IntPtr box) { System.Text.StringBuilder text = new System.Text.StringBuilder(1024); ReadInto(box, 0xD, (IntPtr)1024, text); return text.ToString(); }
 [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size; public uint Time; }
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterWindowMessageW(string name);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string type, string title);
+// The hidden window that owns the app's icon in the taskbar.
+public static IntPtr TrayWindow(uint process) {
+    for (IntPtr w = FindWindowExW(IntPtr.Zero, IntPtr.Zero, "Static", "Rootvault"); w != IntPtr.Zero; w = FindWindowExW(IntPtr.Zero, w, "Static", "Rootvault")) {
+        uint owner; GetWindowThreadProcessId(w, out owner); if (owner == process) return w;
+    }
+    return IntPtr.Zero;
+}
+public static bool HasMenu(uint process) {
+    for (IntPtr w = FindWindowExW(IntPtr.Zero, IntPtr.Zero, "#32768", null); w != IntPtr.Zero; w = FindWindowExW(IntPtr.Zero, w, "#32768", null)) {
+        uint owner; GetWindowThreadProcessId(w, out owner); if (owner == process && IsWindowVisible(w)) return true;
+    }
+    return false;
+}
+[StructLayout(LayoutKind.Sequential)] struct IconId { public int Size; public IntPtr Window; public uint Id; public Guid Item; }
+[DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref IconId id, out Rect where);
+public static bool HasTrayIcon(uint process) {
+    IconId id = new IconId(); id.Window = TrayWindow(process); id.Id = 1;
+    if (id.Window == IntPtr.Zero) return false;
+    id.Size = System.Runtime.InteropServices.Marshal.SizeOf(id);
+    Rect r; return Shell_NotifyIconGetRect(ref id, out r) == 0;
+}
 [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
 public static uint InputTime() { LastInput i = new LastInput(); i.Size = 8; GetLastInputInfo(ref i); return i.Time; }
 public struct Rect { public int Left, Top, Right, Bottom; }

@@ -87,8 +87,31 @@ function Save-Pages([string]$Look) {
     Press-Name 'Edit the tag Work'; [void](Wait-For { Find-Id 'TagNameBox' } 'the form of the tag')
     Save-Shot "tag-$Look"
     Answer 'Cancel'
+    Go-To 'WatchtowerItem'; [void](Wait-For { (Get-Name 'WatchtowerSummary') -like '*checked on*' } 'the findings')
+    Save-Shot "watchtower-$Look"
+    Press 'CheckBreaches'; [void](Wait-For { Find-Id 'Question' } 'the question')
+    Save-Shot "breaches-$Look"
+    Answer 'Cancel'
+    Go-To 'TypesItem'; [void](Wait-For { Find-Id 'NewType' } 'the item types')
+    Save-Shot "item-types-$Look"
+    Press 'NewType'; [void](Wait-For { Find-Id 'TypeName' } 'the form of the type')
+    Save-Shot "type-form-$Look"
+    Press 'CancelType'
+    Go-To 'DevicesItem'; Press 'MakePaper'; [void](Wait-For { $n = Find-Id 'PaperName'; $n -and (Get-Value $n) } 'the form of the paper backup')
+    Save-Shot "paper-$Look"
+    (Find-Id 'CreatePaper').GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()
+    Save-Shot "paper-end-$Look"
+    Press 'CancelPaper'
+    Go-To 'VaultItem'
+    (Wait-For { Find-Id 'Travel' } 'Travel Mode').GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()
+    Save-Shot "vault-end-$Look"
+    Press 'Travel'; [void](Wait-For { Find-Id 'Secret1' } 'the question')
+    Save-Shot "travel-$Look"
+    Answer 'Cancel'
     Go-To 'SettingsItem'; [void](Wait-For { Find-Id 'Idle' } 'the settings')
     Save-Shot "settings-$Look"
+    (Find-Id 'Tray').GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()
+    Save-Shot "settings-tray-$Look"
     (Find-Id 'OtherBrowsers').GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     (Wait-For { Find-Id 'BrowserKey' } 'the box for the key' 5).SetFocus()
     Save-Shot "browsers-$Look"
@@ -118,6 +141,21 @@ function Save-Offers([string]$Look) {
         Open-Vault
     }
 }
+
+# What the taskbar sends when somebody uses the icon: NIN_SELECT for a click, WM_CONTEXTMENU for
+# the menu. The letter picks an entry of the menu.
+function Use-TrayIcon([string]$Letter) {
+    $owner = [Test.Win]::TrayWindow($process.Id)
+    $message = [Test.Win]::RegisterWindowMessageW('RootvaultTrayIcon')
+    if (-not $Letter) { [void][Test.Win]::PostMessageW($owner, $message, [IntPtr]::Zero, [IntPtr]0x400); return }
+    [void][Test.Win]::PostMessageW($owner, $message, [IntPtr]((300 -shl 16) + 300), [IntPtr]0x7B)
+    [void](Wait-For { [Test.Win]::HasMenu($process.Id) } 'the menu of the icon' 5)
+    Start-Sleep -Milliseconds 300
+    [void][Test.Win]::PostMessageW($owner, 0x102, [IntPtr][int][char]$Letter, [IntPtr]::Zero) # WM_CHAR
+    [void](Wait-For { $process.HasExited -or -not [Test.Win]::HasMenu($process.Id) } 'the end of the menu' 5)
+}
+function Close-Window { $script:root.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close() }
+function Wait-Window([bool]$Visible) { [bool](Wait-For { [Test.Win]::IsWindowVisible($window) -eq $Visible } "the window (visible: $Visible)" 5) }
 
 $bridgeCheck = Join-Path $PSScriptRoot 'out\bridge-check\bridge-check.exe'
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('rootvault-ui-test-' + [Guid]::NewGuid().ToString('N'))
@@ -149,7 +187,7 @@ try {
     & $bridgeCheck demo $temp $password | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'could not make the test vault' }
     $testHome = Join-Path $temp 'home'
-    [IO.File]::WriteAllText((Join-Path $testHome 'gui.json'), ('{"clipboard_seconds": 3, "tray": true, "browser_extension": ' + (-not $hostInUse).ToString().ToLowerInvariant() + ', "width": 900, "height": 640}'))
+    [IO.File]::WriteAllText((Join-Path $testHome 'gui.json'), ('{"clipboard_seconds": 3, "browser_extension": ' + (-not $hostInUse).ToString().ToLowerInvariant() + ', "width": 900, "height": 640}'))
     $store = Join-Path $temp 'store-Personal'
     $env:ROOTVAULT_HOME = $testHome
 
@@ -461,7 +499,7 @@ try {
     Go-To 'SettingsItem'
     Answer 'Cancel'
     Check ([bool](Find-Id 'ItemName') -and -not (Find-Id 'Idle')) 'so does another page'
-    $script:root.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+    Close-Window
     Answer 'Cancel'
     Check (-not $process.HasExited -and [bool](Find-Id 'ItemName')) 'and closing the window'
     Go-To 'GeneratorItem'
@@ -593,6 +631,56 @@ try {
     Go-To 'ItemsItem'
     [void](Wait-For { @(Get-Rows 'Items').Count -gt 5 } 'all items' 5)
 
+    Write-Host 'watchtower and web addresses'
+    Open-Item 'Router'
+    Check ([bool](Find-Name 'Open Website')) 'a web address has a button that opens it'
+    Go-To 'WatchtowerItem'
+    [void](Wait-For { (Get-Name 'WatchtowerSummary') -like '*checked on this computer.*' } 'the findings' 15)
+    $finding = Wait-For { $script:root.FindAll($scope, (New-Object System.Windows.Automation.PropertyCondition($automation::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))) | Where-Object { $_.Current.Name -like 'Router*' } | Select-Object -First 1 } 'the weak password'
+    Check $true 'Watchtower names the weak password of the router'
+    Save-Shot 'watchtower-light'
+    Press 'CheckBreaches'
+    [void](Wait-For { Find-Id 'Question' } 'the question' 5)
+    Check ([bool]((Get-Texts) -like '*Have I Been Pwned about*first 5 characters*')) 'the check for data breaches says what it sends, and asks first'
+    # Never confirmed here: the test asks no server.
+    Answer 'Cancel'
+    Check ((Get-Name 'BreachState') -like 'Online, with*' -and (Find-Id 'CheckBreaches').Current.IsEnabled) 'without a yes nothing is asked'
+    Invoke-Element $finding
+    Check ([bool](Wait-For { (Get-Name 'ItemTitle') -eq 'Router' } 'the item' 5)) 'a finding leads to its item'
+
+    Write-Host 'item types'
+    Go-To 'TypesItem'
+    Press 'NewType'
+    Press 'SaveType'
+    Check ([bool](Wait-For { (Get-Texts) -contains 'Enter a name for the item type.' } 'the message' 5)) 'an item type needs a name'
+    Set-Text (Find-Id 'TypeName') 'Door <b>code</b>'
+    Set-Text (Find-Id 'TypeFieldName') 'Code'
+    Select-Choice 'TypeFieldKind' 'Secret'
+    Go-To 'ItemsItem'
+    Answer 'Cancel'
+    Check ((Get-Value (Find-Id 'TypeName')) -eq 'Door <b>code</b>') 'leaving the form asks first'
+    Press 'AddTypeField'
+    $boxes = $script:root.FindAll($scope, (New-Object System.Windows.Automation.PropertyCondition($automation::AutomationIdProperty, 'TypeFieldName')))
+    Set-Text $boxes[1] 'Building'
+    Save-Shot 'type-form-light'
+    Press-Name 'Move up: Building'
+    Press 'SaveType'
+    [void](Wait-For { Find-Name 'Edit the item type Door <b>code</b>' } 'the new type' 10)
+    Check ([bool](Find-Name 'Building, Code')) 'an item type gets its fields in the order of the form'
+    Save-Shot 'item-types-light'
+    Go-To 'ItemsItem'
+    Press 'NewButton'
+    Press-Name 'Door <b>code</b>'
+    [void](Wait-For { Find-Id 'ItemName' } 'the form' 5)
+    Check ([bool](Find-Box 'Building') -and [bool](Find-Name 'Code')) 'and is there for new items'
+    Press 'CancelButton'
+    Go-To 'TypesItem'
+    Press-Name 'Delete the item type Door <b>code</b>'
+    Answer 'Delete'
+    Check ([bool](Wait-For { -not (Find-Name 'Edit the item type Door <b>code</b>') } 'the end of the type' 10)) 'deleting it asks first'
+    Go-To 'ItemsItem'
+    Wait-Synced 'the sync'
+
     Write-Host 'ssh keys'
     Press 'NewButton'
     Press-Name 'SSH Key'
@@ -692,7 +780,7 @@ try {
     $toggle.Toggle()
     Check ([bool](Wait-For { -not (Get-Settings).lock_on_screen_lock } 'the file' 5)) 'the lock with Windows can be switched off'
     $saved = Get-Settings
-    Check ($saved.tray -and $saved.width -eq 900) 'settings this app does not know yet stay in the file'
+    Check ($saved.clipboard_seconds -eq 7 -and $saved.width -eq 900) 'and the rest of the file stays'
     Save-Shot 'settings-light'
     if ($hostInUse) {
         Write-Host '  SKIP the browser extension is in use here; its registration stays'
@@ -818,6 +906,47 @@ try {
     Check (Close-App) 'closing the window ends the app'
     if ($copied) { Check ([Test.Win]::CountClipboardFormats() -eq 0) 'and clears the copied password' }
     Check ((Get-Settings).width -eq 860 -and (Get-Settings).height -eq 600) 'the size before maximizing is saved'
+
+    Write-Host 'icon in the taskbar'
+    Start-App
+    Check (-not [Test.Win]::HasTrayIcon($process.Id)) 'without the setting there is no icon'
+    Open-Vault
+    Go-To 'SettingsItem'
+    Switch-Element (Wait-For { Find-Id 'Tray' } 'the switch' 5)
+    Check ([bool](Wait-For { (Get-Settings).tray -and [Test.Win]::HasTrayIcon($process.Id) } 'the icon' 10)) 'switched on, Windows shows it'
+    Go-To 'ItemsItem'
+    [void](Wait-For { @(Get-Rows 'Items').Count -gt 5 } 'the items' 5)
+    Close-Window
+    Check ((Wait-Window $false) -and -not $process.HasExited) 'closing the window hides it, and the app goes on'
+    Start-Sleep -Seconds 2
+    Check ((Measure-Copies 'forum password 17') -eq 0) 'without the passwords of the vault in memory'
+    Use-TrayIcon
+    Check ((Wait-Window $true) -and (Wait-For { Test-Locked } 'the unlock screen' 5) -and -not ((Get-Texts) -match 'forum|Personal')) 'a click on the icon shows it again, locked'
+    Open-Vault
+    Use-TrayIcon 'l'
+    Check ([bool](Wait-For { Test-Locked } 'the lock' 5)) 'Lock in its menu locks'
+    Open-Vault
+    Send-Keys '^n'
+    Set-Text (Wait-For { Find-Id 'ItemName' } 'the form' 5) 'never saved'
+    Close-Window
+    Answer 'Cancel'
+    Check ([Test.Win]::IsWindowVisible($window) -and [bool](Find-Id 'ItemName')) 'a form with changes asks first'
+    Close-Window
+    Answer "Don't save"
+    [void](Wait-Window $false)
+    $second = Start-Process $App -PassThru
+    [void]$second.Handle
+    Check ($second.WaitForExit(10000) -and (Wait-Window $true) -and (Test-Locked)) 'starting the app again shows the hidden window too'
+    Close-Window
+    [void](Wait-Window $false)
+    Use-TrayIcon 'q'
+    Check ($process.WaitForExit(10000) -and $process.ExitCode -eq 0) 'Quit in the menu ends the app'
+    Start-App
+    Check ([Test.Win]::HasTrayIcon($process.Id)) 'after the next start the icon is there'
+    Go-To 'SettingsItem'
+    Switch-Element (Wait-For { Find-Id 'Tray' } 'the switch' 5)
+    Check ([bool](Wait-For { -not (Get-Settings).tray -and -not [Test.Win]::HasTrayIcon($process.Id) } 'the end of the icon' 5)) 'switched off, it goes'
+    Check (Close-App) 'and closing the window ends the app again'
 
     if ($Looks) {
         $light = (Get-ItemProperty $theme).AppsUseLightTheme
