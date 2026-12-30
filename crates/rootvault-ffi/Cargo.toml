@@ -16,6 +16,8 @@ required-features = ["bindgen"]
 
 [features]
 bindgen = ["uniffi/cli"]
+# See rootvault-core. Never for a release.
+update-test = ["rootvault-core/update-test"]
 
 [dependencies]
 rootvault-core = { version = "0.1.0", path = "../rootvault-core" }

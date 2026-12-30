@@ -33,6 +33,8 @@ mod scan;
 #[cfg(windows)]
 mod setup;
 mod tls;
+#[cfg(windows)]
+mod update;
 mod wifi;
 #[cfg(windows)]
 mod wlan;
