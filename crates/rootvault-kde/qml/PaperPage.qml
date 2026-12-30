@@ -18,6 +18,8 @@ ReadablePage {
     // Printed or saved.
     property bool out: false
     property bool keyChecked: false
+    // Typing the key from the paper; the key is hidden meanwhile.
+    property bool checking: false
     readonly property bool hasKey: made !== null && made.key !== ""
 
     function win() { return applicationWindow() }
@@ -290,13 +292,14 @@ ReadablePage {
             visible: page.hasKey
             contentItem: QQC2.Label {
                 id: keyLabel
-                text: page.made ? page.made.key : ""
+                text: page.checking ? "Hidden while you check it" : page.made ? page.made.key : ""
+                opacity: page.checking ? 0.7 : 1
                 textFormat: Text.PlainText
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
-                font.family: "monospace"
-                font.bold: true
-                font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.5
+                font.family: page.checking ? Kirigami.Theme.defaultFont.family : "monospace"
+                font.bold: !page.checking
+                font.pointSize: Kirigami.Theme.defaultFont.pointSize * (page.checking ? 1 : 1.5)
             }
         }
         Repeater {
@@ -306,14 +309,26 @@ ReadablePage {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
-                text: "• " + modelData
+                text: "• " + page.win().datesIn(modelData)
             }
         }
         Kirigami.FormLayout {
             Layout.fillWidth: true
             visible: page.hasKey
+            // With the key in view, typing it would only copy it from the screen.
+            QQC2.Button {
+                id: beginCheck
+                Kirigami.FormData.label: "Check what you wrote (optional):"
+                visible: !page.checking
+                text: "Check what I wrote…"
+                onClicked: {
+                    page.checking = true
+                    checkField.forceActiveFocus()
+                }
+            }
             RowLayout {
                 Kirigami.FormData.label: "Check what you wrote (optional):"
+                visible: page.checking
                 QQC2.TextField {
                     id: checkField
                     Layout.minimumWidth: Kirigami.Units.gridUnit * 16
@@ -329,6 +344,14 @@ ReadablePage {
                         page.keyChecked = r.ok
                         checkResult.type = r.ok ? Kirigami.MessageType.Positive : Kirigami.MessageType.Error
                         checkResult.text = r.text
+                    }
+                }
+                QQC2.Button {
+                    text: "Show the key again"
+                    onClicked: {
+                        checkField.text = ""
+                        page.checking = false
+                        beginCheck.forceActiveFocus()
                     }
                 }
             }

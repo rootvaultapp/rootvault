@@ -181,7 +181,8 @@ impl Tui {
         }
         if let Some(k) = f.backup.key() {
             lines.push(Line::from("Key of this backup, shown only now:"));
-            lines.push(Line::from(format!("    {k}")).bold());
+            // With the key in view, typing it would only copy it from the screen.
+            lines.push(if f.typed.is_empty() { Line::from(format!("    {k}")).bold() } else { Line::from("    hidden while you check it (empty the line to see it)").dim() });
             lines.push(Line::from(""));
         }
         for (n, step) in f.backup.next_steps().into_iter().enumerate() {

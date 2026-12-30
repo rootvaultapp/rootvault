@@ -48,6 +48,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.rootvaultapp.rootvault.Controller
+import io.github.rootvaultapp.rootvault.DateStyle
 import io.github.rootvaultapp.rootvault.Screen
 import io.github.rootvaultapp.rootvault.core.MasterCheck
 import io.github.rootvaultapp.rootvault.core.PaperForm
@@ -168,6 +169,8 @@ private fun PaperDoneScreen(c: Controller, activity: Activity, sheet: Controller
     val scope = rememberCoroutineScope()
     var typed by remember { mutableStateOf("") }
     var wrong by remember { mutableStateOf<String?>(null) }
+    // Typing the key from the paper; the key is hidden meanwhile.
+    var checking by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     // The user copies the key by hand: the screen must not go dark (and lock) meanwhile.
     DisposableEffect(view) {
@@ -223,7 +226,9 @@ private fun PaperDoneScreen(c: Controller, activity: Activity, sheet: Controller
         made.key?.let { key ->
             Heading("2. Write down this key. It is shown only now.")
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text(
+                if (checking) {
+                    Text("Hidden while you check it", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(16.dp))
+                } else Text(
                     // Whole groups of four per line, however narrow the screen.
                     key.split('-').chunked(3).joinToString("-\n") { it.joinToString("-") },
                     fontFamily = FontFamily.Monospace,
@@ -234,18 +239,25 @@ private fun PaperDoneScreen(c: Controller, activity: Activity, sheet: Controller
                 )
             }
         }
-        made.steps.forEach { Note("• $it") }
-        if (made.key != null) {
+        val dates = remember { DateStyle.ofRegion() }
+        made.steps.forEach { Note("• ${dates.inText(it)}") }
+        // With the key in view, typing it would only copy it from the screen.
+        if (made.key != null && !checking) {
+            OutlinedButton(onClick = { checking = true }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Check what I wrote… (optional)") }
+        }
+        if (made.key != null && checking) {
             Field(
-                typed, { typed = it; wrong = null }, "Check what you wrote (optional)", keyboard = KeyboardType.Password,
-                supporting = if (sheet.keyChecked) "Correct." else wrong ?: "Type the key from the paper",
+                typed, { typed = it; wrong = null }, "Type the key from the paper", keyboard = KeyboardType.Password,
+                supporting = if (sheet.keyChecked) "Correct." else wrong,
                 warn = wrong != null && !sheet.keyChecked,
             )
-            OutlinedButton(
-                enabled = typed.isNotBlank() && !sheet.keyChecked,
-                onClick = { scope.launch { wrong = c.checkPaperKey(typed) } },
-                modifier = Modifier.padding(horizontal = 16.dp),
-            ) { Text("Check") }
+            FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    enabled = typed.isNotBlank() && !sheet.keyChecked,
+                    onClick = { scope.launch { wrong = c.checkPaperKey(typed) } },
+                ) { Text("Check") }
+                TextButton(onClick = { checking = false; typed = ""; wrong = null }) { Text("Show the key again") }
+            }
         }
         Wide(c.busy ?: "Done", c.busy == null) { leave() }
     }

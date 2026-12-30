@@ -291,8 +291,8 @@ fn show_finished(ui: &Rc<Ui>, d: &adw::Dialog, holder: &adw::Bin, backup: PaperB
         });
     }
     let mut step = 1;
-    if let Some(k) = f.backup.key() {
-        let shown = widgets::label(k, &["title-2", "secret-value"]);
+    let shown = widgets::label(f.backup.key().unwrap_or_default(), &["title-2", "secret-value"]);
+    if f.backup.key().is_some() {
         shown.set_xalign(0.5);
         shown.set_justify(gtk::Justification::Center);
         shown.set_margin_top(12);
@@ -308,18 +308,49 @@ fn show_finished(ui: &Rc<Ui>, d: &adw::Dialog, holder: &adw::Bin, backup: PaperB
     }
     let rest = gtk::Box::new(gtk::Orientation::Vertical, 6);
     for s in f.backup.next_steps() {
-        rest.append(&widgets::label(&format!("• {s}"), &[]));
+        rest.append(&widgets::label(&format!("• {}", widgets::dates().in_text(&s)), &[]));
     }
     page.add(&wrap(&[rest.upcast_ref()]));
     if f.backup.key().is_some() {
         let g = adw::PreferencesGroup::builder().title("Check what you wrote (optional)").build();
-        let entry = adw::EntryRow::builder().title("Type the key from the paper").show_apply_button(true).build();
+        let begin = gtk::Button::builder().label("Check what I wrote…").halign(gtk::Align::Start).build();
+        g.add(&begin);
+        let entry = adw::EntryRow::builder().title("Type the key from the paper").show_apply_button(true).visible(false).build();
         g.add(&entry);
         let result = widgets::label("", &[]);
         result.set_margin_top(6);
         result.set_visible(false);
         g.add(&result);
+        let again = gtk::Button::builder().label("Show the key again").halign(gtk::Align::Start).margin_top(6).visible(false).build();
+        g.add(&again);
         page.add(&g);
+        // With the key in view, typing it would only copy it from the screen.
+        {
+            let (shown, entry, again) = (shown.downgrade(), entry.downgrade(), again.downgrade());
+            begin.connect_clicked(move |b| {
+                let (Some(shown), Some(entry), Some(again)) = (shown.upgrade(), entry.upgrade(), again.upgrade()) else { return };
+                shown.set_label("Hidden while you check it");
+                shown.set_css_classes(&["dim-label"]);
+                b.set_visible(false);
+                entry.set_visible(true);
+                again.set_visible(true);
+                entry.grab_focus();
+            });
+        }
+        {
+            let (shown, entry, begin, result, f) = (shown.downgrade(), entry.downgrade(), begin.downgrade(), result.downgrade(), f.clone());
+            again.connect_clicked(move |b| {
+                let (Some(shown), Some(entry), Some(begin), Some(result)) = (shown.upgrade(), entry.upgrade(), begin.upgrade(), result.upgrade()) else { return };
+                shown.set_label(f.backup.key().unwrap_or_default());
+                shown.set_css_classes(&["title-2", "secret-value"]);
+                entry.set_text("");
+                entry.set_visible(false);
+                result.set_visible(false);
+                b.set_visible(false);
+                begin.set_visible(true);
+                begin.grab_focus();
+            });
+        }
         let (f, ui) = (f.clone(), Rc::downgrade(ui));
         entry.connect_apply(move |e| {
             let r = f.backup.check_key(&e.text());
