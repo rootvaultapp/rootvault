@@ -95,7 +95,7 @@ With the window, measured on the same day: 42 MiB after the start, 57 MiB unlock
 * `-Looks` also tries dark, high contrast and 150 % text. It changes these settings of Windows for a moment and puts them back.
 * With `-CrashTest`, `build.ps1` also makes an app that crashes on purpose, in `windows\out\crash-test`. The test then crashes it 12 seconds after its start and looks for traces in the event log and in the user's folder for dumps. In the seconds before that a dump is possible, see "Crash reports" below.
 
-**Written, but not run yet (2026-12-30):** the parts of both scripts for Watchtower, web addresses, item types, paper backups, Travel Mode and the icon in the taskbar. `bridge-check` covers what these pages do in the core, and the printing; nobody has seen the pages on a screen so far.
+**Not tested (2026-12-30):** a paper backup on a real printer, and reading its QR code from that paper; the check for data breaches against the real service; opening a web address in a browser.
 
 It leaves out `--uninstall` when the app is already in use in your account, and it does not start while the browser extension is registered for you.
 
