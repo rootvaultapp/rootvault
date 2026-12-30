@@ -54,8 +54,10 @@ internal sealed partial class PaperPage : Sheet
         var note = new InfoBar { Name = "PaperStoreNote", IsClosable = false, Severity = InfoBarSeverity.Warning };
         var buttons = Ui.Row(create, Ui.Button("CancelPaper", "Cancel", () => done(null)));
         buttons.Margin = new Thickness(0, 12, 0, 0);
+        var intro = Ui.Text("A printed sheet with a QR code that can add a new device when all others are lost. It holds no entries, only the way to them.");
+        intro.Margin = new Thickness(0, 8, 0, 0);
         Body.Children.Add(Ui.Column(12,
-            Ui.Text("A printed sheet with a QR code that can add a new device when all others are lost. It holds no entries, only the way to them."),
+            intro,
             Ui.Card("Protect with the current master password", "Restoring asks for the master password as it is today, also after you change it.", protect),
             Ui.Card(key),
             Ui.Card(Ui.Column(12, Ui.Column(2, Ui.Text("Split over several sheets"), Ui.Note("Only several sheets together restore the vault.")), numbers), split),

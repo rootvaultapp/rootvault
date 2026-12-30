@@ -204,11 +204,14 @@ internal sealed class Dialogs(Func<XamlRoot?> root, Action locked)
     {
         var body = new StackPanel { Spacing = 12, MinWidth = 320 };
         if (text.Length > 0) body.Children.Add(Ui.Text(text));
+        var scroll = new ScrollViewer { Content = body };
+        // A text that does not fit has to be reachable with the keyboard, also without a box in it.
+        scroll.Loaded += (_, _) => scroll.IsTabStop = scroll.ScrollableHeight > 0;
         var dialog = new ContentDialog
         {
             Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
             Title = title,
-            Content = new ScrollViewer { Content = body },
+            Content = scroll,
             PrimaryButtonText = yes,
             CloseButtonText = "Cancel",
         };

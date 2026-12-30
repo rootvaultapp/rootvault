@@ -261,8 +261,10 @@ internal sealed partial class VaultSettingsPage : Sheet
             "Windows may remember the folders and files that were picked in its dialogs, also the vault's folder and exported files. Clear the recent files in the options of File Explorer."];
         // The files of the vault are not Rootvault's own data.
         if (Path.IsPathFullyQualified(location)) before.Add($"This vault is stored in a folder of this computer, {location}, and stays there. Take the folder off this computer too, and keep a copy of it elsewhere: you need it to come back.");
-        var text = $"Travel Mode takes “{sync.View.Name}” off this computer until you return. Its data, settings and storage location are erased here; a hidden sign-in that only its master password opens stays. Other vaults stay. To come back: Add a vault → Return from Travel Mode.\n\nBefore the trip:\n{string.Join('\n', before.Select(line => $"• {line}"))}\n\nThe unlock secret of this computer changes now: choose one you have never used for Rootvault.";
-        var done = await Dialogs.AskSecrets("Travel Mode", text, ["Master password", "New unlock secret", "Repeat the new unlock secret"], "Take it off this computer",
+        var text = $"Travel Mode takes “{sync.View.Name}” off this computer until you return. Its data, settings and storage location are erased here; a hidden sign-in that only its master password opens stays. Other vaults stay. To come back: Add a vault → Return from Travel Mode.\n\nBefore the trip:\n{string.Join('\n', before.Select(line => $"• {line}"))}";
+        // A step of its own: with the boxes below it, the dialog would open scrolled down to them, past the list.
+        if (await Dialogs.Ask("Travel Mode", text, "Continue") != true || Gone) return;
+        var done = await Dialogs.AskSecrets($"Take “{sync.View.Name}” off this computer?", "The unlock secret of this computer changes now: choose one you have never used for Rootvault.", ["Master password", "New unlock secret", "Repeat the new unlock secret"], "Take it off this computer",
             values => Attempt(engine => engine.EnterTravel(values[0], values[1], values[2])), rated: 1, target: bound ? "" : Passwords.HomeCopy);
         if (done) travelled();
     }
