@@ -582,14 +582,7 @@ internal sealed partial class ItemEditor : UserControl
 
     private void Fail(string text) => Show(InfoBarSeverity.Error, text);
 
-    private void Show(InfoBarSeverity severity, string text)
-    {
-        // Closed first: screen readers read a message when it opens.
-        Message.IsOpen = false;
-        Message.Severity = severity;
-        Message.Message = text;
-        Message.IsOpen = true;
-    }
+    private void Show(InfoBarSeverity severity, string text) => Message.Say(severity, text);
 
     private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 }

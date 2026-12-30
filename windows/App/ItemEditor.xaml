@@ -13,6 +13,7 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <StackPanel MaxWidth="720" Padding="24,16,24,8" Spacing="8" HorizontalAlignment="Stretch">
                 <Grid ColumnSpacing="8">
@@ -30,7 +31,6 @@
                     <Button x:Name="CancelButton" Grid.Column="1" Content="Cancel" ToolTipService.ToolTip="Esc" Click="OnCancel" />
                     <Button x:Name="SaveButton" Grid.Column="2" Content="Save" ToolTipService.ToolTip="Ctrl+S" Style="{StaticResource AccentButtonStyle}" Click="OnSave" />
                 </Grid>
-                <InfoBar x:Name="Message" />
             </StackPanel>
             <ScrollViewer x:Name="Scroller" Grid.Row="1" AutomationProperties.Name="Item form">
                 <Grid>
@@ -91,6 +91,7 @@
                     </StackPanel>
                 </Grid>
             </ScrollViewer>
+            <local:NoticeBar x:Name="Message" Grid.Row="2" MaxWidth="672" Margin="24,0,24,16" />
         </Grid>
         <!-- The generator, over the form, while a field needs a value. -->
         <ContentControl x:Name="Generator" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsTabStop="False" />

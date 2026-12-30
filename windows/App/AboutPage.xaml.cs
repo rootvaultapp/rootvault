@@ -27,8 +27,7 @@ internal sealed partial class AboutPage : UserControl
         }
         catch (Win32Exception x)
         {
-            Message.Message = $"{file} could not be opened: {x.Message}";
-            Message.IsOpen = true;
+            Message.Say(InfoBarSeverity.Error, $"{file} could not be opened: {x.Message}");
         }
     }
 }

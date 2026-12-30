@@ -148,7 +148,7 @@ internal sealed partial class VaultSettingsPage : Sheet
             if (Gone) return;
             busy = false;
             form.Forget();
-            Tell(message);
+            Tell(message, stays: true); // The other devices have to follow.
             await Load();
             sync.Start();
         }
@@ -337,7 +337,7 @@ internal sealed partial class VaultSettingsPage : Sheet
             End();
         }
         if (Gone || result == null) return;
-        Tell(needed.Item1 ? result : $"{result} If the file is not encrypted, delete it now if you no longer need it.");
+        Tell(needed.Item1 ? result : $"{result} If the file is not encrypted, delete it now if you no longer need it.", stays: !needed.Item1);
         if (await Try(engine => engine.LocalView()) is { } view) sync.Update(view);
         sync.Start();
     }
@@ -371,7 +371,7 @@ internal sealed partial class VaultSettingsPage : Sheet
         if (report.DroppedFields > 0) text += $"\n{report.DroppedFields} value(s) do not fit into CSV and were left out. Use Rootvault JSON or the encrypted file to keep everything.";
         if (report.FormulaCells > 0) text += $"\n{report.FormulaCells} value(s) start with = + - or @. A spreadsheet may run them as formulas: import the file with all columns as text.";
         if (!sealing) text += "\nThis file is NOT encrypted. Delete it when you no longer need it.";
-        Tell(text, sealing ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
+        Tell(text, sealing && report.DroppedFields == 0 && report.FormulaCells == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
     }
 
     private async void Remove()

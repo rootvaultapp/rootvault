@@ -6,8 +6,8 @@
     <Grid MaxWidth="560" Padding="24" RowSpacing="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <Grid>
             <Grid.ColumnDefinitions>
@@ -17,10 +17,9 @@
             <TextBlock Text="Vaults" Style="{ThemeResource SubtitleTextBlockStyle}" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level1" />
             <Button x:Name="AddButton" Grid.Column="1" Content="Add a vault…" Click="OnAdd" />
         </Grid>
-        <InfoBar x:Name="Message" Grid.Row="1" />
         <ListView
             x:Name="List"
-            Grid.Row="2"
+            Grid.Row="1"
             SelectionMode="None"
             IsItemClickEnabled="True"
             ItemClick="OnOpen"
@@ -50,5 +49,7 @@
                 </DataTemplate>
             </ListView.ItemTemplate>
         </ListView>
+        <TextBlock x:Name="Nothing" Grid.Row="1" Text="There is no vault on this computer yet. Add one to start." TextWrapping="Wrap" Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        <local:NoticeBar x:Name="Message" Grid.Row="2" />
     </Grid>
 </UserControl>

@@ -189,7 +189,7 @@
                         </StackPanel>
                     </ScrollViewer>
                 </Grid>
-                <InfoBar x:Name="Message" Grid.Row="1" Margin="16,0,16,16" />
+                <local:NoticeBar x:Name="Message" Grid.Row="1" Margin="16,0,16,16" />
             </Grid>
         </Grid>
 

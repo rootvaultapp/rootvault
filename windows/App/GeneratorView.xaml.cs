@@ -421,7 +421,7 @@ internal sealed partial class GeneratorView : UserControl, IPage
         HistoryButton.Content = "Back to the generator";
         Heading.Text = "Generated values";
         Message.IsOpen = false;
-        if (entries.Length == 0) Show(InfoBarSeverity.Informational, "Nothing generated yet.");
+        if (entries.Length == 0) Tell("Nothing generated yet.", InfoBarSeverity.Informational, stays: true);
         Scroller.ChangeView(null, 0, null, true);
     }
 
@@ -488,11 +488,7 @@ internal sealed partial class GeneratorView : UserControl, IPage
         else Show(InfoBarSeverity.Error, "Another program is using the clipboard. Try again.");
     }
 
-    private void Show(InfoBarSeverity severity, string text)
-    {
-        Message.IsOpen = false;
-        Message.Severity = severity;
-        Message.Message = text;
-        Message.IsOpen = true;
-    }
+    private void Show(InfoBarSeverity severity, string text) => Message.Say(severity, text);
+
+    public void Tell(string text, InfoBarSeverity severity, bool stays) => Message.Say(severity, text, stays: stays);
 }

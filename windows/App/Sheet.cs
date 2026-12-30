@@ -5,10 +5,10 @@ using Rootvault.Core;
 
 namespace Rootvault.App;
 
-/// <summary>A page in one column with a message above it. Its content is made in code.</summary>
+/// <summary>A page in one column with a message below it. Its content is made in code.</summary>
 internal abstract partial class Sheet : UserControl, IPage
 {
-    private readonly InfoBar message = new() { Name = "Message", Margin = new Thickness(24, 12, 24, 0), MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly NoticeBar message = new() { Name = "Message", Margin = new Thickness(24, 0, 24, 16), MaxWidth = 672, HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ProgressBar progress = new() { Name = "Progress", IsIndeterminate = true, Visibility = Visibility.Collapsed };
     private readonly ScrollViewer scroll;
 
@@ -30,14 +30,15 @@ internal abstract partial class Sheet : UserControl, IPage
         (column.MaxWidth, column.Padding, column.HorizontalAlignment) = (720, new Thickness(24), HorizontalAlignment.Stretch);
         // The grid centers the column; a ScrollViewer places a child with a MaxWidth off center.
         scroll = new ScrollViewer { Content = new Grid { Children = { column } } };
-        // Above the part that scrolls, so that it is seen from the end of a long form too.
+        // The message is outside the part that scrolls, so that it is seen from everywhere in a long
+        // form, and below it, so that nothing moves away from the pointer when it comes and goes.
         var frame = new Grid();
-        foreach (var height in new[] { GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star) }) frame.RowDefinitions.Add(new RowDefinition { Height = height });
-        Grid.SetRow(message, 1);
-        Grid.SetRow(scroll, 2);
+        foreach (var height in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) frame.RowDefinitions.Add(new RowDefinition { Height = height });
+        Grid.SetRow(scroll, 1);
+        Grid.SetRow(message, 2);
         frame.Children.Add(progress);
-        frame.Children.Add(message);
         frame.Children.Add(scroll);
+        frame.Children.Add(message);
         Content = frame;
     }
 
@@ -54,14 +55,9 @@ internal abstract partial class Sheet : UserControl, IPage
 
     protected void Busy(bool yes) => progress.Visibility = Ui.Shown(yes);
 
-    protected void Tell(string text, InfoBarSeverity severity = InfoBarSeverity.Success)
+    public void Tell(string text, InfoBarSeverity severity = InfoBarSeverity.Success, bool stays = false)
     {
-        if (Gone) return;
-        // Closed first: screen readers read it when it opens.
-        message.IsOpen = false;
-        message.Severity = severity;
-        message.Message = text;
-        message.IsOpen = text.Length > 0;
+        if (!Gone) message.Say(severity, text, stays: stays);
     }
 
     protected void Fail(string text) => Tell(text, InfoBarSeverity.Error);

@@ -233,7 +233,7 @@ internal sealed partial class DevicesPage : Sheet
         }
         saving = false;
         if (Gone) return;
-        Tell($"“{info.Name}” is a device of this vault now. It still needs the sign-in file.");
+        Tell($"“{info.Name}” is a device of this vault now. It still needs the sign-in file.", stays: true);
         await Dialogs.Ask("Take the sign-in file to the new device", "After opening the file, the new device shows a second code. It must be exactly this one:", "Done", more: new CodeView(answer.Code));
         if (!Gone) await Changed();
     }

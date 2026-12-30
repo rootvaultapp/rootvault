@@ -210,7 +210,7 @@ internal sealed partial class PaperPage : Sheet
                 return;
             }
             given = true;
-            Tell("Saved. Delete the file once it is printed.");
+            Tell("Saved. Delete the file once it is printed.", stays: true);
         }
         finally
         {

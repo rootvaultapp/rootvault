@@ -46,8 +46,7 @@ internal sealed partial class SettingsPage : UserControl
         settings = changed;
         ShowNotes();
         var error = save(changed);
-        Message.Message = error ?? "";
-        Message.IsOpen = error != null;
+        Message.Say(InfoBarSeverity.Error, error ?? "");
     }
 
     private void ShowNotes()

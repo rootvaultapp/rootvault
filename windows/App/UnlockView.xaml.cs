@@ -144,6 +144,8 @@ internal sealed partial class UnlockView : UserControl, IPage
         Progress.Visibility = Ui.Shown(busy || waiting);
     }
 
+    void IPage.Tell(string text, InfoBarSeverity severity, bool stays) => Show(severity, text);
+
     private void Show(InfoBarSeverity severity, string text)
     {
         Message.Severity = severity;

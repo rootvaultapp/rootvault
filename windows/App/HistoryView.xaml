@@ -1,34 +1,41 @@
 <UserControl
     x:Class="Rootvault.App.HistoryView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Rootvault.App">
     <UserControl.KeyboardAccelerators>
         <KeyboardAccelerator Key="Escape" Invoked="OnBackKey" />
     </UserControl.KeyboardAccelerators>
-    <ScrollViewer AutomationProperties.Name="History">
-        <Grid>
-            <StackPanel MaxWidth="720" Padding="24,16,24,24" Spacing="4" HorizontalAlignment="Stretch">
-                <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <ScrollViewer AutomationProperties.Name="History">
+            <Grid>
+                <StackPanel MaxWidth="720" Padding="24,16,24,24" Spacing="4" HorizontalAlignment="Stretch">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            x:Name="Heading"
+                            Style="{ThemeResource SubtitleTextBlockStyle}"
+                            TextWrapping="Wrap"
+                            VerticalAlignment="Center"
+                            AutomationProperties.HeadingLevel="Level1" />
+                        <Button x:Name="BackButton" Grid.Column="1" Content="Back" ToolTipService.ToolTip="Esc" VerticalAlignment="Top" Click="OnBack" />
+                    </Grid>
                     <TextBlock
-                        x:Name="Heading"
-                        Style="{ThemeResource SubtitleTextBlockStyle}"
+                        x:Name="Remark"
+                        Text="The values this item had before, newest first. Using one again puts the current value into the history."
                         TextWrapping="Wrap"
-                        VerticalAlignment="Center"
-                        AutomationProperties.HeadingLevel="Level1" />
-                    <Button x:Name="BackButton" Grid.Column="1" Content="Back" ToolTipService.ToolTip="Esc" VerticalAlignment="Top" Click="OnBack" />
-                </Grid>
-                <InfoBar x:Name="Message" />
-                <TextBlock
-                    x:Name="Remark"
-                    Text="The values this item had before, newest first. Using one again puts the current value into the history."
-                    TextWrapping="Wrap"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <StackPanel x:Name="Groups" />
-            </StackPanel>
-        </Grid>
-    </ScrollViewer>
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <StackPanel x:Name="Groups" />
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+        <local:NoticeBar x:Name="Message" Grid.Row="1" MaxWidth="672" Margin="24,0,24,16" />
+    </Grid>
 </UserControl>

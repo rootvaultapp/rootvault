@@ -91,6 +91,9 @@ internal interface IPage
 
     /// <summary>Ask when there is something to lose.</summary>
     Task<bool> MayLeave() => Task.FromResult(true);
+
+    /// <summary>Show a message on the page.</summary>
+    void Tell(string text, InfoBarSeverity severity = InfoBarSeverity.Success, bool stays = false);
 }
 
 internal static class Naming

@@ -216,13 +216,22 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
 
     private void Offer(InfoBarSeverity severity, string title, string text, string? button = null, Func<Task>? run = null, Action? refused = null)
     {
-        OfferBar.IsOpen = false;
-        (OfferBar.Severity, OfferBar.Title, OfferBar.Message) = (severity, title, text);
         (offer, refuse) = (run, refused);
         OfferButton.Content = button;
         OfferButton.IsEnabled = true;
         OfferButton.Visibility = Shown(button != null);
-        OfferBar.IsOpen = true;
+        OfferBar.Say(severity, text, title);
+    }
+
+    /// <summary>The offer worked. The page says so below: when that goes, the page does not jump.</summary>
+    private void Done(string text)
+    {
+        if (OnScreen is { } current)
+        {
+            CloseOffer();
+            current.Tell(text);
+        }
+        else Offer(InfoBarSeverity.Success, "", text);
     }
 
     private void CloseOffer()
@@ -274,7 +283,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
             });
             // The keystore has a new key, so the core turned Windows Hello off.
             await hello.Refresh();
-            if (!Locked) Offer(InfoBarSeverity.Success, "Rootvault is bound to this computer's TPM.", Protection.WayBack);
+            if (!Locked) Done($"Rootvault is bound to this computer's TPM. {Protection.WayBack}");
         }
         catch (OperationCanceledException)
         {
@@ -293,7 +302,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         if (Locked) return;
         if (problem == null)
         {
-            Offer(InfoBarSeverity.Success, "Windows Hello unlocks Rootvault now.", "Turn it off under Security.");
+            Done("Windows Hello unlocks Rootvault now. Turn it off under Security.");
         }
         else if (problem.Length == 0) CloseOffer();
         else Offer(InfoBarSeverity.Error, "Windows Hello was not turned on", problem);
@@ -326,7 +335,10 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         ShowOffer();
     }
 
-    private void OnOpened(Opened result)
+    private void OnOpened(Opened result) => OnOpened(result, false);
+
+    /// <param name="stays">What it says is something to do on other devices.</param>
+    private void OnOpened(Opened result, bool stays)
     {
         EndSetup();
         switch (result)
@@ -341,7 +353,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
                     SaveWifi();
                 };
                 Go(ItemsItem);
-                if (opened.Notice.Length > 0) vault.Tell(opened.Notice);
+                if (opened.Notice.Length > 0) vault.Tell(opened.Notice, stays: stays);
                 // The items are there already, from this computer's copy.
                 sync.Start();
                 RemindOfPaper();
@@ -369,7 +381,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
             var result = await worker.Run(engine => engine.IsUnlocked() ? engine.RunWifiSync(false) : new WifiSyncResult(null, []));
             if (current == null || vault != current) return;
             string[] lines = [.. result.Problems, .. result.Changes is { } changes ? new[] { changes } : []];
-            if (lines.Length > 0) current.Tell(string.Join('\n', lines));
+            if (lines.Length > 0) current.Tell(string.Join('\n', lines), result.Problems.Length > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
         }
         catch (Exception e) when (e is OperationCanceledException or RvException)
         {
@@ -434,7 +446,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         var use = await dialogs.Ask(copy.Name.Length > 0 ? $"Another copy of “{copy.Name}”" : "Another copy of a vault you use", copy.Message, "Use this place from now on", "Keep the old place");
         try
         {
-            if (use is { } picked) OnOpened(await worker.Run(engine => engine.ResolveCopy(picked)));
+            if (use is { } picked) OnOpened(await worker.Run(engine => engine.ResolveCopy(picked)), stays: picked);
             else await worker.Run(engine =>
             {
                 engine.ForgetCopy();

@@ -115,11 +115,5 @@ internal sealed partial class HistoryView : UserControl
         }
     }
 
-    private void Show(InfoBarSeverity severity, string text)
-    {
-        Message.IsOpen = false;
-        Message.Severity = severity;
-        Message.Message = text;
-        Message.IsOpen = true;
-    }
+    private void Show(InfoBarSeverity severity, string text) => Message.Say(severity, text);
 }

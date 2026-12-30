@@ -743,8 +743,7 @@ internal sealed partial class VaultPage : UserControl, IPage
         Search.Text = Nothing.Text = FilterText.Text = SyncText.Text = Message.Message = Warning.Message = Requests.Message = "";
     }
 
-    /// <summary>What opening the vault had to say.</summary>
-    internal void Tell(string notice) => Show(InfoBarSeverity.Informational, notice);
+    public void Tell(string text, InfoBarSeverity severity = InfoBarSeverity.Success, bool stays = false) => Message.Say(severity, text, stays: stays);
 
     private void ClearItem()
     {
@@ -776,14 +775,7 @@ internal sealed partial class VaultPage : UserControl, IPage
         }
     }
 
-    private void Show(InfoBarSeverity severity, string text)
-    {
-        // Closed first: screen readers read a message when it opens.
-        Message.IsOpen = false;
-        Message.Severity = severity;
-        Message.Message = text;
-        Message.IsOpen = true;
-    }
+    private void Show(InfoBarSeverity severity, string text) => Message.Say(severity, text);
 
     private static void Announce(TextBlock text) =>
         FrameworkElementAutomationPeer.CreatePeerForElement(text)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);

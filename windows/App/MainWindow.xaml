@@ -2,6 +2,7 @@
     x:Class="Rootvault.App.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Rootvault.App"
     Title="Rootvault">
     <Window.SystemBackdrop>
         <MicaBackdrop />
@@ -21,11 +22,11 @@
                 </ImageIconSource>
             </TitleBar.IconSource>
         </TitleBar>
-        <InfoBar x:Name="OfferBar" Grid.Row="1" IsOpen="False" CloseButtonClick="OnOfferClosed">
+        <local:NoticeBar x:Name="OfferBar" Grid.Row="1" IsOpen="False" CloseButtonClick="OnOfferClosed">
             <InfoBar.ActionButton>
                 <Button x:Name="OfferButton" Click="OnOffer" />
             </InfoBar.ActionButton>
-        </InfoBar>
+        </local:NoticeBar>
         <!-- An entry is there only while it leads somewhere; MainWindow.xaml.cs shows and hides them. -->
         <NavigationView
             x:Name="Navigation"

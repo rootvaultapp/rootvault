@@ -66,7 +66,7 @@ internal sealed partial class VaultPicker : UserControl, IPage
             var vaults = await worker.Run(engine => engine.Vaults());
             if (gone) return [];
             List.ItemsSource = vaults.Select(v => new VaultRow(v, v.LocalId == open)).ToList();
-            if (vaults.Length == 0 && !Message.IsOpen) Show(InfoBarSeverity.Informational, "There is no vault on this computer yet. Add one to start.");
+            Nothing.Visibility = Ui.Shown(vaults.Length == 0);
             return vaults;
         }
         catch (OperationCanceledException)
@@ -134,14 +134,13 @@ internal sealed partial class VaultPicker : UserControl, IPage
         }
     }
 
-    private void Show(InfoBarSeverity severity, string text)
+    private void Show(InfoBarSeverity severity, string text, bool stays = false)
     {
         if (gone) return;
-        Message.IsOpen = false;
-        Message.Severity = severity;
-        Message.Message = text;
-        Message.IsOpen = true;
+        Message.Say(severity, text, stays: stays);
     }
+
+    public void Tell(string text, InfoBarSeverity severity, bool stays) => Show(severity, text, stays);
 }
 
 internal static class Removal
