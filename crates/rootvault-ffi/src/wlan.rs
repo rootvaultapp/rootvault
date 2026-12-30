@@ -474,7 +474,11 @@ impl Core {
             return Ok(WifiSyncResult::default());
         }
         self.wlan.mark = mark;
-        let done = system().and_then(|mut sys| wifi::sync(s, &mut *sys, false).map_err(|e| e.to_string()));
+        let done = system().and_then(|mut sys| wifi::sync(s, &mut *sys, false).map_err(|e| match e {
+            // Without "store not reachable", which is about the vault.
+            rootvault_core::Error::Unreachable(why) => why,
+            e => e.to_string(),
+        }));
         let (text, changes, problems) = match done {
             Ok(r) => (describe(&r, &self.wlan.text), r.summary(), r.problems),
             Err(e) => {
