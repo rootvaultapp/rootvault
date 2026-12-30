@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../App/Camera.cs" />
+    <Compile Include="../App/Dates.cs" />
     <Compile Include="../App/EmojiNames.cs" />
     <Compile Include="../App/HelloUnlock.cs" />
     <Compile Include="../App/IdleLock.cs" />
@@ -16,6 +17,7 @@
     <Compile Include="../App/SecretClipboard.cs" />
     <Compile Include="../App/SecretText.cs" />
     <Compile Include="../App/TagColors.cs" />
+    <Compile Include="../App/Times.cs" />
     <Compile Include="../App/VaultWorker.cs" />
     <Compile Include="../App/WebAddress.cs" />
     <ProjectReference Include="../Core/Core.csproj" />

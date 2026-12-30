@@ -16,6 +16,6 @@
         <!-- The input for the kind of the field; made in the code. -->
         <Border x:Name="Input" Grid.Row="1" />
         <StackPanel x:Name="Buttons" Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Top" />
-        <TextBlock x:Name="Remark" Grid.Row="2" Grid.ColumnSpan="2" Style="{StaticResource Note}" Visibility="Collapsed" />
+        <TextBlock x:Name="Remark" Grid.Row="2" Grid.ColumnSpan="2" Style="{StaticResource Note}" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
     </Grid>
 </UserControl>

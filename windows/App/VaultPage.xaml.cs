@@ -166,7 +166,7 @@ internal sealed partial class VaultPage : UserControl, IPage
             { ShowsRunning: true } => "Syncing…",
             { Problem: not null, Offline: true } => $"Offline: the vault's store cannot be reached.{kept}",
             { Problem: { } problem } => $"Sync failed: {problem.TrimEnd('.')}.{kept}",
-            { Done: { } done } when !view.Unsynced => $"Synced {(done.Date == DateTime.Today ? "at" : "on")} {done.ToString(done.Date == DateTime.Today ? "t" : "g")}",
+            { Done: { } done } when !view.Unsynced => $"Synced {(done.Date == DateTime.Today ? $"at {done:t}" : $"on {Dates.Moment(done)}")}",
             _ => view.Unsynced ? "Changes wait for the upload." : "Not synced yet.",
         };
         var failed = sync.Problem != null && !sync.ShowsRunning;
@@ -663,7 +663,7 @@ internal sealed partial class VaultPage : UserControl, IPage
         var history = await Try(engine => engine.ItemHistory(of.Id));
         opening = false;
         if (history == null) return;
-        var view = new HistoryView(worker, of.Id, of.Title, history, Writable, of.TrashNote != null, copy);
+        var view = new HistoryView(worker, of.Id, of.Title, history, [.. of.Fields.Where(f => f.Kind == FieldType.Date).Select(f => f.Key)], Writable, of.TrashNote != null, copy);
         view.Leaving += async () =>
         {
             CloseLayer();

@@ -13,6 +13,7 @@ internal sealed partial class HistoryView : UserControl
     private readonly string id;
     private readonly Func<string, string, string?> copy;
     private readonly bool writable;
+    private readonly HashSet<string> dates;
     private readonly List<FieldList> lists = [];
     private bool busy;
 
@@ -20,10 +21,11 @@ internal sealed partial class HistoryView : UserControl
     /// <summary>An earlier value is the current one again; the text says so.</summary>
     internal event Action<string>? Restored;
 
+    /// <param name="dates">The keys of the fields that hold a date.</param>
     /// <param name="writable">False for a read-only vault and in the trash: any edit takes an item out of it.</param>
-    internal HistoryView(VaultWorker worker, string id, string title, ItemHistory[] history, bool writable, bool trashed, Func<string, string, string?> copy)
+    internal HistoryView(VaultWorker worker, string id, string title, ItemHistory[] history, HashSet<string> dates, bool writable, bool trashed, Func<string, string, string?> copy)
     {
-        (this.worker, this.id, this.copy, this.writable) = (worker, id, copy, writable && !trashed);
+        (this.worker, this.id, this.copy, this.dates, this.writable) = (worker, id, copy, dates, writable && !trashed);
         InitializeComponent();
         Heading.Text = $"History of {title}";
         if (trashed) Remark.Text = "The values this item had before, newest first. Restore the item from the trash to use one again.";
@@ -52,7 +54,8 @@ internal sealed partial class HistoryView : UserControl
         var time = Times.Text(entry.Time);
         var label = entry.Current ? $"Current · {time}" : entry.Lost ? $"{time} · lost against a change on another device at the same time" : time;
         var value = entry.Removed ? "(removed)" : entry.Sensitive ? null : entry.Value ?? "";
-        return new FieldRow(entry.Version, label, FieldType.Text, value, row => Fetch(group.Key, row), (_, secret) => Copy(group.Label, secret), $"{group.Label} from {time}")
+        var kind = !entry.Removed && group.Key is { } key && dates.Contains(key) ? FieldType.Date : FieldType.Text;
+        return new FieldRow(entry.Version, label, kind, value, row => Fetch(group.Key, row), (_, secret) => Copy(group.Label, secret), $"{group.Label} from {time}")
         {
             Missing = entry.Removed || value is "",
             Extra = writable && !entry.Current ? ("Use again", () => PutBack(group, entry)) : null,

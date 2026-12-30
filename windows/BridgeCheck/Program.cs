@@ -133,6 +133,7 @@ internal static class Program
             // First: only a process without windows can change its window station.
             ClipboardCheck.Run(Check);
             IdleCheck.Run(Check);
+            DateCheck.Run(Check);
             TagCheck.Run(Check);
             Text(temp);
             Errors(temp);

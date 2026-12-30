@@ -1,8 +1,10 @@
+using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Rootvault.Core;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.System.UserProfile;
 
 namespace Rootvault.App;
 
@@ -25,6 +27,8 @@ internal sealed partial class FieldEditor : UserControl
     private double bits;
     private int rating;
     private bool shown;
+    /// <summary>A date is stored in another format than it is typed; the two for the value the box got last.</summary>
+    private (string Stored, string Shown)? date;
 
     /// <summary>The key of the field, or the name of a new one.</summary>
     public string Key { get; }
@@ -59,7 +63,7 @@ internal sealed partial class FieldEditor : UserControl
         Caption.Text = kind switch
         {
             FieldType.Totp => $"{label} (setup key or otpauth:// address)",
-            FieldType.Date => $"{label} (YYYY-MM-DD)",
+            FieldType.Date => $"{label} ({Dates.Hint()})",
             _ => label,
         };
         value ??= "";
@@ -81,7 +85,8 @@ internal sealed partial class FieldEditor : UserControl
         {
             text = new TextBox { AcceptsReturn = lines, TextWrapping = lines ? TextWrapping.Wrap : TextWrapping.NoWrap, IsSpellCheckEnabled = false, IsTextPredictionEnabled = false };
             if (lines) (text.MinHeight, text.MaxHeight) = (96, 260);
-            text.Text = value;
+            if (kind == FieldType.Date && !lines) AddCalendar(text);
+            SetText(value);
             text.TextChanged += (_, _) => OnTyped();
             if (hidden)
             {
@@ -113,6 +118,12 @@ internal sealed partial class FieldEditor : UserControl
         if (toggle != null) return new string(toggle.IsOn ? "yes" : "no");
         if (secret != null) return secret.Password;
         var typed = text!.Text;
+        if (date is { } known)
+        {
+            // Untouched, a value stays what it is, also when an import left something else than a date there.
+            if (typed == known.Shown) return known.Stored;
+            return Dates.Read(typed) is { } day ? Dates.Store(day) : typed;
+        }
         if (!typed.Contains('\r')) return typed;
         var windows = typed.Replace("\r\n", "\n");
         var value = windows.Replace('\r', '\n');
@@ -138,7 +149,7 @@ internal sealed partial class FieldEditor : UserControl
         SecretText.Wipe(origin);
         (origin, bits) = entropy > 0 ? (new string(value.AsSpan()), entropy) : (null, 0);
         if (secret != null) secret.Password = value;
-        else if (text != null) text.Text = value;
+        else if (text != null) SetText(value);
         else toggle!.IsOn = FieldRow.IsYes(value);
         DescribeCover(); // A box that is not on screen does not say that its text is different.
     }
@@ -152,7 +163,7 @@ internal sealed partial class FieldEditor : UserControl
         SecretText.Wipe(origin);
         origin = null;
         if (secret != null) secret.Password = "";
-        if (text != null) text.Text = "";
+        if (text != null) SetText("");
         if (Kind is FieldType.Secret or FieldType.Totp) SecretText.Wipe(baseline);
         baseline = "";
     }
@@ -211,6 +222,94 @@ internal sealed partial class FieldEditor : UserControl
         return strength.Warning == null ? text : $"{text} · {strength.Warning}";
     }
 
+    // ---- dates
+
+    private void SetText(string value)
+    {
+        if (date != null) date = (value, Dates.Show(value));
+        text!.Text = date?.Shown ?? value;
+        if (date != null) CheckDate();
+    }
+
+    /// <summary>Typing stays possible, and next to the box a button opens a calendar.</summary>
+    private void AddCalendar(TextBox box)
+    {
+        date = ("", "");
+        box.LostFocus += (_, _) =>
+        {
+            // Written out, so that one sees how a short year was meant. Not what nobody touched.
+            if (box.Text != date?.Shown && Dates.Read(box.Text) is { } day) box.Text = Dates.Show(day);
+            CheckDate();
+        };
+        var button = new Button { Name = "PickDate", Content = new FontIcon { Glyph = "\uE787", FontSize = 16 } };
+        AutomationProperties.SetName(button, $"Pick {Label} from a calendar");
+        ToolTipService.SetToolTip(button, "Calendar");
+        var flyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+        button.Click += (_, _) =>
+        {
+            // A new one each time: it opens at the month of the date that is in the box now.
+            flyout.Content = Calendar(Dates.Read(box.Text), day =>
+            {
+                box.Text = Dates.Show(day);
+                CheckDate();
+                flyout.Hide();
+                box.Focus(FocusState.Programmatic);
+            });
+            flyout.ShowAt(button);
+        };
+        flyout.Closed += (_, _) => flyout.Content = null;
+        Buttons.Children.Add(button);
+    }
+
+    private CalendarView Calendar(DateOnly? chosen, Action<DateOnly> pick)
+    {
+        var view = new CalendarView
+        {
+            Name = "Calendar",
+            SelectionMode = CalendarViewSelectionMode.Single,
+            // From Windows' regional settings, like the format; by itself it takes the language of the app.
+            FirstDayOfWeek = (Windows.Globalization.DayOfWeek)CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek,
+            CalendarIdentifier = GlobalizationPreferences.Calendars[0],
+        };
+        AutomationProperties.SetName(view, Label);
+        if (chosen is { } day)
+        {
+            // At noon, so that no change of the clocks makes it another day.
+            var noon = new DateTimeOffset(day.ToDateTime(new TimeOnly(12, 0)));
+            if (noon < view.MinDate) view.MinDate = noon;
+            if (noon > view.MaxDate) view.MaxDate = noon;
+            view.SelectedDates.Add(noon);
+            view.SetDisplayDate(noon);
+        }
+        view.SelectedDatesChanged += (_, args) =>
+        {
+            // Clicking the chosen day once more takes it off the list, and means that day too.
+            var day = args.AddedDates.Count > 0 ? args.AddedDates[0] : args.RemovedDates[0];
+            pick(DateOnly.FromDateTime(day.LocalDateTime));
+        };
+        // The arrow keys then go on from the day in the box, or from today.
+        var begin = chosen ?? DateOnly.FromDateTime(DateTime.Today);
+        Control first = view;
+        view.CalendarViewDayItemChanging += (_, args) =>
+        {
+            if (args.Item is { } item && DateOnly.FromDateTime(item.Date.LocalDateTime) == begin) first = item;
+        };
+        view.Loaded += (_, _) => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (view.IsLoaded) first.Focus(FocusState.Programmatic);
+        });
+        return view;
+    }
+
+    private void CheckDate()
+    {
+        var typed = text!.Text;
+        var remark = typed.Trim().Length == 0 || Dates.Read(typed) != null ? "" : $"Not a date like {Dates.Show(DateOnly.FromDateTime(DateTime.Today))}. It is kept as it is written here.";
+        if (remark == Remark.Text) return;
+        Say(remark);
+        if (remark.Length > 0 && text.IsLoaded) Ui.Announce(Remark);
+    }
+
     private void SetShown(bool on)
     {
         shown = on;
@@ -244,6 +343,8 @@ internal sealed partial class FieldEditor : UserControl
 
     private void OnTyped()
     {
+        // The remark comes when the box is left, not at the first digit; it goes at once.
+        if (date != null && Remark.Text.Length > 0) CheckDate();
         DescribeCover();
         Edited?.Invoke();
     }
@@ -279,6 +380,6 @@ internal sealed partial class FieldEditor : UserControl
     {
         Remark.Text = remark;
         Remark.Visibility = remark.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (secret != null) AutomationProperties.SetHelpText(secret, remark);
+        if (((Control?)secret ?? text) is { } box) AutomationProperties.SetHelpText(box, remark);
     }
 }

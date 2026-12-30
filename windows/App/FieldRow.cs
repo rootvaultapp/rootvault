@@ -49,7 +49,7 @@ public sealed partial class FieldRow : INotifyPropertyChanged
 
     public string Label { get; }
     public string Shown => revealed is { } code && Kind == FieldType.Totp ? Grouped(code) : Plainly;
-    private string Plainly => Sensitive ? revealed ?? Dots : Kind == FieldType.Bool ? IsYes(value!) ? "Yes" : "No" : value!;
+    private string Plainly => Sensitive ? revealed ?? Dots : Kind == FieldType.Bool ? IsYes(value!) ? "Yes" : "No" : Kind == FieldType.Date ? Dates.Show(value!) : value!;
     public string SpokenValue => Sensitive && revealed == null ? $"{name}, hidden" : Plainly;
     public string Note => note;
     public Visibility NoteVisibility => Shows(note.Length > 0);
@@ -70,7 +70,7 @@ public sealed partial class FieldRow : INotifyPropertyChanged
     {
         if (!Sensitive)
         {
-            copy(Label, value!);
+            copy(Label, Plainly);
         }
         else if (await fetch(this) is { } secret)
         {

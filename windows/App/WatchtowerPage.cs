@@ -141,7 +141,7 @@ internal sealed partial class WatchtowerPage : Sheet
             var advice = Ui.Note(group.Advice);
             advice.Margin = new Thickness(0, 0, 0, 4);
             groups.Children.Add(advice);
-            groups.Children.Add(new FindingList([.. group.Findings.Select(f => new FindingRow(f, () => show(f.Item, archived.GetValueOrDefault(f.Item))))]).Named(group.Title));
+            groups.Children.Add(new FindingList([.. group.Findings.Select(f => new FindingRow(f with { Detail = Dates.Finding(f.Detail) }, () => show(f.Item, archived.GetValueOrDefault(f.Item))))]).Named(group.Title));
         }
     }
 
