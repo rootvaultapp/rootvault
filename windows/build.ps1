@@ -15,10 +15,18 @@ param(
     # Also build bridge-check.exe into windows/out/bridge-check.
     [switch]$Checks,
     # For ui-test.ps1 -Crash: an app that crashes on purpose, into windows/out/crash-test.
-    [switch]$CrashTest
+    [switch]$CrashTest,
+    # For installer-test.ps1: an app with a name of its own that takes updates only from this
+    # computer, signed with a key made for the test. The folder holds that key.
+    [string]$UpdateTest,
+    # Another build number than the one of the commit, for that test only.
+    [int]$TestBuild
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3
+if ($TestBuild -and -not $UpdateTest) { throw '-TestBuild needs -UpdateTest' }
+if ($UpdateTest -and -not $Output) { throw '-UpdateTest needs -Output' }
+$exe = if ($UpdateTest) { 'rootvault-windows-test.exe' } else { 'rootvault-windows.exe' }
 if (-not $Output) { $Output = Join-Path $PSScriptRoot 'out\app' }
 
 # Must fit the uniffi version in Cargo.lock: the tag of uniffi-bindgen-cs names both.
@@ -51,7 +59,14 @@ try {
     # Its own folder: other flags than the normal build, which would otherwise be rebuilt each time.
     $metadata = (& cargo metadata --format-version 1 --no-deps) | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
-    $appVersion = ($metadata.packages | Where-Object name -eq rootvault-ffi).version
+    # Counts up with every commit, so that an update is always the higher number. Git runs the
+    # script, because it brings a shell.
+    $build = if ($TestBuild) { $TestBuild } else { & git -c 'alias.build-number=!./tools/release/build-number.sh' build-number }
+    if (-not $TestBuild -and $LASTEXITCODE -ne 0) {
+        Write-Warning 'No build number: this needs Git and the whole history. The app gets the version 0.1.0 and looks for no updates.'
+        $build = 0
+    }
+    $appVersion = "0.1.$build"
     $target = Join-Path $metadata.target_directory 'windows'
     # Without crt-static the DLL needs the Visual C++ runtime, which not every computer has. The
     # remaps keep home directories out of the DLL, where panic messages name source files.
@@ -59,9 +74,22 @@ try {
     $flags = $env:CARGO_ENCODED_RUSTFLAGS
     try {
         $env:CARGO_ENCODED_RUSTFLAGS = @('-Ctarget-feature=+crt-static', "--remap-path-prefix=$cargoHome=cargo", "--remap-path-prefix=$root=rootvault") -join [char]0x1f
-        Invoke-Tool cargo @('build', '--release', '--locked', '-p', 'rootvault-ffi', '-p', 'rootvault-native-host', '--target-dir', $target)
+        $features = @()
+        if ($UpdateTest) {
+            Invoke-Tool cargo @('build', '--release', '--locked', '-p', 'rootvault-core', '--example', 'update_sign', '--target-dir', $target)
+            $UpdateTest = (New-Item -ItemType Directory -Force $UpdateTest).FullName
+            Copy-Item (Join-Path $target 'release\examples\update_sign.exe') $UpdateTest
+            $key = Join-Path $UpdateTest 'key'
+            $public = & (Join-Path $UpdateTest 'update_sign.exe') $(if (Test-Path $key) { 'public' } else { 'keygen' }) $key
+            if ($LASTEXITCODE -ne 0) { throw 'no key for the test' }
+            $env:ROOTVAULT_UPDATE_TEST_KEYS = $public -join ''
+            $env:ROOTVAULT_UPDATE_TEST_SERVER = 'http://localhost:47653/'
+            $features = @('--features', 'rootvault-ffi/update-test')
+        }
+        Invoke-Tool cargo (@('build', '--release', '--locked', '-p', 'rootvault-ffi', '-p', 'rootvault-native-host', '--target-dir', $target) + $features)
     } finally {
         $env:CARGO_ENCODED_RUSTFLAGS = $flags
+        Remove-Item Env:ROOTVAULT_UPDATE_TEST_KEYS, Env:ROOTVAULT_UPDATE_TEST_SERVER -ErrorAction Ignore
     }
     $library = Join-Path $target 'release\rootvault_ffi.dll'
 
@@ -79,10 +107,11 @@ try {
 
     # Old files must not stay in the finished folder, but never empty a folder that is something else.
     if (Test-Path $Output) {
-        if ((Get-ChildItem -Force $Output) -and -not (Test-Path (Join-Path $Output 'rootvault-windows.exe'))) { throw "$Output is not empty and holds no earlier build" }
+        if ((Get-ChildItem -Force $Output) -and -not (Test-Path (Join-Path $Output $exe))) { throw "$Output is not empty and holds no earlier build" }
         Remove-Item -Recurse -Force $Output
     }
     $app = @('publish', (Join-Path $PSScriptRoot 'App\App.csproj'), '-c', 'Release', "-p:Version=$appVersion")
+    if ($UpdateTest) { $app += '-p:UpdateTest=true' }
     if ($CrashTest) { Invoke-Tool dotnet ($app + @('-p:CrashTest=true', '-o', (Join-Path $PSScriptRoot 'out\crash-test'))) }
     Invoke-Tool dotnet ($app + @('-o', $Output))
     # The browsers start it for the extension; the app registers the one in its own folder.
@@ -94,4 +123,4 @@ try {
 } finally {
     Pop-Location
 }
-Write-Host "Built $(Join-Path $Output 'rootvault-windows.exe')"
+Write-Host "Built $(Join-Path $Output $exe), version $appVersion"

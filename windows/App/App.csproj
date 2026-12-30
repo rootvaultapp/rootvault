@@ -2,6 +2,8 @@
   <PropertyGroup>
     <!-- The name the native host and `rootvault gui` start (core::desktop_app). -->
     <AssemblyName>rootvault-windows</AssemblyName>
+    <!-- For installer-test.ps1: another program to Windows, so that the test leaves an installed Rootvault alone. -->
+    <AssemblyName Condition="'$(UpdateTest)' == 'true'">rootvault-windows-test</AssemblyName>
     <RootNamespace>Rootvault.App</RootNamespace>
     <OutputType>WinExe</OutputType>
     <UseWinUI>true</UseWinUI>
@@ -9,6 +11,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <DefineConstants Condition="'$(CrashTest)' == 'true'">$(DefineConstants);CRASH_TEST</DefineConstants>
+    <DefineConstants Condition="'$(UpdateTest)' == 'true'">$(DefineConstants);UPDATE_TEST</DefineConstants>
     <!-- One native program without a JIT: smaller, starts faster, and holds no code the compiler
          did not see. Warnings about code that needs reflection are errors, like all others. -->
     <PublishAot>true</PublishAot>
@@ -21,7 +24,7 @@
     <InvariantGlobalization>false</InvariantGlobalization>
     <!-- Crash dumps and remote debugging of the runtime have no place in a password manager. -->
     <EventSourceSupport>false</EventSourceSupport>
-    <!-- What Explorer and the Task Manager show. build.ps1 passes the version, from Cargo.toml. -->
+    <!-- What Explorer and the Task Manager show. build.ps1 passes the version. -->
     <ApplicationIcon>rootvault.ico</ApplicationIcon>
     <AssemblyTitle>Rootvault</AssemblyTitle>
     <Product>Rootvault</Product>
