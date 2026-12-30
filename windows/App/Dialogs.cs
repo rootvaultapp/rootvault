@@ -15,6 +15,7 @@ internal sealed class Dialogs(Func<XamlRoot?> root, Action locked)
     private ContentDialog? open;
     private TaskCompletionSource? closing; // Answered, but still fading out.
     private int closed; // How often a lock took questions away.
+    private CancellationTokenSource? showing; // What `ShowWhile` runs.
     private TaskCompletionSource? free; // For those who wait until no question is open.
 
     /// <summary>A question waits for its answer.</summary>
@@ -200,6 +201,43 @@ internal sealed class Dialogs(Func<XamlRoot?> root, Action locked)
         return done;
     }
 
+    /// <summary>
+    /// Show something for as long as <paramref name="run"/> goes on. Its token is cancelled as
+    /// soon as the user gives up, the app locks or <see cref="StopShowing"/> is called.
+    /// </summary>
+    public async Task ShowWhile(string title, string text, UIElement content, Func<CancellationToken, Task> run)
+    {
+        if (open != null && closing == null) return;
+        var dialog = Make(title, text, "");
+        ((StackPanel)((ScrollViewer)dialog.Content).Content).Children.Add(content);
+        dialog.DefaultButton = ContentDialogButton.None;
+        var stop = new CancellationTokenSource(); // Not disposed: `run` may end later than the dialog.
+        dialog.Opened += async (_, _) =>
+        {
+            await run(stop.Token);
+            dialog.Hide();
+        };
+        dialog.Closing += (_, _) => stop.Cancel();
+        showing = stop;
+        try
+        {
+            await Open(dialog);
+        }
+        finally
+        {
+            showing = null;
+            stop.Cancel();
+        }
+    }
+
+    /// <summary>The window is not on screen any more.</summary>
+    public void StopShowing()
+    {
+        if (showing == null) return;
+        showing.Cancel();
+        open?.Hide();
+    }
+
     private static ContentDialog Make(string title, string text, string yes)
     {
         var body = new StackPanel { Spacing = 12, MinWidth = 320 };
@@ -263,6 +301,7 @@ internal sealed class Dialogs(Func<XamlRoot?> root, Action locked)
     public void Close()
     {
         closed++;
+        showing?.Cancel();
         open?.Hide();
     }
 }

@@ -74,7 +74,11 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         clearing.Tick += (_, _) => clipboard.Clear();
         session = new SessionWatch(
             handle,
-            screenLocked: () => { if (settings.LockOnScreenLock) Lock(); },
+            screenLocked: () =>
+            {
+                dialogs.StopShowing(); // The camera.
+                if (settings.LockOnScreenLock) Lock();
+            },
             suspending: () => Lock(),
             resumed: () => LockIfIdle());
         input = new InputWatch(OnInput);
@@ -99,6 +103,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
             sync?.StartAfter(TimeSpan.FromSeconds(5));
             AskHello(pressed: false);
         };
+        AppWindow.Changed += (_, _) => { if (presenter.State == OverlappedPresenterState.Minimized || !AppWindow.IsVisible) dialogs.StopShowing(); };
         AppWindow.Closing += OnClosing;
         Closed += OnClosed;
         ShowStart(session.Works && input.Works ? null : "Rootvault cannot notice when Windows is locked or when nobody uses it. Lock it yourself before you leave.");

@@ -106,6 +106,8 @@ internal sealed partial class StoreForm : UserControl
     /// <param name="folder">Take a folder of this computer over too, if it is there.</param>
     internal void Suggest(string location, bool folder = false)
     {
+        // The core writes the user's own folder that way.
+        if (location.StartsWith("~\\", StringComparison.Ordinal)) location = Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), location[1..]);
         if (folder && Path.IsPathFullyQualified(location) && Directory.Exists(location)) path.Text = location;
         if (!Uri.TryCreate(location, UriKind.Absolute, out var uri) || uri.IsFile) return;
         switch (uri.Scheme)

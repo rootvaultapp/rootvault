@@ -15,7 +15,7 @@ internal sealed partial class DevicesPage : Sheet
     private readonly Button paper;
     private readonly StackPanel requests = Ui.Column(8), members = Ui.Column(4);
     private readonly TextBlock none = Ui.Live(Ui.Note(""));
-    private readonly Button byFile;
+    private readonly Button byFile, byCode;
     private readonly ListView history = new() { Name = "History", SelectionMode = ListViewSelectionMode.None };
     private string shown = ""; // What is on the page, to leave it alone when nothing changed.
     private int load;
@@ -27,13 +27,19 @@ internal sealed partial class DevicesPage : Sheet
     {
         (this.sync, this.files) = (sync, files);
         none.Name = "NoRequests";
+        byCode = Ui.Button("ScanDevice", "Scan a new device's QR code…", ScanDevice);
         byFile = Ui.Button("ApproveFile", "Approve a request file…", ApproveFile);
         paper = Ui.Button("MakePaper", "Make one…", makePaper, spoken: "Make a paper backup");
         AutomationProperties.SetName(history, "History of the devices");
         Body.Children.Add(Ui.Section("Waiting for approval"));
         Body.Children.Add(none);
         Body.Children.Add(requests);
-        Body.Children.Add(Ui.Card("A device that cannot reach the vault's storage yet", "On it choose “Join a vault with files”, bring its request file here and take the sign-in file back.", byFile));
+        var ways = new Flow { Gap = 8 };
+        ways.Children.Add(byCode);
+        ways.Children.Add(byFile);
+        Body.Children.Add(Ui.Card(Ui.Column(8,
+            Ui.Column(2, Ui.Text("A device that cannot reach the vault's storage yet"), Ui.Note("On it choose “Join a vault with QR codes or files”. Scan the code it shows with this computer's camera, or bring its request file here and take the sign-in file back.")),
+            ways)));
         Body.Children.Add(Ui.Section("Devices of this vault"));
         Body.Children.Add(members);
         Body.Children.Add(Ui.Section("Paper backup"));
@@ -98,7 +104,7 @@ internal sealed partial class DevicesPage : Sheet
             : waiting.Length == 0 ? "No device is waiting. A new device asks through the same storage this vault uses."
             : Compare;
         if (before.Length > 0 && none.Text != before) Ui.Announce(none);
-        byFile.IsEnabled = paper.IsEnabled = writable;
+        byCode.IsEnabled = byFile.IsEnabled = paper.IsEnabled = writable;
         requests.Children.Clear();
         foreach (var r in waiting)
         {
@@ -163,6 +169,28 @@ internal sealed partial class DevicesPage : Sheet
     {
         await Load();
         sync.Start();
+    }
+
+    /// <summary>The camera sees the new device itself, so there is no code to compare.</summary>
+    private async void ScanDevice()
+    {
+        Quiet();
+        if (await QrScan.Ask(Dialogs, "Scan the new device's code", "On the new device choose “Join a vault with QR codes or files”. Hold its screen in front of this computer's camera until every part is read.", "Use the request file instead.", QrScan.Payload) is not { } request || Gone) return;
+        if (await Try(_ => Bridge.InspectRequest(request)) is not { } info) return;
+        string[]? answer = null;
+        var done = await Dialogs.AskSecrets(
+            $"Approve “{info.Name}”",
+            "It will be able to read and change everything in this vault. Approve it only if this is the device whose code you have just scanned.",
+            ["Master password"], "Approve",
+            values => Attempt(engine => answer = engine.ApproveRequestQr(request, values[0])));
+        if (!done || Gone || answer == null) return;
+        await Dialogs.Ask("Answer for the new device",
+            $"“{info.Name}” is a device of this vault now. On it, choose “Scan the answer” and hold it in front of this code until it has read every part.",
+            "Done", close: "",
+            more: Ui.Column(8, new QrCodeView(answer), Ui.Note("The code holds the login of the vault's storage: show it only to the new device. Without it the device cannot finish. If you close this too early, remove the device and start again.")));
+        if (Gone) return;
+        Tell($"“{info.Name}” is a device of this vault now.");
+        await Changed();
     }
 
     private async void ApproveFile()

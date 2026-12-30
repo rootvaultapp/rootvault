@@ -46,7 +46,7 @@ internal sealed partial class AddVaultView : Sheet
         (this.first, this.opened, this.created, this.restore) = (first, opened, created, restore);
         way.Items.Add("Create a new vault");
         way.Items.Add("Join a vault that another device has, through its storage");
-        way.Items.Add("Join a vault with files, for example on a USB stick");
+        way.Items.Add("Join a vault with QR codes or files");
         way.Items.Add("Restore from a paper backup");
         // Always, so that it tells nothing about this computer.
         if (!first) way.Items.Add("Return from Travel Mode");
