@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Reflection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -11,9 +10,8 @@ internal sealed partial class AboutPage : UserControl
     internal AboutPage()
     {
         InitializeComponent();
-        // "0.1.0+<commit>"; the build adds the commit.
-        var version = typeof(AboutPage).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+');
-        Version.Text = version is [var number, { Length: >= 7 } commit] ? $"Version {number} ({commit[..7]})" : $"Version {version[0]}";
+        var (number, commit) = Installation.Version;
+        Version.Text = commit == null ? $"Version {number}" : $"Version {number} ({commit[..7]})";
     }
 
     /// <summary>Open the text in the program the user has for text files.</summary>

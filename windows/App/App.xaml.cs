@@ -1,18 +1,21 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 
 namespace Rootvault.App;
 
 public partial class App : Application
 {
     private readonly string home;
-    private readonly EventWaitHandle show;
+    private readonly EventWaitHandle show, close;
+    private readonly (InfoBarSeverity, string)? notice;
     private MainWindow? window;
-    private RegisteredWaitHandle? waiting; // The garbage collector would end the wait without it.
+    private RegisteredWaitHandle[] waiting = []; // The garbage collector would end the waits without it.
 
-    internal App(string home, EventWaitHandle show)
+    /// <param name="show">Another process wants the window in front.</param>
+    /// <param name="close">The installer wants Rootvault to close.</param>
+    internal App(string home, EventWaitHandle show, EventWaitHandle close, (InfoBarSeverity, string)? notice)
     {
-        this.home = home;
-        this.show = show;
+        (this.home, this.show, this.close, this.notice) = (home, show, close, notice);
         InitializeComponent();
         // Without this Windows writes the exception and its text into the event log. A bug must
         // not leave the vault open either.
@@ -28,11 +31,14 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        window = new MainWindow(home);
+        window = new MainWindow(home, notice);
         window.Activate();
-        waiting = ThreadPool.RegisterWaitForSingleObject(show, (_, _) => window.DispatcherQueue.Enqueue(window.BringToFront), null, Timeout.Infinite, executeOnlyOnce: false);
+        waiting = [On(show, window.BringToFront), On(close, window.Quit)];
 #if CRASH_TEST
         CrashTest.Run();
 #endif
     }
+
+    private RegisteredWaitHandle On(EventWaitHandle sign, Action run) =>
+        ThreadPool.RegisterWaitForSingleObject(sign, (_, _) => window!.DispatcherQueue.Enqueue(run), null, Timeout.Infinite, executeOnlyOnce: false);
 }

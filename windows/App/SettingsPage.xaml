@@ -94,6 +94,7 @@
                 </Grid>
 
                 <ContentControl x:Name="Browsers" HorizontalContentAlignment="Stretch" IsTabStop="False" />
+                <ContentControl x:Name="Updates" HorizontalContentAlignment="Stretch" IsTabStop="False" />
             </StackPanel>
         </Grid>
     </ScrollViewer>

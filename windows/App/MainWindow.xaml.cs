@@ -41,12 +41,14 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
     private Breaches breaches = new(); // in that vault
     private readonly BrowserConnection browser;
     private readonly HelloUnlock hello;
+    private readonly Updater updater;
     private TrayIcon? tray; // Only when the user wants it.
     private readonly Dialogs dialogs;
     private readonly Files files;
     private NavigationViewItem? page;
 
-    internal MainWindow(string home)
+    /// <param name="notice">What the installer has to say.</param>
+    internal MainWindow(string home, (InfoBarSeverity Severity, string Text)? notice = null)
     {
         this.home = home;
         settings = Bridge.LoadGuiSettings(home);
@@ -68,6 +70,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         hello = new HelloUnlock(worker, new WindowsHello(home, handle));
         hello.BusyChanged += () => unlock?.WaitForHello(hello.Busy);
         browser = new BrowserConnection(worker, this, idle, DispatcherQueue);
+        updater = new Updater(home, OnUpdateReady);
         clipboard = new SecretClipboard(handle);
         clearing = DispatcherQueue.CreateTimer();
         clearing.IsRepeating = false;
@@ -89,7 +92,9 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         {
             Bridge.RenewHardening();
             tray?.Keep();
-            LockIfIdle();
+            if (LockIfIdle()) return;
+            updater.Tick();
+            OfferUpdate();
         };
         idleCheck.Start();
         Activated += (_, args) =>
@@ -106,7 +111,10 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         AppWindow.Changed += (_, _) => { if (presenter.State == OverlappedPresenterState.Minimized || !AppWindow.IsVisible) dialogs.StopShowing(); };
         AppWindow.Closing += OnClosing;
         Closed += OnClosed;
-        ShowStart(session.Works && input.Works ? null : "Rootvault cannot notice when Windows is locked or when nobody uses it. Lock it yourself before you leave.");
+        var warning = session.Works && input.Works ? null : "Rootvault cannot notice when Windows is locked or when nobody uses it. Lock it yourself before you leave.";
+        ShowStart(warning);
+        if (warning == null && notice is var (severity, text)) OnScreen?.Tell(text, severity);
+        _ = updater.Load();
         if (settings.BrowserExtension) browser.Switch(true);
         UseTray();
     }
@@ -189,7 +197,9 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
     private Func<Task>? offer; // What the button of the offer does.
     private Action? refuse; // What closing the offer means.
 
-    /// <summary>After unlocking, at most one of the two ways to protect or open this computer better.</summary>
+    private bool offered; // Since the last lock. One is enough.
+
+    /// <summary>After unlocking, at most one: the two ways to protect or open this computer better, or a new version.</summary>
     private async void ShowOffer()
     {
         if (vault == null) return;
@@ -202,8 +212,10 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
                 Offer(InfoBarSeverity.Informational, "Protect Rootvault with this computer's TPM?", $"{Protection.Tpm} {Protection.WayBack}", "Bind it to the TPM", BindTpm, RefuseTpm);
                 return;
             }
-            if (settings.HelloAsked || hello.Ready || !await hello.IsSetUp() || current != locks || Locked) return;
-            Offer(InfoBarSeverity.Informational, "Unlock with Windows Hello?", $"{Protection.Hello} You find it under Security later too.", "Turn it on", TurnHelloOn, () => SaveHelloAsked(true));
+            var ask = !settings.HelloAsked && !hello.Ready && await hello.IsSetUp();
+            if (current != locks || Locked) return;
+            if (ask) Offer(InfoBarSeverity.Informational, "Unlock with Windows Hello?", $"{Protection.Hello} You find it under Security later too.", "Turn it on", TurnHelloOn, () => SaveHelloAsked(true));
+            else OfferUpdate();
         }
         catch (OperationCanceledException)
         {
@@ -217,6 +229,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
     private void Offer(InfoBarSeverity severity, string title, string text, string? button = null, Func<Task>? run = null, Action? refused = null)
     {
         (offer, refuse) = (run, refused);
+        offered |= button != null;
         OfferButton.Content = button;
         OfferButton.IsEnabled = true;
         OfferButton.Visibility = Shown(button != null);
@@ -308,6 +321,64 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         else Offer(InfoBarSeverity.Error, "Windows Hello was not turned on", problem);
     }
 
+    // ---- new versions
+
+    /// <summary>
+    /// Say once that there is a new version, when somebody is there to read it. Later it is only in
+    /// the settings.
+    /// </summary>
+    private void OfferUpdate()
+    {
+        if (Locked || offered || OfferBar.IsOpen || !InFront || dialogs.IsOpen || Navigation.Content is SettingsPage) return;
+        if (updater.IsReady)
+        {
+            Offer(InfoBarSeverity.Informational, "The new version of Rootvault is downloaded", "Rootvault closes for the installation and starts again, locked.", "Install now", InstallUpdate);
+        }
+        else if (updater.Offer is { } update)
+        {
+            updater.Seen(update);
+            Offer(InfoBarSeverity.Informational, $"Rootvault {update.Version} is available", $"{UpdateSettings.Changes(update, 5)}\nYou find it in the settings later too.".TrimStart(), "Download and install", async () =>
+            {
+                CloseOffer();
+                if (!await MayLeave()) return;
+                ShowUpdates();
+                await updater.Get();
+            });
+        }
+    }
+
+    private void ShowUpdates()
+    {
+        showUpdates = true;
+        Go(SettingsItem);
+    }
+
+    private bool showUpdates; // The next time the settings open.
+
+    /// <summary>Right away while the user waits for it, else when it suits.</summary>
+    private void OnUpdateReady()
+    {
+        if (Navigation.Content is SettingsPage) _ = InstallUpdate();
+        else OfferUpdate();
+    }
+
+    private async Task InstallUpdate()
+    {
+        CloseOffer();
+        if (OnScreen?.IsDirty == true)
+        {
+            BringToFront();
+            if (!await MayLeave()) return;
+        }
+        // The installer waits until this process has ended.
+        if (updater.Install())
+        {
+            Lock();
+            Close();
+        }
+        else ShowUpdates();
+    }
+
     // ---- pages
 
     private bool Locked => unlock != null || setup != null;
@@ -316,6 +387,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
     {
         CloseVault();
         CloseOffer();
+        offered = false;
         unlock?.Forget();
         setup?.Forget();
         (unlock, setup) = (null, null);
@@ -597,6 +669,8 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         if (item != ItemsItem) vault?.CloseLayer();
         var given = next;
         next = null;
+        var updates = showUpdates;
+        showUpdates = false;
         Replace(item switch
         {
             _ when item == SetupItem => setup,
@@ -610,7 +684,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
             _ when item == SecurityItem && sync != null => new SecurityPage(worker, sync, dialogs, hello, SaveHelloAsked, CloseOffer),
             _ when item == VaultItem && sync != null => new VaultSettingsPage(worker, sync, dialogs, files, OnRemoved, OnTravelled),
             _ when item == VaultsItem => given ?? NewPicker(null),
-            _ when item == SettingsItem => new SettingsPage(settings, Save, browser, dialogs),
+            _ when item == SettingsItem => new SettingsPage(settings, Save, browser, dialogs, updater, () => _ = InstallUpdate(), updates),
             _ => new AboutPage(),
         });
     }
@@ -824,8 +898,8 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         hello.Left();
     }
 
-    /// <summary>The entry in the icon's menu.</summary>
-    private async void Quit()
+    /// <summary>The entry in the icon's menu, and what the installer asks for.</summary>
+    internal async void Quit()
     {
         if (OnScreen?.IsDirty == true)
         {

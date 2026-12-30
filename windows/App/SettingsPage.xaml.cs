@@ -16,7 +16,9 @@ internal sealed partial class SettingsPage : UserControl
     private readonly Func<GuiSettings, string?> save;
     private GuiSettings settings;
 
-    internal SettingsPage(GuiSettings settings, Func<GuiSettings, string?> save, BrowserConnection browser, Dialogs dialogs)
+    /// <param name="install">Install the downloaded update.</param>
+    /// <param name="showUpdates">Start with that part in sight.</param>
+    internal SettingsPage(GuiSettings settings, Func<GuiSettings, string?> save, BrowserConnection browser, Dialogs dialogs, Updater updater, Action install, bool showUpdates)
     {
         this.settings = settings;
         this.save = save;
@@ -26,6 +28,9 @@ internal sealed partial class SettingsPage : UserControl
         Seconds.Value = settings.ClipboardSeconds;
         Tray.IsOn = settings.Tray;
         Browsers.Content = new BrowserSettings(browser, dialogs, settings.BrowserExtension, on => Change(this.settings with { BrowserExtension = on }));
+        Updates.Content = new UpdateSettings(updater, install, problem => Message.Say(InfoBarSeverity.Error, problem));
+        // The part grows when it is filled, so its end is what has to be in sight.
+        if (showUpdates) Updates.SizeChanged += (_, _) => Updates.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 1 });
         ShowNotes();
         Idle.ValueChanged += (box, args) => { if (Number(box, args) is { } minutes) Change(this.settings with { IdleLockMinutes = minutes }); };
         Screen.Toggled += (_, _) => Change(this.settings with { LockOnScreenLock = Screen.IsOn });
