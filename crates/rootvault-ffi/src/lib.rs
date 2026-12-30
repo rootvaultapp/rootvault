@@ -34,6 +34,8 @@ mod scan;
 mod setup;
 mod tls;
 mod wifi;
+#[cfg(windows)]
+mod wlan;
 
 uniffi::setup_scaffolding!();
 
@@ -1100,6 +1102,8 @@ struct Core {
     making: Option<paper::Making>,
     /// A paper backup being restored.
     paper: flows::PaperRestore,
+    #[cfg(windows)]
+    wlan: wlan::Runtime,
 }
 
 /// A store location in words a phone user recognises: a folder chosen with the system
@@ -1152,6 +1156,10 @@ impl Core {
         self.pending_copy = None;
         self.making = None;
         self.paper = Default::default();
+        #[cfg(windows)]
+        {
+            self.wlan = Default::default();
+        }
         self.app = None;
         self.unlock = None;
         self.sync_error = None;
@@ -1651,7 +1659,7 @@ impl Engine {
         let home = Home::new(home_dir);
         let profile = if fast_kdf { KdfProfile::insecure_test() } else { KdfProfile::standard() };
         let (tx, rx) = mpsc::channel::<Job>();
-        let core = Core { home: home.clone(), profile, app: None, session: None, unlock: None, sync_error: None, sync_offline: false, pending_copy: None, pending_signin: None, fresh: false, making: None, paper: Default::default() };
+        let core = Core { home: home.clone(), profile, app: None, session: None, unlock: None, sync_error: None, sync_offline: false, pending_copy: None, pending_signin: None, fresh: false, making: None, paper: Default::default(), #[cfg(windows)] wlan: Default::default() };
         thread::Builder::new()
             .name("rootvault-core".into())
             // ML-DSA keeps large values on the stack.

@@ -4595,6 +4595,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "uniffi",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 
