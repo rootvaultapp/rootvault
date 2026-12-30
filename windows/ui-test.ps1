@@ -741,7 +741,7 @@ try {
     Check ([bool](Wait-For { (Get-Texts) -like 'Not a date like *' } 'the remark' 5)) "the box asks for a date as Windows writes it ($short), and remarks what is none"
     Press 'SaveButton'
     [void](Wait-For { (Get-Name 'ItemTitle') -eq 'Passport' } 'the item' 20)
-    Check ([bool](Find-Name 'soon')) 'and keeps it all the same'
+    Check ([bool](Wait-For { Find-Name 'soon' } 'the text in the item' 5)) 'and keeps it all the same'
     Press 'EditButton'
     [void](Wait-For { Find-Box $label } 'the form' 5)
     Press 'CancelButton'

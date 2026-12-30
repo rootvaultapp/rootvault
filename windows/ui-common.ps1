@@ -286,8 +286,9 @@ function Use-MouseOn($Element, [scriptblock]$Do) {
     try {
         [System.Windows.Forms.Cursor]::Position = $spot
         if ([Test.Win]::GetAncestor([Test.Win]::WindowFromPoint($spot), 2) -ne $window) { throw 'something else is over the app' }
-        # A pointer that is only put there does not count as moving.
-        foreach ($step in 2, -2) { [Test.Win]::mouse_event(1, $step, 0, 0, [IntPtr]::Zero); Set-OwnInput }
+        # A pointer that is only put there does not count as moving, and the app does not always
+        # notice a single small step.
+        foreach ($step in 5, 5, 5, -5, -5, -5, 5, -5, 5, -5) { [Test.Win]::mouse_event(1, $step, 0, 0, [IntPtr]::Zero); Set-OwnInput }
         & $Do
     } finally { [System.Windows.Forms.Cursor]::Position = $before; [Test.Win]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Set-OwnInput }
 }
