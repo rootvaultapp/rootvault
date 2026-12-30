@@ -694,7 +694,9 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
             Width = (int)Math.Round((placement.Right - placement.Left) / scale),
             Height = (int)Math.Round((placement.Bottom - placement.Top) / scale),
         };
-        if (size != settings) Save(size);
+        if (size == settings) return;
+        settings = size;
+        _ = Write();
     }
 
     // ---- clipboard and closing
