@@ -417,6 +417,9 @@ function Set-Number([string]$Id, [string]$Value) {
     Set-Text $box $Value
     Send-Keys '~'
 }
+# As this Windows is set up, but always with the whole year and leading zeros.
+function Get-DatePattern { (Get-ItemProperty 'HKCU:\Control Panel\International').sShortDate -replace '(?<!y)yy?(?!y)', 'yyyy' -replace '(?<!d)d(?!d)', 'dd' -replace '(?<!M)M(?!M)', 'MM' }
+function Show-Date([DateTime]$Day) { $Day.ToString((Get-DatePattern), [Globalization.CultureInfo]::InvariantCulture) }
 function Get-Settings { [IO.File]::ReadAllText((Join-Path $testHome 'gui.json')) | ConvertFrom-Json }
 function Get-Size {
     $r = New-Object Test.Win+Rect

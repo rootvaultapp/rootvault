@@ -730,9 +730,7 @@ try {
     Check $true 'a type made from there leads right to the form for its first item'
 
     Write-Host 'dates'
-    # As this Windows is set up, but always with the whole year.
-    $short = (Get-ItemProperty 'HKCU:\Control Panel\International').sShortDate -replace '(?<!y)yy?(?!y)', 'yyyy' -replace '(?<!d)d(?!d)', 'dd' -replace '(?<!M)M(?!M)', 'MM'
-    function Show-Date([string]$Day) { ([DateTime]$Day).ToString($short, [Globalization.CultureInfo]::InvariantCulture) }
+    $short = Get-DatePattern
     $label = "Valid until ($($short.ToUpperInvariant()))"
     $box = Wait-For { Find-Box $label } "the box $label" 5
     Set-Text $box 'soon'

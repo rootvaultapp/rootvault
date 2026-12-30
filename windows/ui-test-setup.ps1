@@ -211,6 +211,8 @@ try {
     Answer-Secrets 'Create' 'wrong' '?*'
     Answer-Secrets 'Create' $password
     $key = (Wait-For { Find-Id 'PaperKeyText' } 'the key' 60).Current.Name
+    # The core writes its dates in one form for all apps; what is on screen follows the user's region.
+    Check ([bool]((Get-Texts) -like "*as it is today ($(Show-Date (Get-Date))).*")) 'the date in the steps is in the format of the region'
     Save-Look 'paper-made'
     Go-To 'ItemsItem'
     Answer 'Go back'
@@ -326,6 +328,7 @@ try {
             [void](Wait-For { Find-Id 'PaperWhat' } 'the vault' 60)
         }
         Fill 'DeviceName' "Back with $how"; Fill 'PaperCurrent' $password
+        Check ([bool]((Get-Texts) -like "*Last change $(Show-Date (Get-Date)) by *")) 'and so is that of the last change'
         Save-Look 'paper-found'
         Press 'PaperFinish'
         [void](Wait-For { Find-Id 'SyncButton' } 'the vault' 90)
