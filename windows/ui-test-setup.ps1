@@ -281,7 +281,7 @@ try {
         [void](Wait-For { Find-Id 'PaperKeyBox' } 'the box for the key')
         Fill 'PaperKeyBox' $key; Fill 'PaperMaster' 'wrong'
         Press 'PaperUnlock'
-        [void](Wait-For { (Find-Id 'Message') -and (Find-Id 'PaperUnlock') } 'the refusal' 60)
+        [void](Wait-Text 'This does not open the paper backup.*' 60)
         Check (-not (Find-Id 'PaperReach') -and -not (Find-Id 'PaperWhat')) 'a wrong password does not open the sheet'
         Save-Look 'paper-unlock'
         Fill 'PaperKeyBox' $key; Fill 'PaperMaster' $password
@@ -584,8 +584,9 @@ try {
     Choose 'Return from Travel Mode'
     Fill 'StoreFolder' $new; Fill 'Master' 'wrong'
     Press 'Go'
-    [void](Wait-For { (Find-Id 'Go').Current.IsEnabled -and (Find-Id 'Message') } 'the refusal' 60)
+    [void](Wait-Text 'Not found: this device holds no Travel Mode sign-in*' 60)
     Save-Look 'travel-return'
+    Check ([bool]((Get-Texts) -like 'The folder of the vault, or a copy of it.')) 'the form asks for the folder of the vault'
     Check (-not (Find-Id 'SyncButton')) 'another password brings nothing back'
     Fill 'Master' $password
     Press 'Go'

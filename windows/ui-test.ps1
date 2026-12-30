@@ -646,7 +646,10 @@ try {
     Check ([bool]((Get-Texts) -like '*Have I Been Pwned about*first 5 characters*')) 'the check for data breaches says what it sends, and asks first'
     # Never confirmed here: the test asks no server.
     Answer 'Cancel'
-    Check ((Get-Name 'BreachState') -like 'Online, with*' -and (Find-Id 'CheckBreaches').Current.IsEnabled) 'without a yes nothing is asked'
+    # The page can be used again once the question has faded out.
+    [void](Wait-For { (Find-Id 'CheckBreaches').Current.IsEnabled } 'the button' 5)
+    $state = Get-Name 'BreachState'
+    Check ($state -like 'Online, with*' -and -not ((Get-Texts) -match 'known breaches|breaches failed')) "without a yes nothing is asked ($state)"
     Invoke-Element $finding
     Check ([bool](Wait-For { (Get-Name 'ItemTitle') -eq 'Forum 01' } 'the item' 5)) 'a finding leads to its item'
 
