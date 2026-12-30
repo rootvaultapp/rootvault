@@ -187,7 +187,7 @@ private class TypeFieldRow(val key: String?, label: String, kind: FieldType, val
 
 /** Create or change one of the vault's own item types. */
 @Composable
-fun TypeEditorScreen(c: Controller, id: String?) {
+fun TypeEditorScreen(c: Controller, id: String?, thenItem: Boolean = false) {
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf("") }
     val rows = remember { mutableStateListOf<TypeFieldRow>() }
@@ -276,7 +276,10 @@ fun TypeEditorScreen(c: Controller, id: String?) {
             enabled = writable && c.busy == null && name.isNotBlank() && rows.any { it.label.isNotBlank() },
             onClick = {
                 val fields = rows.filter { it.label.isNotBlank() }.map { TypeFieldSpec(it.key, it.label.trim(), it.kind) }
-                c.saveItemType(id, name.trim(), fields, checkPasswords) { c.goBack() }
+                c.saveItemType(id, name.trim(), fields, checkPasswords) { saved ->
+                    c.goBack()
+                    if (thenItem) c.newItemOf(saved)
+                }
             },
             modifier = Modifier.fillMaxWidth().padding(16.dp),
         ) { Text(c.busy ?: "Save") }

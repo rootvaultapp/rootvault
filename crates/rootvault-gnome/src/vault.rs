@@ -414,6 +414,7 @@ impl VaultPage {
         add("generator", |_, ui| generator::show(ui, None));
         add("tags", |_, ui| manage::show_tags(ui));
         add("types", |_, ui| manage::show_types(ui));
+        add("new-type", |_, ui| manage::new_type(ui));
         add("devices", |_, ui| devices::show(ui));
         add("security", |_, ui| security::show(ui));
         add("store", |_, ui| store::show(ui));
@@ -501,11 +502,16 @@ impl VaultPage {
     fn update_new_menu(&self, view: &View) {
         self.new_menu.remove_all();
         let Some(st) = view.state.as_ref() else { return };
+        let types = gio::Menu::new();
         for t in st.all_templates() {
             let item = gio::MenuItem::new(Some(&t.name), None);
             item.set_action_and_target_value(Some("vault.new"), Some(&t.id.to_variant()));
-            self.new_menu.append_item(&item);
+            types.append_item(&item);
         }
+        self.new_menu.append_section(None, &types);
+        let own = gio::Menu::new();
+        own.append(Some("New item type…"), Some("vault.new-type"));
+        self.new_menu.append_section(None, &own);
     }
 
     /// Select an item (after saving it in the editor).

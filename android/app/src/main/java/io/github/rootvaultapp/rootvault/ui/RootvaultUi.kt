@@ -47,7 +47,7 @@ fun RootvaultUi(c: Controller, activity: FragmentActivity) {
         Screen.Tags -> TagsScreen(c)
         Screen.Types -> TypesScreen(c)
         Screen.Wifi -> WifiScreen(c)
-        is Screen.TypeEditor -> TypeEditorScreen(c, s.id)
+        is Screen.TypeEditor -> TypeEditorScreen(c, s.id, s.thenItem)
         is Screen.History -> HistoryScreen(c, s.id)
         is Screen.Fork -> ForkScreen(c, s.fork)
     }

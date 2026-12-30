@@ -259,7 +259,7 @@ fn build_types(p: &Rc<Panel>, ui: &Rc<Ui>) -> adw::PreferencesPage {
             let (w, id) = (Rc::downgrade(p), t.id.clone());
             edit.connect_clicked(move |_| {
                 if let Some(p) = w.upgrade() {
-                    edit_type(&p, Some(id.clone()));
+                    p.edit_type(Some(id.clone()));
                 }
             });
             row.add_suffix(&edit);
@@ -284,7 +284,7 @@ fn build_types(p: &Rc<Panel>, ui: &Rc<Ui>) -> adw::PreferencesPage {
         let w = Rc::downgrade(p);
         new.connect_activated(move |_| {
             if let Some(p) = w.upgrade() {
-                edit_type(&p, None);
+                p.edit_type(None);
             }
         });
         own.add(&new);
@@ -420,8 +420,26 @@ impl TypeEditor {
     }
 }
 
-fn edit_type(p: &Rc<Panel>, id: Option<String>) {
-    let Some(ui) = p.ui.upgrade() else { return };
+impl Panel {
+    /// The form for an item type; the list shows the change afterwards.
+    fn edit_type(self: &Rc<Self>, id: Option<String>) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let p = Rc::downgrade(self);
+        edit_type(&ui, id, move |_, _| {
+            if let Some(p) = p.upgrade() {
+                p.refresh();
+            }
+        });
+    }
+}
+
+/// Make an item type from the menu for new items, then an item of it.
+pub fn new_type(ui: &Rc<Ui>) {
+    edit_type(ui, None, |ui, id| crate::editor::show(ui, None, id));
+}
+
+/// `saved` gets the id of the type.
+fn edit_type(ui: &Rc<Ui>, id: Option<String>, saved: impl Fn(&Rc<Ui>, &str) + 'static) {
     let existing = id.as_ref().and_then(|id| ui.view().and_then(|v| v.state.as_ref().and_then(|s| s.template(id))));
     let page = adw::PreferencesPage::new();
     let head = adw::PreferencesGroup::new();
@@ -467,10 +485,9 @@ fn edit_type(p: &Rc<Panel>, id: Option<String>) {
     let save = gtk::Button::builder().label("Save").build();
     save.add_css_class("suggested-action");
     header.pack_end(&save);
-    let (wp, we, d) = (Rc::downgrade(p), Rc::downgrade(&ed), dialog.downgrade());
+    let (wu, we, d, saved) = (Rc::downgrade(ui), Rc::downgrade(&ed), dialog.downgrade(), Rc::new(saved));
     save.connect_clicked(move |_| {
-        let (Some(p), Some(ed), Some(d)) = (wp.upgrade(), we.upgrade(), d.upgrade()) else { return };
-        let Some(ui) = p.ui.upgrade() else { return };
+        let (Some(ui), Some(ed), Some(d)) = (wu.upgrade(), we.upgrade(), d.upgrade()) else { return };
         let n = name.text().trim().to_string();
         let fields: Vec<(Option<String>, String, FieldKind)> = ed
             .fields
@@ -485,20 +502,21 @@ fn edit_type(p: &Rc<Panel>, id: Option<String>) {
         if fields.is_empty() {
             return ui.toast("Add at least one field.");
         }
-        let (id, on) = (id.clone(), check.is_active());
+        let (id, on, saved) = (id.clone(), check.is_active(), saved.clone());
         Ui::spawn(async move {
             let r = vault::try_edit(&ui, move |st, clk| {
                 let id = match &id {
                     Some(id) => st.update_template(clk, id, &n, &fields).map(|()| id.clone())?,
                     None => st.add_template(clk, &n, &fields)?,
                 };
-                st.set_type_check(clk, &id, on)
+                st.set_type_check(clk, &id, on)?;
+                Ok(id)
             })
             .await;
             match r {
-                Some(Ok(())) => {
+                Some(Ok(id)) => {
                     d.close();
-                    p.refresh();
+                    saved(&ui, &id);
                 }
                 Some(Err(e)) => ui.toast(&e),
                 None => {}

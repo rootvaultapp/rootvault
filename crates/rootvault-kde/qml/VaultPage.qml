@@ -125,6 +125,11 @@ Kirigami.Page {
             icon.name: "list-add"
             visible: !page.readOnly
             Kirigami.Action { text: "Login"; shortcut: "Ctrl+N"; onTriggered: page.newItem("login") }
+            Kirigami.Action { separator: true }
+            Kirigami.Action {
+                text: "New item type…"
+                onTriggered: page.tool("TypeEditorPage.qml", { typeId: "", thenItem: true })
+            }
         },
         Kirigami.Action {
             text: "Edit"
@@ -195,7 +200,12 @@ Kirigami.Page {
             visible: modelData.id !== "login"
             onTriggered: page.newItem(modelData.id)
         }
-        onObjectAdded: (index, object) => newAction.children.push(object)
+        // Above the separator and "New item type…".
+        onObjectAdded: (index, object) => {
+            const c = Array.from(newAction.children)
+            c.splice(1 + index, 0, object)
+            newAction.children = c
+        }
         onObjectRemoved: (index, object) => {
             const c = Array.from(newAction.children)
             c.splice(c.indexOf(object), 1)

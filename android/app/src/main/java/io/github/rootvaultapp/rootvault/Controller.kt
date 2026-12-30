@@ -97,7 +97,8 @@ sealed interface Screen {
     data object Tags : Screen
     data object Types : Screen
     data object Wifi : Screen
-    data class TypeEditor(val id: String?) : Screen
+    /** [thenItem]: go on with a new item of the type once it is saved. */
+    data class TypeEditor(val id: String?, val thenItem: Boolean = false) : Screen
     data class History(val id: String) : Screen
     data class Fork(val fork: ForkView) : Screen
 }
@@ -978,6 +979,11 @@ class Controller(
 
     fun newItem(template: TemplateView) = navigate(Screen.Edit(null, template))
 
+    /** The form for a new item of an item type that was just made. */
+    fun newItemOf(type: String) = scope.launch {
+        templates().firstOrNull { it.id == type }?.let(::newItem)
+    }
+
     fun editItem(detail: ItemDetail) = run("Opening…") {
         val t = templates().firstOrNull { it.id == detail.template }
             ?: TemplateView(detail.template, detail.templateName, emptyList())
@@ -1039,8 +1045,10 @@ class Controller(
 
     fun removeTag(id: String) = changeItem("Deleting…", "Tag deleted", { engine.removeTag(id) })
 
-    fun saveItemType(id: String?, name: String, fields: List<TypeFieldSpec>, checkPasswords: Boolean, after: () -> Unit = {}) =
-        changeItem("Saving…", "Item type saved", { engine.saveItemType(id, name, fields, checkPasswords) }, after)
+    fun saveItemType(id: String?, name: String, fields: List<TypeFieldSpec>, checkPasswords: Boolean, after: (String) -> Unit = {}) {
+        var saved = ""
+        changeItem("Saving…", "Item type saved", { saved = engine.saveItemType(id, name, fields, checkPasswords) }) { after(saved) }
+    }
 
     fun removeItemType(id: String, after: () -> Unit = {}) =
         changeItem("Deleting…", "Item type deleted", { engine.removeItemType(id) }, after)

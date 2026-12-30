@@ -8,6 +8,8 @@ import io.github.rootvaultapp.Rootvault
 ReadablePage {
     id: page
     property string typeId: ""
+    // Go on with a new item of the type once it is saved (from the menu "New").
+    property bool thenItem: false
     title: typeId === "" ? "New item type" : "Edit item type"
     readonly property var kinds: [["text", "Text"], ["secret", "Secret"], ["url", "Web address"], ["email", "Email"],
                                   ["totp", "One-time code"], ["multiline", "Multi-line text"], ["bool", "Yes / No"], ["date", "Date"]]
@@ -34,8 +36,11 @@ ReadablePage {
         const list = []
         for (let i = 0; i < fields.count; i++)
             list.push({ key: fields.get(i).key, label: fields.get(i).label, kind: fields.get(i).kind })
-        win().call("saveType", { id: typeId, name: nameField.text, fields: list, checkPasswords: checkPasswords.checked }, function() {
-            win().pageStack.layers.pop()
+        win().call("saveType", { id: typeId, name: nameField.text, fields: list, checkPasswords: checkPasswords.checked }, function(id) {
+            const w = win()
+            w.pageStack.layers.pop()
+            if (thenItem)
+                w.pageStack.layers.push(Qt.resolvedUrl("EditorPage.qml"), { itemId: "", template: id })
         }, function(e) { error.text = e })
     }
 

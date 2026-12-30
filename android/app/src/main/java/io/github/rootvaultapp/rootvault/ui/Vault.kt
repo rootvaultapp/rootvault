@@ -239,6 +239,16 @@ fun VaultScreen(c: Controller) {
                             Modifier.fillMaxWidth().clickable { templates = null; c.newItem(t) }.padding(vertical = 12.dp),
                         )
                     }
+                    item {
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                        Text(
+                            "New item type…",
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.fillMaxWidth()
+                                .clickable { templates = null; c.navigate(Screen.TypeEditor(null, thenItem = true)) }
+                                .padding(vertical = 12.dp),
+                        )
+                    }
                 }
             },
             confirmButton = {},
