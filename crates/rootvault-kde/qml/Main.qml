@@ -49,6 +49,26 @@ Kirigami.ApplicationWindow {
         return tagColors[name] || name || tagColors.gray
     }
 
+    // Dates in the format of the region, which Qt knows; rootvault_desktop::dates does the rest.
+    readonly property var dateSample: {
+        const at = new Date(1999, 10, 22, 21, 5)
+        return { date: at.toLocaleDateString(Qt.locale(), Locale.ShortFormat), time: at.toLocaleTimeString(Qt.locale(), Locale.ShortFormat) }
+    }
+    readonly property string dateHint: dates("hint", "")
+    function dates(what, value) {
+        return JSON.parse(Controller.query("date", JSON.stringify({ sample: dateSample, what: what, value: value })))
+    }
+    // A stored value (YYYY-MM-DD) as the user reads it.
+    function showDate(value) { return dates("show", value) }
+    // The stored form of a typed date, or "".
+    function parseDate(text) { return dates("parse", text) }
+    // Text in a date field that is no date.
+    function isOddDate(text) { return dates("odd", text) !== "" }
+    // A text of the core with stored dates in it.
+    function datesIn(text) { return dates("text", text) }
+    // A time stamp (milliseconds) in local time.
+    function moment(ms) { return dates("moment", Qt.formatDateTime(new Date(ms), "yyyy-MM-dd hh:mm")) }
+
     function toast(text) {
         showPassiveNotification(text, "long")
     }

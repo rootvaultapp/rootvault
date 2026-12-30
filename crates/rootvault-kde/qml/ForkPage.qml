@@ -61,7 +61,7 @@ ReadablePage {
                 required property var modelData
                 required property int index
                 text: "Keep the version made by " + modelData.author
-                subtitle: Qt.formatDateTime(new Date(modelData.time), "yyyy-MM-dd hh:mm") + " · devices: " + modelData.members.join(", ")
+                subtitle: applicationWindow().moment(modelData.time) + " · devices: " + modelData.members.join(", ")
                           + (modelData.blocks > 1 ? " · " + modelData.blocks + " changes" : "")
                           + (modelData.member ? "" : "\nThis device is not part of this version.")
                 onClicked: page.resolve("keep", index)

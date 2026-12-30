@@ -91,7 +91,7 @@ ReadablePage {
                                 Layout.fillWidth: true
                                 spacing: 0
                                 QQC2.Label { Layout.fillWidth: true; text: finding.modelData.title; elide: Text.ElideRight; textFormat: Text.PlainText }
-                                QQC2.Label { Layout.fillWidth: true; text: finding.modelData.detail; wrapMode: Text.Wrap; opacity: 0.7; textFormat: Text.PlainText }
+                                QQC2.Label { Layout.fillWidth: true; text: finding.modelData.dated ? page.win().datesIn(finding.modelData.detail) : finding.modelData.detail; wrapMode: Text.Wrap; opacity: 0.7; textFormat: Text.PlainText }
                             }
                             Kirigami.Icon { source: "go-next"; implicitWidth: Kirigami.Units.iconSizes.small; implicitHeight: implicitWidth }
                         }

@@ -27,7 +27,7 @@ Kirigami.Dialog {
     }
 
     function note(e) {
-        const t = Qt.formatDateTime(new Date(e.ms), "yyyy-MM-dd hh:mm")
+        const t = applicationWindow().moment(e.ms)
         return e.current ? "current · " + t : (e.lost ? t + " · lost a concurrent edit" : t)
     }
 
@@ -60,13 +60,14 @@ Kirigami.Dialog {
                         id: entry
                         required property var modelData
                         required property int index
+                        readonly property string shownValue: modelData.date ? applicationWindow().showDate(modelData.value) : modelData.value
                         Layout.fillWidth: true
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 0
                             QQC2.Label {
                                 Layout.fillWidth: true
-                                text: entry.modelData.secret ? "••••••••••" : entry.modelData.value
+                                text: entry.modelData.secret ? "••••••••••" : entry.shownValue
                                 elide: Text.ElideRight
                                 textFormat: Text.PlainText
                             }
@@ -79,7 +80,8 @@ Kirigami.Dialog {
                             display: QQC2.AbstractButton.IconOnly
                             QQC2.ToolTip.text: text
                             QQC2.ToolTip.visible: hovered
-                            onClicked: Controller.copyHistory(dialog.itemId, group.modelData.key, entry.index, group.modelData.label)
+                            onClicked: entry.modelData.date ? Controller.copyText(entry.shownValue, false, group.modelData.label)
+                                : Controller.copyHistory(dialog.itemId, group.modelData.key, entry.index, group.modelData.label)
                         }
                         QQC2.ToolButton {
                             visible: dialog.canRestore && !entry.modelData.current

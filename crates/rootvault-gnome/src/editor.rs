@@ -31,6 +31,8 @@ const KINDS: [(FieldKind, &str); 8] = [
 
 enum Input {
     Entry(adw::EntryRow),
+    /// A date, typed in the format of the region.
+    Date(adw::EntryRow),
     Text(gtk::TextView),
     Bool(adw::SwitchRow),
     /// A secret of several lines (a private key): a text area hidden until shown.
@@ -59,6 +61,7 @@ impl FieldRow {
     fn set(&self, v: &str) {
         match &self.input {
             Input::Entry(e) => e.set_text(v),
+            Input::Date(e) => e.set_text(&widgets::dates().show(v)),
             Input::Text(t) | Input::Hidden(t) => t.buffer().set_text(v),
             Input::Bool(s) => s.set_active(v == "yes"),
         }
@@ -73,6 +76,8 @@ impl Input {
     fn get(&self) -> Zeroizing<String> {
         Zeroizing::new(match self {
             Input::Entry(e) => e.text().to_string(),
+            // What is no date is kept as text.
+            Input::Date(e) => widgets::parse_date(&e.text()).unwrap_or_else(|| e.text().to_string()),
             Input::Text(t) | Input::Hidden(t) => {
                 let b = t.buffer();
                 b.text(&b.start_iter(), &b.end_iter(), false).to_string()
@@ -401,6 +406,86 @@ async fn in_background(f: impl FnOnce() -> Result<Network, String> + Send + 'sta
     gtk::gio::spawn_blocking(f).await.unwrap_or_else(|_| Err("Cannot read this picture.".into()))
 }
 
+/// A calendar for a date field, and a note while its text is no date.
+fn date_entry(e: &adw::EntryRow) {
+    let note = gtk::Label::builder().label("Not a date").tooltip_text("Saved as text. Watchtower cannot tell when it expires.").build();
+    note.add_css_class("caption");
+    note.add_css_class("warning");
+    let odd = |e: &adw::EntryRow| widgets::dates().is_odd(&e.text());
+    note.set_visible(odd(e));
+    e.add_suffix(&note);
+    let n = note.downgrade();
+    e.connect_changed(move |e| {
+        if let Some(n) = n.upgrade() {
+            n.set_visible(odd(e));
+        }
+    });
+    // "4.12.26" becomes "04.12.2026" once the user goes on.
+    let focus = gtk::EventControllerFocus::new();
+    let w = e.downgrade();
+    focus.connect_leave(move |_| {
+        let Some(e) = w.upgrade() else { return };
+        if let Some(date) = widgets::parse_date(&e.text()) {
+            let full = widgets::dates().show(&date);
+            if full != e.text() {
+                e.set_text(&full);
+            }
+        }
+    });
+    // On the text itself: the calendar button is inside the row too.
+    if let Some(text) = e.delegate() {
+        text.upcast_ref::<gtk::Widget>().add_controller(focus);
+    }
+
+    let calendar = gtk::Calendar::new();
+    let pop = gtk::Popover::builder().child(&calendar).build();
+    let button = gtk::MenuButton::builder().icon_name("x-office-calendar-symbolic").tooltip_text("Pick a date").valign(gtk::Align::Center).popover(&pop).build();
+    button.add_css_class("flat");
+    // Showing the date of the field selects its day as well; that is no choice of the user.
+    let opening = Rc::new(Cell::new(false));
+    let (w, c, o) = (e.downgrade(), calendar.downgrade(), opening.clone());
+    pop.connect_show(move |_| {
+        let (Some(e), Some(c)) = (w.upgrade(), c.upgrade()) else { return };
+        let typed = widgets::parse_date(&e.text()).and_then(|d| rootvault_desktop::dates::stored(&d));
+        let day = match typed {
+            Some((y, m, d)) => glib::DateTime::from_local(y as i32, m as i32, d as i32, 12, 0, 0.0),
+            None => glib::DateTime::now_local(),
+        };
+        if let Ok(day) = day {
+            o.set(true);
+            c.set_date(Some(&day));
+            o.set(false);
+        }
+    });
+    let (w, p) = (e.downgrade(), pop.downgrade());
+    let pick = Rc::new(move |c: &gtk::Calendar| {
+        let (Some(e), Some(p)) = (w.upgrade(), p.upgrade()) else { return };
+        if let Ok(day) = c.date().format("%Y-%m-%d") {
+            e.set_text(&widgets::dates().show(&day));
+        }
+        p.popdown();
+    });
+    let choose = pick.clone();
+    calendar.connect_day_selected(move |c| {
+        if !opening.get() {
+            choose(c);
+        }
+    });
+    // GTK says nothing when the day that is marked already is clicked, such as today.
+    let click = gtk::GestureClick::new();
+    click.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let c = calendar.downgrade();
+    click.connect_pressed(move |_, _, x, y| {
+        let Some(c) = c.upgrade() else { return };
+        let day = c.pick(x, y, gtk::PickFlags::DEFAULT).and_downcast::<gtk::Label>();
+        if day.is_some_and(|l| l.has_css_class("day-number") && !l.has_css_class("other-month") && l.text() == c.date().day_of_month().to_string()) {
+            pick(&c);
+        }
+    });
+    calendar.add_controller(click);
+    e.add_suffix(&button);
+}
+
 fn strength_note(label: &gtk::Label, value: &str) {
     for c in ["error", "warning", "success"] {
         label.remove_css_class(c);
@@ -526,7 +611,7 @@ impl Editor {
                 _ => {
                     let title = match kind {
                         FieldKind::Totp => format!("{label} (setup key or otpauth:// address)"),
-                        FieldKind::Date => format!("{label} (YYYY-MM-DD)"),
+                        FieldKind::Date => format!("{label} ({})", widgets::dates().hint()),
                         _ => label.to_string(),
                     };
                     let e: adw::EntryRow = if kind.is_sensitive() {
@@ -534,7 +619,7 @@ impl Editor {
                     } else {
                         adw::EntryRow::builder().title(&title).use_markup(false).build()
                     };
-                    e.set_text(v);
+                    e.set_text(&if kind == FieldKind::Date { widgets::dates().show(v) } else { v.to_string() });
                     if kind == FieldKind::Secret {
                         let note = gtk::Label::new(None);
                         note.add_css_class("caption");
@@ -558,6 +643,8 @@ impl Editor {
                         e.add_suffix(&self.username_menu(&e));
                     } else if kind == FieldKind::Email {
                         e.add_suffix(&self.email_menu(&e));
+                    } else if kind == FieldKind::Date {
+                        date_entry(&e);
                     }
                     let w = Rc::downgrade(self);
                     e.connect_changed(move |_| {
@@ -565,13 +652,13 @@ impl Editor {
                             ed.touch();
                         }
                     });
-                    (e.clone().upcast(), Input::Entry(e))
+                    (e.clone().upcast(), if kind == FieldKind::Date { Input::Date(e) } else { Input::Entry(e) })
                 }
             }
         };
         if let Some(r) = &remove {
             match &input {
-                Input::Entry(e) => e.add_suffix(r),
+                Input::Entry(e) | Input::Date(e) => e.add_suffix(r),
                 Input::Bool(s) => s.add_suffix(r),
                 Input::Text(_) | Input::Hidden(_) => {}
             }

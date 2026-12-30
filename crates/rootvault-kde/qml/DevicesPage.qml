@@ -20,7 +20,7 @@ ReadablePage {
         target: Controller
         function onRevisionChanged() { page.load() }
     }
-    function time(ms) { return Qt.formatDateTime(new Date(ms), "yyyy-MM-dd hh:mm") }
+    function time(ms) { return applicationWindow().moment(ms) }
 
     // The master password, then `op` with `args` plus the password.
     function withMaster(title, intro, action, destructive, op, args, done) {

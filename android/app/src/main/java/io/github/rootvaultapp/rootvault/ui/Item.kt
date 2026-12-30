@@ -72,6 +72,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.rootvaultapp.rootvault.Controller
+import io.github.rootvaultapp.rootvault.DateStyle
 import io.github.rootvaultapp.rootvault.Screen
 import io.github.rootvaultapp.rootvault.core.Draft
 import io.github.rootvaultapp.rootvault.core.DraftChanges
@@ -208,6 +209,7 @@ private fun FieldRow(c: Controller, itemId: String, f: FieldView, rev: Int) {
     val sourceView = LocalView.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val dates = remember { DateStyle.ofRegion() }
     var revealed by remember(f.key, rev) { mutableStateOf<String?>(null) }
     var totp by remember(f.key) { mutableStateOf<TotpCode?>(null) }
     if (f.kind == FieldType.TOTP) {
@@ -222,6 +224,7 @@ private fun FieldRow(c: Controller, itemId: String, f: FieldView, rev: Int) {
         f.kind == FieldType.TOTP -> totp?.let { "${it.code.chunked(3).joinToString(" ")}   (${it.secondsLeft} s)" } ?: "…"
         f.sensitive -> revealed ?: "••••••••"
         f.kind == FieldType.BOOL -> if (isYes(f.value)) "Yes" else "No"
+        f.kind == FieldType.DATE -> dates.show(f.value.orEmpty())
         else -> f.value ?: ""
     }
     ListItem(
@@ -249,7 +252,7 @@ private fun FieldRow(c: Controller, itemId: String, f: FieldView, rev: Int) {
                     when {
                         f.kind == FieldType.TOTP -> c.copyTotp(itemId, f.key, sourceView::hasWindowFocus)
                         f.sensitive -> c.copyField(itemId, f.key, f.label, true, sourceView::hasWindowFocus)
-                        else -> c.copyText(f.label, f.value ?: "")
+                        else -> c.copyText(f.label, if (f.kind == FieldType.DATE) shown else f.value ?: "")
                     }
                 }) { Icon(Icons.Default.ContentCopy, "Copy") }
             }
@@ -268,6 +271,7 @@ private val customKinds = listOf(
     FieldType.EMAIL to "Email",
     FieldType.MULTILINE to "Multi-line text",
     FieldType.TOTP to "One-time code (TOTP)",
+    FieldType.DATE to "Date",
 )
 
 /** A field row of the item form. `custom`: not part of the template, so it can be removed. */
@@ -422,6 +426,7 @@ fun EditScreen(c: Controller, s: Screen.Edit) {
                     },
                     modifier = Modifier.toggleable(value = isYes(v), role = Role.Switch) { values[key] = if (it) "yes" else "no" },
                 )
+                FieldType.DATE -> DateField(v, { values[key] = it }, label, trailing = remove)
                 else -> if (key == "username") {
                     Field(
                         v, { values[key] = it }, label,

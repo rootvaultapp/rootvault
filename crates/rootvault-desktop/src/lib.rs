@@ -9,6 +9,7 @@ pub mod backend;
 pub mod browser;
 pub mod clipboard;
 pub mod config;
+pub mod dates;
 pub mod lock_watch;
 pub mod print;
 pub mod tray;

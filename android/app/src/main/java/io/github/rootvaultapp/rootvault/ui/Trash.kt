@@ -27,6 +27,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import io.github.rootvaultapp.rootvault.Controller
+import io.github.rootvaultapp.rootvault.DateStyle
+import io.github.rootvaultapp.rootvault.core.FieldType
 import io.github.rootvaultapp.rootvault.Screen
 import io.github.rootvaultapp.rootvault.core.ItemHistory
 import io.github.rootvaultapp.rootvault.core.ItemVersion
@@ -107,10 +109,13 @@ private fun time(ms: ULong): String =
 fun HistoryScreen(c: Controller, id: String) {
     var groups by remember(id) { mutableStateOf<List<ItemHistory>?>(null) }
     var trashed by remember(id) { mutableStateOf(false) }
+    var dateFields by remember(id) { mutableStateOf(emptySet<String>()) }
     LaunchedEffect(id, c.view) {
         groups = try {
             // Any edit takes an item out of the trash, so a trashed item is restored first.
-            trashed = c.item(id).trashNote != null
+            val item = c.item(id)
+            trashed = item.trashNote != null
+            dateFields = item.fields.filter { it.kind == FieldType.DATE }.map { it.key }.toSet()
             c.itemHistory(id)
         } catch (e: CancellationException) {
             throw e
@@ -130,20 +135,22 @@ fun HistoryScreen(c: Controller, id: String) {
         )
         list.forEach { g ->
             Text(g.label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp))
-            g.entries.forEach { e -> VersionRow(c, id, g, e, writable) }
+            g.entries.forEach { e -> VersionRow(c, id, g, e, writable, date = g.key in dateFields) }
         }
     }
 }
 
 @Composable
-private fun VersionRow(c: Controller, id: String, g: ItemHistory, e: ItemVersion, writable: Boolean) {
+private fun VersionRow(c: Controller, id: String, g: ItemHistory, e: ItemVersion, writable: Boolean, date: Boolean) {
     val sourceView = LocalView.current
     val scope = rememberCoroutineScope()
+    val dates = remember { DateStyle.ofRegion() }
     var revealed by remember(e.version) { mutableStateOf<String?>(null) }
     val key = g.key
     val shown = when {
         e.removed -> "(removed)"
         e.sensitive -> revealed ?: "••••••••"
+        date -> dates.show(e.value.orEmpty())
         else -> e.value.orEmpty()
     }
     ListItem(
@@ -176,7 +183,7 @@ private fun VersionRow(c: Controller, id: String, g: ItemHistory, e: ItemVersion
                         if (e.sensitive && key != null) {
                             c.copyHistoryValue(id, key, e.version, g.label, true, sourceView::hasWindowFocus)
                         } else {
-                            c.copyText(g.label, e.value.orEmpty())
+                            c.copyText(g.label, shown)
                         }
                     }) { Icon(Icons.Default.ContentCopy, "Copy") }
                 }

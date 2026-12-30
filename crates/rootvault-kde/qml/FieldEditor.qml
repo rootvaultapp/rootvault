@@ -23,12 +23,21 @@ RowLayout {
     // A field of one line.
     Kirigami.ActionTextField {
         id: line
-        visible: !row.area && row.kind !== "bool" && row.kind !== "secret" && row.kind !== "totp"
+        visible: !row.area && !["bool", "secret", "totp", "date"].includes(row.kind)
         Layout.fillWidth: true
         text: row.model.value
-        placeholderText: row.kind === "date" ? "YYYY-MM-DD" : ""
         onTextEdited: row.setValue(text)
         onAccepted: row.editor.submit()
+    }
+    Loader {
+        active: row.kind === "date"
+        visible: active
+        Layout.fillWidth: true
+        sourceComponent: DateField {
+            initial: row.model.value
+            onEdited: (value) => row.setValue(value)
+            onAccepted: row.editor.submit()
+        }
     }
     Kirigami.PasswordField {
         id: secret

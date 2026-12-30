@@ -54,7 +54,7 @@ ReadablePage {
                     spacing: 0
                     QQC2.Label { Layout.fillWidth: true; text: row.modelData.title; font.bold: true; wrapMode: Text.Wrap }
                     QQC2.Label { Layout.fillWidth: true; text: row.modelData.message; wrapMode: Text.Wrap; textFormat: Text.PlainText }
-                    QQC2.Label { text: Qt.formatDateTime(new Date(row.modelData.time), "yyyy-MM-dd hh:mm"); opacity: 0.7; font: Kirigami.Theme.smallFont }
+                    QQC2.Label { text: applicationWindow().moment(row.modelData.time); opacity: 0.7; font: Kirigami.Theme.smallFont }
                 }
                 QQC2.Button {
                     text: row.modelData.fork ? "Resolve…" : "Dismiss"

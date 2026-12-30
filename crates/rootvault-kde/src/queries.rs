@@ -23,6 +23,7 @@ pub fn run(v: Option<&View>, name: &str, a: &Value) -> Value {
         "types" => types(v),
         "exportTypes" => export_types(v, a),
         "audit" => audit(v),
+        "date" => date(a),
         "devices" => v.map(crate::ops::devices).unwrap_or(Value::Null),
         "alerts" => v.map(crate::ops::alerts).unwrap_or(Value::Null),
         "links" => v.map(crate::ops::links).unwrap_or(Value::Null),
@@ -35,6 +36,27 @@ pub fn run(v: Option<&View>, name: &str, a: &Value) -> Value {
         "ruleCheck" => rule_check(v, a),
         _ => json!({ "error": format!("unknown query “{name}”") }),
     }
+}
+
+/// `{sample: {date, time}, what, value}`: a date in the format of the region that the sample
+/// shows (see `rootvault_desktop::dates`).
+fn date(a: &Value) -> Value {
+    let sample = |k: &str| a.get("sample").and_then(|x| x.get(k)).and_then(Value::as_str).unwrap_or("");
+    let style = rootvault_desktop::dates::DateStyle::from_samples(sample("date"), sample("time"));
+    let value = s(a, "value");
+    json!(match s(a, "what") {
+        "hint" => style.hint(),
+        "show" => style.show(value),
+        "text" => style.in_text(value),
+        "odd" => if style.is_odd(value) { "yes" } else { "" }.to_string(),
+        "parse" => style.parse(value, rootvault_desktop::dates::this_year()).unwrap_or_default(),
+        // "2026-12-04 21:07"
+        "moment" => match value.split_once(' ').map(|(day, time)| (day, time.split_once(':'))) {
+            Some((day, Some((h, m)))) => style.moment(day, h.parse().unwrap_or(0), m.parse().unwrap_or(0)),
+            _ => value.to_string(),
+        },
+        _ => String::new(),
+    })
 }
 
 /// The choices of the autofill rule dialog: `[{label, pattern}]`, in index order.
@@ -200,7 +222,7 @@ fn audit(v: Option<&View>) -> Value {
                 json!({
                     "title": format!("{} ({})", c.title(), list.len()),
                     "advice": c.advice(),
-                    "findings": list.iter().map(|f| json!({ "item": f.item, "title": f.title, "detail": f.detail })).collect::<Vec<_>>(),
+                    "findings": list.iter().map(|f| json!({ "item": f.item, "title": f.title, "detail": f.detail, "dated": matches!(c, Check::Expired | Check::Expiring) })).collect::<Vec<_>>(),
                 })
             })
         })

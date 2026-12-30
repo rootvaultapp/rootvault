@@ -67,7 +67,7 @@ ReadablePage {
                         textFormat: Text.PlainText
                     }
                     QQC2.Label {
-                        text: row.modelData.kind + " · " + Qt.formatDateTime(new Date(row.modelData.ms), "yyyy-MM-dd hh:mm")
+                        text: row.modelData.kind + " · " + applicationWindow().moment(row.modelData.ms)
                         opacity: 0.7
                         font: Kirigami.Theme.smallFont
                     }

@@ -17,6 +17,7 @@ fn main() {
             "qml/HistoryDialog.qml",
             "qml/EditorPage.qml",
             "qml/FieldEditor.qml",
+            "qml/DateField.qml",
             "qml/ColorPicker.qml",
             "qml/TagDialog.qml",
             "qml/GeneratorPage.qml",

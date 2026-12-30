@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.rootvaultapp.rootvault.Controller
+import io.github.rootvaultapp.rootvault.DateStyle
 import io.github.rootvaultapp.rootvault.Screen
 import io.github.rootvaultapp.rootvault.core.AuditGroup
 import io.github.rootvaultapp.rootvault.core.AuditView
@@ -96,10 +97,13 @@ private fun Group(c: Controller, g: AuditGroup) {
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
     )
     Text(g.advice, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+    // The core writes dates as they are stored; the other groups may quote titles of items.
+    val dates = remember { DateStyle.ofRegion() }
+    val dated = g.title.startsWith("Expir")
     g.findings.forEach { f ->
         ListItem(
             headlineContent = { Text(f.title) },
-            supportingContent = { if (f.detail.isNotEmpty()) Text(f.detail) },
+            supportingContent = { if (f.detail.isNotEmpty()) Text(if (dated) dates.inText(f.detail) else f.detail) },
             modifier = Modifier.clickable { c.navigate(Screen.Item(f.item)) },
         )
     }

@@ -8,6 +8,7 @@ use adw::prelude::*;
 use gtk::{gdk, glib};
 use rootvault_core::model::TAG_COLORS;
 use rootvault_core::pairing::Code;
+use rootvault_desktop::dates::{self, DateStyle};
 use zeroize::Zeroizing;
 
 use crate::ui::Ui;
@@ -364,11 +365,28 @@ where
     }
 }
 
+/// How the user's region writes dates (`LC_TIME`).
+pub fn dates() -> Rc<DateStyle> {
+    thread_local! {
+        static STYLE: Rc<DateStyle> = {
+            let (y, m, d, hour, minute) = dates::SAMPLE;
+            let at = glib::DateTime::from_local(y, m, d, hour, minute, 0.0).ok();
+            let text = |f: &str| at.as_ref().and_then(|t| t.format(f).ok()).map(|s| s.to_string()).unwrap_or_default();
+            Rc::new(DateStyle::from_samples(&text("%x"), &text("%X")))
+        };
+    }
+    STYLE.with(Rc::clone)
+}
+
+/// The stored form (`YYYY-MM-DD`) of a date the user typed.
+pub fn parse_date(text: &str) -> Option<String> {
+    dates().parse(text, dates::this_year())
+}
+
 /// A time stamp (milliseconds since the epoch) in local time.
 pub fn fmt_time(ms: u64) -> String {
     glib::DateTime::from_unix_local((ms / 1000) as i64)
-        .and_then(|t| t.format("%Y-%m-%d %H:%M"))
-        .map(|s| s.to_string())
+        .and_then(|t| Ok(dates().moment(&t.format("%Y-%m-%d")?, t.hour() as u32, t.minute() as u32)))
         .unwrap_or_default()
 }
 

@@ -155,7 +155,7 @@ ReadablePage {
                 required property var modelData
                 Kirigami.FormData.label: paired.modelData === page.browser.paired[0] ? "Allowed browsers:" : ""
                 QQC2.Label {
-                    text: paired.modelData.name + " · allowed on " + Qt.formatDate(new Date(paired.modelData.added * 1000), Qt.DefaultLocaleShortDate)
+                    text: paired.modelData.name + " · allowed on " + applicationWindow().showDate(Qt.formatDate(new Date(paired.modelData.added * 1000), "yyyy-MM-dd"))
                     textFormat: Text.PlainText
                 }
                 QQC2.ToolButton {

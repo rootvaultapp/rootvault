@@ -83,6 +83,7 @@ ColumnLayout {
                         font.family: fieldRow.modelData.kind === "secret" && fieldRow.shown ? "monospace" : Kirigami.Theme.defaultFont.family
                         text: fieldRow.modelData.kind === "secret" ? (fieldRow.shown ? fieldRow.revealed : detail.mask)
                             : fieldRow.modelData.kind === "totp" ? totpText.text
+                            : fieldRow.modelData.kind === "date" ? applicationWindow().showDate(fieldRow.modelData.value)
                             : fieldRow.modelData.value
                     }
                     QtObject {
@@ -124,7 +125,8 @@ ColumnLayout {
                     display: QQC2.AbstractButton.IconOnly
                     QQC2.ToolTip.text: text
                     QQC2.ToolTip.visible: hovered
-                    onClicked: Controller.copyField(detail.item.id, fieldRow.modelData.key, fieldRow.modelData.kind === "totp" ? "One-time code" : fieldRow.modelData.label)
+                    onClicked: fieldRow.modelData.kind === "date" ? Controller.copyText(valueLabel.text, false, fieldRow.modelData.label)
+                        : Controller.copyField(detail.item.id, fieldRow.modelData.key, fieldRow.modelData.kind === "totp" ? "One-time code" : fieldRow.modelData.label)
                 }
                 QQC2.ToolButton {
                     visible: fieldRow.modelData.kind === "secret"
@@ -170,7 +172,7 @@ ColumnLayout {
             Layout.fillWidth: true
             opacity: 0.6
             font: Kirigami.Theme.smallFont
-            text: detail.item ? "Created " + Qt.formatDateTime(new Date(detail.item.created), "yyyy-MM-dd hh:mm") + " · id " + detail.item.shortId : ""
+            text: detail.item ? "Created " + applicationWindow().moment(detail.item.created) + " · id " + detail.item.shortId : ""
         }
     }
 

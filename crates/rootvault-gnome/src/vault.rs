@@ -722,8 +722,9 @@ impl VaultPage {
                     row.add_suffix(&copy_button(&ui, &f.value, false, &f.label));
                 }
                 FieldKind::Text | FieldKind::Email | FieldKind::Date => {
-                    row.set_subtitle(&f.value);
-                    row.add_suffix(&copy_button(&ui, &f.value, false, &f.label));
+                    let value = shown_value(f);
+                    row.set_subtitle(&value);
+                    row.add_suffix(&copy_button(&ui, &value, false, &f.label));
                 }
             }
             group.add(&row);
@@ -762,6 +763,11 @@ impl VaultPage {
         d.set_child(Some(&tv));
         ui.present(&d);
     }
+}
+
+/// A value that is not secret as the user reads it: dates in the format of the region.
+fn shown_value(f: &rootvault_core::model::Field) -> String {
+    if f.kind == FieldKind::Date { widgets::dates().show(&f.value) } else { f.value.clone() }
 }
 
 fn group_digits(code: &str) -> String {
@@ -876,9 +882,10 @@ fn history_page(ui: &Rc<Ui>, dialog: &adw::Dialog, id: &str, item: &Item, read_o
                     r
                 }
                 Some(f) => {
-                    let r = widgets::row(&f.value, &note);
-                    if !f.value.is_empty() {
-                        r.add_suffix(&copy_button(ui, &f.value, false, &f.label));
+                    let value = shown_value(f);
+                    let r = widgets::row(&value, &note);
+                    if !value.is_empty() {
+                        r.add_suffix(&copy_button(ui, &value, false, &f.label));
                     }
                     r
                 }

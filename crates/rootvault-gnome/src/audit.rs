@@ -65,7 +65,9 @@ fn build(p: &Rc<Panel>, ui: &Rc<Ui>) -> adw::PreferencesPage {
         }
         let g = adw::PreferencesGroup::builder().title(format!("{} ({})", c.title(), list.len())).description(c.advice()).build();
         for f in list {
-            let row = widgets::row(&f.title, &f.detail);
+            // The core writes dates as they are stored.
+            let detail = if matches!(c, Check::Expired | Check::Expiring) { widgets::dates().in_text(&f.detail) } else { f.detail.clone() };
+            let row = widgets::row(&f.title, &detail);
             row.set_subtitle_lines(0);
             row.set_activatable(true);
             row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));

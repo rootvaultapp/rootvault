@@ -262,7 +262,7 @@ pub fn history(v: &View, id: &str) -> Value {
                 let mut e = match val {
                     None => json!({ "value": "(removed)", "ms": ms, "current": current, "lost": lost, "secret": false, "removed": true }),
                     Some(f) if f.kind.is_sensitive() => json!({ "value": "", "ms": ms, "current": current, "lost": lost, "secret": true }),
-                    Some(f) => json!({ "value": f.value, "ms": ms, "current": current, "lost": lost, "secret": false }),
+                    Some(f) => json!({ "value": f.value, "ms": ms, "current": current, "lost": lost, "secret": false, "date": f.kind == FieldKind::Date }),
                 };
                 if !current {
                     e["version"] = json!(hlc.to_string());
