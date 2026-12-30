@@ -13,6 +13,10 @@ struct Fake {
     next: u32,
     reads: usize,
     fail_add: bool,
+    /// As on Windows: passwords go in, but not out.
+    secretive: bool,
+    /// Networks whose adapter is not in the computer.
+    away: std::collections::BTreeSet<String>,
 }
 
 impl Fake {
@@ -33,10 +37,17 @@ impl System for Fake {
         let mut v: Vec<Saved> = self
             .nets
             .iter()
+            .filter(|(id, _)| !self.away.contains(*id))
             .map(|(id, (n, admin))| Saved { id: id.clone(), name: n.name.clone(), ssid: n.ssid.clone(), security: Some(n.security), hidden: n.hidden, needs_admin: *admin })
             .collect();
         v.push(Saved { id: "eap".into(), name: "eduroam".into(), ssid: "eduroam".into(), security: None, hidden: false, needs_admin: false });
         Ok(v)
+    }
+    fn reads_passwords(&self) -> bool {
+        !self.secretive
+    }
+    fn away(&self, id: &str) -> bool {
+        self.away.contains(id)
     }
     fn password(&mut self, saved: &Saved) -> SysResult<Zeroizing<String>> {
         self.reads += 1;
@@ -418,4 +429,67 @@ fn phone_leaves_out_what_android_refuses() {
     let nets = phone::networks(&e.s);
     assert!(nets.iter().find(|n| n.id == twin).unwrap().net.is_ok());
     assert!(nets.iter().find(|n| n.id == ok).unwrap().net.is_err());
+}
+
+#[test]
+fn a_system_that_keeps_its_passwords() {
+    let mut e = env();
+    let mut sys = Fake { secretive: true, ..Fake::default() };
+    let shared = sys.put(net("cafe", "cafe", "for everybody"), true);
+    sys.put(net("mine", "mine", "made by hand"), false);
+    let home = add_item(&mut e.s, "Home", &[("ssid", "home"), ("password", "secret12")]);
+    add_item(&mut e.s, "Cafe", &[("ssid", "cafe"), ("password", "other pw")]);
+    set(&mut e.s, true, true);
+
+    let r = sync(&mut e.s, &mut sys, false).unwrap();
+    assert_eq!((r.added_to_system, r.added_to_vault, r.waiting_for_admin), (1, 0, 1), "{r:?}");
+    assert_eq!(sys.by_ssid("home").unwrap().password.as_str(), "secret12");
+    assert_eq!(sys.nets[&shared].0.password.as_str(), "for everybody", "a network of all users stays as it is");
+    assert_eq!(wifi_items(&e.s).len(), 2, "nothing comes into the vault");
+    assert!(!sync(&mut e.s, &mut sys, false).unwrap().changed());
+
+    // A change in the vault is written, one on the computer is not noticed.
+    e.s.edit(|st, clk| st.set_value(clk, &home, "password", "changed1", None)).unwrap();
+    assert_eq!(sync(&mut e.s, &mut sys, false).unwrap().updated_in_system, 1);
+    assert_eq!(sys.by_ssid("home").unwrap().password.as_str(), "changed1");
+    let id = e.s.wifi_sync().links[&home].id.clone();
+    sys.nets.get_mut(&id).unwrap().0.password = Zeroizing::new("by hand".into());
+    assert!(!sync(&mut e.s, &mut sys, false).unwrap().changed());
+
+    // An own network from before is taken over: the vault wins.
+    let mine = add_item(&mut e.s, "Mine", &[("ssid", "mine"), ("password", "from vault")]);
+    let r = sync(&mut e.s, &mut sys, false).unwrap();
+    assert_eq!((r.updated_in_system, r.added_to_system), (1, 0));
+    assert_eq!(sys.by_ssid("mine").unwrap().password.as_str(), "from vault");
+
+    // Removed by the user here: stays away. Moved to the trash in the vault: removed here.
+    sys.remove(&id).unwrap();
+    assert!(!sync(&mut e.s, &mut sys, false).unwrap().changed());
+    assert!(e.s.wifi_sync().skipped.contains(&home));
+    e.s.edit(|st, clk| st.delete_item(clk, &mine)).unwrap();
+    assert_eq!(sync(&mut e.s, &mut sys, false).unwrap().removed_from_system, 1);
+    assert!(sys.by_ssid("mine").is_none());
+    assert_eq!(sys.reads, 0, "no password is ever asked for");
+}
+
+#[test]
+fn another_adapter_gets_the_networks_too() {
+    let mut e = env();
+    let mut sys = Fake { secretive: true, ..Fake::default() };
+    let home = add_item(&mut e.s, "Home", &[("ssid", "home"), ("password", "secret12")]);
+    let gone = add_item(&mut e.s, "Gone", &[("ssid", "gone"), ("password", "secret12")]);
+    set(&mut e.s, false, true);
+    assert_eq!(sync(&mut e.s, &mut sys, false).unwrap().added_to_system, 2);
+    let (first, second) = (e.s.wifi_sync().links[&home].id.clone(), e.s.wifi_sync().links[&gone].id.clone());
+
+    sys.away.extend([first.clone(), second.clone()]);
+    e.s.edit(|st, clk| st.delete_item(clk, &gone)).unwrap();
+    let r = sync(&mut e.s, &mut sys, false).unwrap();
+    assert_eq!((r.added_to_system, r.removed_from_system), (1, 0), "{r:?}");
+    assert!(e.s.wifi_sync().skipped.is_empty() && e.s.wifi_sync().links[&home].id != first);
+
+    // The old one is back: what left the vault meanwhile is removed there.
+    sys.away.clear();
+    assert_eq!(sync(&mut e.s, &mut sys, false).unwrap().removed_from_system, 1);
+    assert!(!sys.nets.contains_key(&second));
 }

@@ -1,7 +1,8 @@
 //! Wi-Fi networks: the built-in item type and the sync between a vault and the network
 //! list of the device (design.md §9 "Wi-Fi networks").
 //!
-//! The platform side (NetworkManager in the desktop apps) implements [`System`]: list the
+//! The platform side (NetworkManager in the desktop apps, the WLAN service in the Windows app)
+//! implements [`System`]: list the
 //! saved networks, read one password, add, change and remove a network. Everything else
 //! (which side wins, what was removed where) is decided here, so every app behaves the
 //! same. What the device synced last is kept per vault in the encrypted local state
@@ -248,6 +249,17 @@ pub trait System {
     fn add_needs_admin(&self) -> bool {
         false
     }
+    /// Whether [`System::password`] works for the networks this user may change. Where it does
+    /// not (Windows gives passwords to administrators only), nothing goes from the device into
+    /// the vault, and a change of a password on the device is not noticed.
+    fn reads_passwords(&self) -> bool {
+        true
+    }
+    /// The adapter this network was saved for is not in the computer now, so its absence from
+    /// [`System::list`] does not mean that the user removed it.
+    fn away(&self, _id: &str) -> bool {
+        false
+    }
 }
 
 /// This device's Wi-Fi sync settings for one vault, with what it synced last.
@@ -412,7 +424,11 @@ pub fn sync(session: &mut Session, sys: &mut dyn System, allow_admin: bool) -> R
             continue;
         }
         match (vault.get(&item_id), saved.get(&link.id)) {
-            (None, None) => {}
+            (None, None) => {
+                if ctx.sys.away(&link.id) {
+                    ctx.links.insert(item_id, link);
+                }
+            }
             (None, Some(s)) => {
                 // The item left the vault (trash, archive, another type).
                 if ctx.cfg.export {
@@ -431,6 +447,14 @@ pub fn sync(session: &mut Session, sys: &mut dyn System, allow_admin: bool) -> R
                     ctx.cfg.ignored.insert(s.id.clone());
                 }
             }
+            (Some(_), None) if ctx.sys.away(&link.id) => {
+                if ctx.cfg.export {
+                    // Set up on the adapter that is there now (step 2).
+                    handled.remove(&item_id);
+                } else {
+                    ctx.links.insert(item_id, link);
+                }
+            }
             (Some(_), None) => {
                 // Removed from this device: keep it in the vault, do not add it back.
                 ctx.cfg.skipped.insert(item_id);
@@ -438,6 +462,10 @@ pub fn sync(session: &mut Session, sys: &mut dyn System, allow_admin: bool) -> R
             (Some((vnet, rev)), Some(s)) => {
                 if ctx.waits(s) {
                     ctx.links.insert(item_id, link);
+                    continue;
+                }
+                if !ctx.sys.reads_passwords() {
+                    ctx.write(&item_id, Some(link), vnet, *rev, s);
                     continue;
                 }
                 let Some(snet) = ctx.read(s) else {
@@ -469,6 +497,10 @@ pub fn sync(session: &mut Session, sys: &mut dyn System, allow_admin: bool) -> R
                 if ctx.waits(s) {
                     continue;
                 }
+                if !ctx.sys.reads_passwords() {
+                    ctx.write(item_id, None, vnet, *rev, s);
+                    continue;
+                }
                 if let Some(snet) = ctx.read(s) {
                     ctx.pair(item_id, None, vnet, *rev, s, snet);
                 }
@@ -490,7 +522,7 @@ pub fn sync(session: &mut Session, sys: &mut dyn System, allow_admin: bool) -> R
     }
 
     // 3. Device networks not in the vault yet.
-    if ctx.cfg.import {
+    if ctx.cfg.import && ctx.sys.reads_passwords() {
         for s in saved.values() {
             if used.contains(&s.id) || ctx.cfg.ignored.contains(&s.id) {
                 continue;
@@ -584,6 +616,24 @@ impl Ctx<'_> {
             Zeroizing::new(String::new())
         };
         Some(Network { name: s.name.clone(), ssid: s.ssid.clone(), security, password, hidden: s.hidden })
+    }
+
+    /// Bring a vault item to a system network whose password cannot be read: write it when the
+    /// item changed since the last time, or was never written.
+    fn write(&mut self, item_id: &str, link: Option<Link>, vnet: &Network, rev: Hlc, s: &Saved) {
+        if self.cfg.export && link.as_ref().is_none_or(|l| l.rev != rev) {
+            match self.sys.update(&s.id, vnet) {
+                Ok(()) => {
+                    self.report.updated_in_system += 1;
+                    self.links.insert(item_id.into(), Link { id: s.id.clone(), rev, sys: vnet.digest() });
+                    return;
+                }
+                Err(e) => self.report.problems.push(format!("Could not update \"{}\" on this computer: {e}", s.name)),
+            }
+        }
+        if let Some(l) = link {
+            self.links.insert(item_id.into(), l);
+        }
     }
 
     /// Bring a vault item and a system network together. Without a `link` (a first
