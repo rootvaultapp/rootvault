@@ -26,6 +26,8 @@ internal sealed partial class ItemTypesPage : Sheet
 {
     private readonly VaultSync sync;
     private readonly Files files;
+    private readonly Action<string?> items;
+    private readonly bool begun;
     private readonly StackPanel overview = Ui.Column(4), own = Ui.Column(4), builtin = Ui.Column(4), actions;
     private readonly TextBlock none = Ui.Note("None yet.");
     private readonly Button add, exportAll;
@@ -34,12 +36,14 @@ internal sealed partial class ItemTypesPage : Sheet
     private int load;
     private bool saving;
 
-    internal ItemTypesPage(VaultWorker worker, VaultSync sync, Dialogs dialogs, Files files) : base(worker, dialogs, "Item types")
+    /// <param name="items">Goes to the items: to the form for a new one of this type, or with null just there.</param>
+    /// <param name="add">Begin with the form for a new type; cancelling it leads back to the items.</param>
+    internal ItemTypesPage(VaultWorker worker, VaultSync sync, Dialogs dialogs, Files files, Action<string?> items, bool add) : base(worker, dialogs, "Item types")
     {
-        (this.sync, this.files) = (sync, files);
-        add = Ui.Button("NewType", "New item type…", () => Edit(null), accent: true);
+        (this.sync, this.files, this.items, begun) = (sync, files, items, add);
+        this.add = Ui.Button("NewType", "New item type…", () => Edit(null), accent: true);
         exportAll = Ui.Button("ExportTypes", "Export all…", () => Export(null), spoken: "Export all your item types");
-        actions = Ui.Row(add, Ui.Button("ImportTypes", "Import…", Import, spoken: "Import item types"), exportAll);
+        actions = Ui.Row(this.add, Ui.Button("ImportTypes", "Import…", Import, spoken: "Import item types"), exportAll);
         actions.Margin = new Thickness(0, 8, 0, 0);
         overview.Children.Add(Ui.Section("Your item types"));
         overview.Children.Add(Ui.Note("Types with the fields you choose. They sync with the vault. A file to share them holds names, labels and kinds only, no items."));
@@ -49,6 +53,7 @@ internal sealed partial class ItemTypesPage : Sheet
         overview.Children.Add(Ui.Section("Built-in"));
         overview.Children.Add(builtin);
         Body.Children.Add(overview);
+        if (add) Edit(null);
         sync.Changed += OnSync;
         Loaded += async (_, _) => await Load();
     }
@@ -96,6 +101,7 @@ internal sealed partial class ItemTypesPage : Sheet
             buttons = Ui.Row(Ui.Button("ExportType", "Export…", () => Export(type), spoken: $"Export the item type {type.Name}"));
             if (writable)
             {
+                buttons.Children.Insert(0, Ui.Button("NewOfType", "New item", () => items(type.Id), spoken: $"New item of the type {type.Name}"));
                 buttons.Children.Add(Ui.Button("EditType", "Edit…", () => Edit(type), spoken: $"Edit the item type {type.Name}"));
                 buttons.Children.Add(Ui.Button("DeleteType", "Delete…", () => Delete(type), spoken: $"Delete the item type {type.Name}"));
             }
@@ -110,27 +116,29 @@ internal sealed partial class ItemTypesPage : Sheet
         Quiet();
         form = new TypeForm(type, Save, async () =>
         {
-            if (await MayLeave() && !Gone) CloseForm(type?.Id);
+            if (!await MayLeave() || Gone) return;
+            if (type == null && begun) items(null);
+            else CloseForm(type?.Id);
         });
         overview.Visibility = Visibility.Collapsed;
         Body.Children.Add(form);
     }
 
-    private void CloseForm(string? id)
+    private void CloseForm(string? id, string to = "EditType")
     {
         if (form == null) return;
         Body.Children.Remove(form);
         form.Forget();
         form = null;
         overview.Visibility = Visibility.Visible;
-        Focus(id);
+        Focus(id, to);
     }
 
     /// <summary>The button the user came from, which may have been drawn again.</summary>
-    private void Focus(string? id)
+    private void Focus(string? id, string to = "EditType")
     {
         var card = own.Children.OfType<Grid>().FirstOrDefault(c => c.Tag as string == id);
-        var button = card?.Children.OfType<StackPanel>().SelectMany(p => p.Children.OfType<Button>()).FirstOrDefault(b => b.Name == "EditType") ?? add;
+        var button = card?.Children.OfType<StackPanel>().SelectMany(p => p.Children.OfType<Button>()).FirstOrDefault(b => b.Name == to) ?? add;
         overview.UpdateLayout();
         button.Focus(FocusState.Programmatic);
     }
@@ -151,7 +159,15 @@ internal sealed partial class ItemTypesPage : Sheet
         if (id == null) return;
         await Changed();
         if (Gone) return;
-        CloseForm(id);
+        if (begun && edited.Id == null)
+        {
+            // Whoever comes from the menu for new items wants one of this type.
+            form = null;
+            edited.Forget();
+            items(id);
+            return;
+        }
+        CloseForm(id, edited.Id == null ? "NewOfType" : "EditType");
         Tell("Saved.");
     }
 

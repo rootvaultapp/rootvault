@@ -334,7 +334,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
             case Opened.Vault opened:
                 CloseVault();
                 sync = new VaultSync(worker, opened.View, DispatcherQueue);
-                vault = new VaultPage(worker, sync, dialogs, files, Copy, () => Leave(SecurityItem), () => Leave(DevicesItem));
+                vault = new VaultPage(worker, sync, dialogs, files, Copy, () => Leave(SecurityItem), () => Leave(DevicesItem), AddItemType);
                 sync.Changed += _ =>
                 {
                     ShowBadges();
@@ -591,7 +591,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
             _ when item == UnlockItem => unlock,
             _ when item == ItemsItem => vault,
             _ when item == TagsItem && sync != null => new TagsPage(worker, sync, dialogs, ShowTag),
-            _ when item == TypesItem && sync != null => new ItemTypesPage(worker, sync, dialogs, files),
+            _ when item == TypesItem && sync != null => given ?? NewTypes(add: false),
             _ when item == GeneratorItem => NewGenerator(),
             _ when item == WatchtowerItem && sync != null => new WatchtowerPage(worker, sync, dialogs, breaches, ShowItem),
             _ when item == DevicesItem && sync != null => given ?? NewDevices(null),
@@ -629,6 +629,20 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         var view = new GeneratorView(worker, dialogs, Copy);
         view.Changed += () => sync?.Start();
         return view;
+    }
+
+    private ItemTypesPage NewTypes(bool add) => new(worker, sync!, dialogs, files, id =>
+    {
+        Go(ItemsItem);
+        if (id != null) vault?.OpenNew(id);
+    }, add);
+
+    /// <summary>The list of items leads to a new type for them.</summary>
+    private async void AddItemType()
+    {
+        if (!await MayLeave() || sync == null) return;
+        next = NewTypes(add: true);
+        Go(TypesItem);
     }
 
     private void ShowTag(string id)

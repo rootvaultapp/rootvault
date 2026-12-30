@@ -39,6 +39,7 @@ internal sealed partial class VaultPage : UserControl, IPage
     private readonly Dialogs dialogs;
     private readonly Files files;
     private readonly Func<string, string, string?> copy;
+    private readonly Action newType;
     private readonly DispatcherQueueTimer seconds;
     private ItemFilterSpec filter = Active;
     private FilterChoices choices = new([], []);
@@ -56,9 +57,10 @@ internal sealed partial class VaultPage : UserControl, IPage
 
     /// <param name="security">Goes to where alerts are settled.</param>
     /// <param name="devices">Goes to where devices are approved.</param>
-    internal VaultPage(VaultWorker worker, VaultSync sync, Dialogs dialogs, Files files, Func<string, string, string?> copy, Action security, Action devices)
+    /// <param name="newType">Goes to the form for a new item type.</param>
+    internal VaultPage(VaultWorker worker, VaultSync sync, Dialogs dialogs, Files files, Func<string, string, string?> copy, Action security, Action devices, Action newType)
     {
-        (this.worker, this.sync, this.dialogs, this.files, this.copy) = (worker, sync, dialogs, files, copy);
+        (this.worker, this.sync, this.dialogs, this.files, this.copy, this.newType) = (worker, sync, dialogs, files, copy, newType);
         InitializeComponent();
         ShowAlerts.Click += (_, _) => security();
         ShowRequests.Click += (_, _) => devices();
@@ -590,9 +592,13 @@ internal sealed partial class VaultPage : UserControl, IPage
             choice.Click += (_, _) => OpenNew(type.Id);
             NewMenu.Items.Add(choice);
         }
+        NewMenu.Items.Add(new MenuFlyoutSeparator());
+        var another = new MenuFlyoutItem { Text = "New item type…" };
+        another.Click += (_, _) => newType();
+        NewMenu.Items.Add(another);
     }
 
-    private void OpenNew(string typeId) => OpenForm(engine =>
+    internal void OpenNew(string typeId) => OpenForm(engine =>
     {
         var type = engine.Templates().First(t => t.Id == typeId);
         return new ItemForm(null, type, type.Id, type.Name, null, engine.Tags());
