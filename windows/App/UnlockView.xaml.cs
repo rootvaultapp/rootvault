@@ -38,6 +38,9 @@ internal sealed partial class UnlockView : UserControl, IPage
     public void Forget() => Password.Password = "";
 
     /// <summary>The app was locked while an unlock ran.</summary>
+    /// <summary>Unlocking right now.</summary>
+    internal bool IsBusy => busy || waiting;
+
     internal void Reset()
     {
         Password.Password = "";

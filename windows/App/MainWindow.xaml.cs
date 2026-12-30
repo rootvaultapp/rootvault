@@ -41,6 +41,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
     private Breaches breaches = new(); // in that vault
     private readonly BrowserConnection browser;
     private readonly HelloUnlock hello;
+    private TrayIcon? tray; // Only when the user wants it.
     private readonly Dialogs dialogs;
     private readonly Files files;
     private NavigationViewItem? page;
@@ -83,6 +84,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         idleCheck.Tick += (_, _) =>
         {
             Bridge.RenewHardening();
+            tray?.Keep();
             LockIfIdle();
         };
         idleCheck.Start();
@@ -101,6 +103,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         Closed += OnClosed;
         ShowStart(session.Works && input.Works ? null : "Rootvault cannot notice when Windows is locked or when nobody uses it. Lock it yourself before you leave.");
         if (settings.BrowserExtension) browser.Switch(true);
+        UseTray();
     }
 
     internal void BringToFront()
@@ -503,6 +506,7 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         ShowBadges();
         AppTitleBar.Subtitle = vault?.VaultName ?? "";
         browser.SetState(!Locked, vault?.VaultName);
+        tray?.Tell(!Locked);
     }
 
     private static Visibility Shown(bool yes) => yes ? Visibility.Visible : Visibility.Collapsed;
@@ -628,10 +632,21 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
     private string? Save(GuiSettings changed)
     {
         var switched = settings.BrowserExtension != changed.BrowserExtension;
-        settings = changed with { HelloAsked = settings.HelloAsked }; // Not on that page.
+        // Not on that page.
+        settings = changed with { HelloAsked = settings.HelloAsked, Width = settings.Width, Height = settings.Height };
         if (switched) browser.Switch(settings.BrowserExtension);
         idle.Minutes = settings.IdleLockMinutes;
-        return Write();
+        UseTray();
+        return Write() ?? (tray is { Shown: false } ? "Windows does not show the icon at the moment. Until it does, closing the window ends Rootvault." : null);
+    }
+
+    private void UseTray()
+    {
+        if (settings.Tray == (tray != null)) return;
+        tray?.Dispose();
+        tray = settings.Tray
+            ? new TrayIcon(DispatcherQueue, !Locked, canLock: () => !Locked || unlock?.IsBusy == true, open: BringToFront, @lock: () => Lock(), quit: Quit)
+            : null;
     }
 
     /// <summary>Whether to keep quiet about Windows Hello from now on.</summary>
@@ -727,14 +742,45 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
 
     private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (OnScreen?.IsDirty != true) return;
+        // Without an icon there would be no way back to a hidden window but starting the app again.
+        var hides = tray is { Shown: true };
+        var asks = OnScreen?.IsDirty == true;
+        if (!hides && !asks) return;
         args.Cancel = true;
-        BringToFront();
-        if (await MayLeave()) Close();
+        if (asks)
+        {
+            BringToFront();
+            if (!await MayLeave()) return;
+        }
+        if (hides) HideAndLock();
+        else Close();
+    }
+
+    /// <summary>What stays behind the icon in the taskbar holds no keys (design.md §9).</summary>
+    private void HideAndLock()
+    {
+        SaveSize();
+        Lock();
+        AppWindow.Hide();
+        // The next look at the window is a new one, so Windows Hello may ask again.
+        hello.Left();
+    }
+
+    /// <summary>The entry in the icon's menu.</summary>
+    private async void Quit()
+    {
+        if (OnScreen?.IsDirty == true)
+        {
+            BringToFront();
+            if (!await MayLeave()) return;
+        }
+        Lock();
+        Close();
     }
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
+        tray?.Dispose();
         clipboard.Clear();
         hello.Drop(true);
         SaveSize();

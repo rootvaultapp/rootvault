@@ -22,10 +22,12 @@ internal sealed partial class SettingsPage : UserControl
         Idle.Value = settings.IdleLockMinutes;
         Screen.IsOn = settings.LockOnScreenLock;
         Seconds.Value = settings.ClipboardSeconds;
+        Tray.IsOn = settings.Tray;
         Browsers.Content = new BrowserSettings(browser, dialogs, settings.BrowserExtension, on => Change(this.settings with { BrowserExtension = on }));
         ShowNotes();
         Idle.ValueChanged += (box, args) => { if (Number(box, args) is { } minutes) Change(this.settings with { IdleLockMinutes = minutes }); };
         Screen.Toggled += (_, _) => Change(this.settings with { LockOnScreenLock = Screen.IsOn });
+        Tray.Toggled += (_, _) => Change(this.settings with { Tray = Tray.IsOn });
         Seconds.ValueChanged += (box, args) => { if (Number(box, args) is { } seconds) Change(this.settings with { ClipboardSeconds = seconds }); };
     }
 

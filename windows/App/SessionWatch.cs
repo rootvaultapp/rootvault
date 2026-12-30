@@ -13,7 +13,7 @@ internal sealed partial class SessionWatch
     private const nuint Resumed = 18; // PBT_APMRESUMEAUTOMATIC
     private const uint ThisSession = 0;
 
-    private readonly SubclassProc callback; // Windows keeps only the pointer.
+    private readonly MessageHook hook;
     private readonly Action screenLocked;
     private readonly Action suspending;
     private readonly Action resumed;
@@ -26,11 +26,11 @@ internal sealed partial class SessionWatch
         this.screenLocked = screenLocked;
         this.suspending = suspending;
         this.resumed = resumed;
-        callback = OnMessage;
-        Works = SetWindowSubclass(window, Marshal.GetFunctionPointerForDelegate(callback), 1, 0) && WTSRegisterSessionNotification(window, ThisSession);
+        hook = new MessageHook(window, 1, (message, what, _) => OnMessage(window, message, what));
+        Works = hook.Works && WTSRegisterSessionNotification(window, ThisSession);
     }
 
-    private nint OnMessage(nint window, uint message, nuint what, nint data, nuint id, nuint reference)
+    private void OnMessage(nint window, uint message, nuint what)
     {
         switch (message)
         {
@@ -45,25 +45,9 @@ internal sealed partial class SessionWatch
                 break;
             case Destroyed:
                 WTSUnRegisterSessionNotification(window);
-                RemoveWindowSubclass(window, Marshal.GetFunctionPointerForDelegate(callback), 1);
                 break;
         }
-        return DefSubclassProc(window, message, what, data);
     }
-
-    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-    private delegate nint SubclassProc(nint window, uint message, nuint what, nint data, nuint id, nuint reference);
-
-    [LibraryImport("comctl32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool SetWindowSubclass(nint window, nint callback, nuint id, nuint reference);
-
-    [LibraryImport("comctl32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool RemoveWindowSubclass(nint window, nint callback, nuint id);
-
-    [LibraryImport("comctl32.dll")]
-    private static partial nint DefSubclassProc(nint window, uint message, nuint what, nint data);
 
     [LibraryImport("wtsapi32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

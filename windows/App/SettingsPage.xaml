@@ -68,6 +68,29 @@
                         AutomationProperties.LabeledBy="{x:Bind ClipboardLabel}" />
                 </Grid>
 
+                <TextBlock Text="Taskbar" Style="{StaticResource Section}" />
+                <Grid Style="{StaticResource Card}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                        <TextBlock x:Name="TrayLabel" Text="Show an icon next to the clock" TextWrapping="Wrap" />
+                        <TextBlock
+                            x:Name="TrayNote"
+                            Text="Closing the window then keeps Rootvault running there, locked. Windows may put the icon behind the arrow in the taskbar."
+                            Style="{StaticResource Note}" />
+                    </StackPanel>
+                    <ToggleSwitch
+                        x:Name="Tray"
+                        Grid.Column="1"
+                        MinWidth="0"
+                        OnContent=""
+                        OffContent=""
+                        AutomationProperties.HelpText="{x:Bind TrayNote.Text}"
+                        AutomationProperties.LabeledBy="{x:Bind TrayLabel}" />
+                </Grid>
+
                 <ContentControl x:Name="Browsers" HorizontalContentAlignment="Stretch" IsTabStop="False" />
             </StackPanel>
         </Grid>

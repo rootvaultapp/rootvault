@@ -19,12 +19,13 @@ What it does:
 * **After unlocking** it opens the vault you used last.
 * **Travel Mode** (design.md §6). Takes the open vault off this computer until you come back.
 * **The vault.** Its storage and the login for it, linked vaults, import, export, and removing the vault from this computer.
-* **Settings** for locking and the clipboard, shared with the other desktop apps (`gui.json`).
+* **An icon in the taskbar.** Off by default. With it, closing the window hides and locks Rootvault, and "Quit" in the icon's menu ends it.
+* **Settings** for locking, the clipboard and the icon, shared with the other desktop apps (`gui.json`).
 
 Not there yet; use `rootvault-tui` or `rootvault` for it:
 
 * the camera: pairing with a QR code (use the storage or the files instead), and reading the QR code of a paper backup from paper or a picture (type the code below it instead)
-* the tray icon, Wi-Fi sync
+* Wi-Fi sync
 
 ## Keys
 
