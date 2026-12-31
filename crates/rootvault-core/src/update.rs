@@ -187,25 +187,29 @@ impl Source {
             .into()
     }
 
-    fn get(&self, file: &str) -> Result<ureq::Body> {
+    /// `None` when the server does not have the file.
+    fn get(&self, file: &str) -> Result<Option<ureq::Body>> {
         let away = |e: ureq::Error| Error::Unreachable(format!("the update server did not answer: {e}"));
         let answer = self.agent().get(format!("{}{file}", self.server)).call().map_err(away)?;
         match answer.status().as_u16() {
-            200 => Ok(answer.into_body()),
-            status => Err(Error::Unreachable(format!("the update server has nothing to offer at the moment (HTTP {status})"))),
+            200 => Ok(Some(answer.into_body())),
+            404 => Ok(None),
+            status => Err(Error::Unreachable(format!("the update server does not work at the moment (HTTP {status})"))),
         }
     }
 
-    /// Ask the server for the newest version. Returns `latest.json` too, to keep it.
-    pub fn fetch(&self) -> Result<(Manifest, String)> {
+    /// Ask the server for the newest version. Returns `latest.json` too, to keep it, and `None`
+    /// when there is none: nothing has been published yet.
+    pub fn fetch(&self) -> Result<Option<(Manifest, String)>> {
+        let Some(body) = self.get("latest.json")? else { return Ok(None) };
         let mut text = Vec::new();
-        self.get("latest.json")?.into_reader().take(MAX_ENVELOPE + 1).read_to_end(&mut text).map_err(broke)?;
+        body.into_reader().take(MAX_ENVELOPE + 1).read_to_end(&mut text).map_err(broke)?;
         if text.len() as u64 > MAX_ENVELOPE {
             return Err(Error::Format("the update information is too large".into()));
         }
         let manifest = self.open(&text)?;
         // It was read as JSON, so it is UTF-8.
-        Ok((manifest, String::from_utf8_lossy(&text).into_owned()))
+        Ok(Some((manifest, String::from_utf8_lossy(&text).into_owned())))
     }
 
     pub fn open(&self, envelope: &[u8]) -> Result<Manifest> {
@@ -216,7 +220,8 @@ impl Source {
     /// bytes so far and says whether to go on.
     pub fn download(&self, manifest: &Manifest, into: &Path, progress: impl FnMut(u64) -> bool) -> Result<Installer> {
         manifest.check()?;
-        Installer::save(manifest, into, self.get(&manifest.file)?.into_reader(), progress)
+        let body = self.get(&manifest.file)?.ok_or_else(|| Error::Unreachable("the update server does not have this version at the moment".into()))?;
+        Installer::save(manifest, into, body.into_reader(), progress)
     }
 }
 

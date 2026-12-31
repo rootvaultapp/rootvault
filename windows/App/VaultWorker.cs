@@ -122,5 +122,5 @@ internal static class Errors
 
     /// <summary>Some messages of the core are parts of a sentence, for the command line.</summary>
     private static string Sentence(string text) => text.Length == 0 ? text
-        : char.ToUpperInvariant(text[0]) + text[1..] + (char.IsPunctuation(text[^1]) ? "" : ".");
+        : char.ToUpperInvariant(text[0]) + text[1..] + (text[^1] is '.' or '!' or '?' or '…' or ':' ? "" : ".");
 }

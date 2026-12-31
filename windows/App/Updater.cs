@@ -38,6 +38,9 @@ internal sealed class Updater(string home, Action ready)
     /// <summary>Why the last attempt failed; empty when it did not.</summary>
     public string Problem { get; private set; } = "";
 
+    /// <summary>False when the server said that it has no update information.</summary>
+    public bool Published { get; private set; } = true;
+
     public DateTime? Checked => updates.Checked() is { } time ? Times.Local(time) : null;
 
     public bool Automatic => updates.Automatic();
@@ -94,7 +97,8 @@ internal sealed class Updater(string home, Action ready)
         Changed?.Invoke();
         try
         {
-            Known = await Task.Run(updates.Check);
+            Published = await Task.Run(updates.Check);
+            Known = await Task.Run(updates.Known);
             return true;
         }
         catch (RvException e)

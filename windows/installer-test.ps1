@@ -226,7 +226,7 @@ try {
     Check ([bool](Find-Name "Version 0.1.$first") -and (Get-Name 'UpdateStatus') -eq 'Not checked yet.') 'the settings show the version'
     Check-Now '*did not answer*' 'without the server, it says so'
     Start-Server 100
-    Check-Now '*HTTP 404*' 'and when the server has nothing'
+    Check-Now 'There is no update information on the server yet.' 'and when the server has nothing yet'
     & $sign keygen (Join-Path $temp 'other-key') | Out-Null
     Publish $new 'Not from Rootvault' (Join-Path $temp 'other-key')
     Check-Now '*not signed by Rootvault*' 'a version signed with another key is none'

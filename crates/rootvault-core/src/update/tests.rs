@@ -225,7 +225,7 @@ fn asks_the_server_without_saying_who_asks() {
     let k = key(1);
     let envelope = seal(&text(&manifest(500, b"MZ")), std::slice::from_ref(&k)).unwrap();
     let (server, asked) = serve(vec![("200 OK", envelope.clone())]);
-    let (m, text) = source(&server, &k).fetch().unwrap();
+    let (m, text) = source(&server, &k).fetch().unwrap().unwrap();
     assert_eq!((m.build, text.as_bytes()), (500, &envelope[..]));
     let asked = asked.lock().unwrap()[0].to_lowercase();
     let mut lines: Vec<&str> = asked.trim_end().lines().filter(|l| !l.starts_with("host:")).collect();
@@ -236,8 +236,10 @@ fn asks_the_server_without_saying_who_asks() {
 #[test]
 fn other_answers_are_no_updates() {
     let k = key(1);
+    // Nothing is published yet, which is no error.
+    assert!(source(&serve(vec![("404 Not Found", vec![])]).0, &k).fetch().unwrap().is_none());
     let fetch = |head, body| source(&serve(vec![(head, body)]).0, &k).fetch().unwrap_err();
-    assert!(matches!(fetch("404 Not Found", vec![]), Error::Unreachable(_)));
+    assert!(matches!(fetch("503 Service Unavailable", vec![]), Error::Unreachable(_)));
     // Never to another server, whatever is there.
     assert!(matches!(fetch("302 Found\r\nLocation: http://127.0.0.1:9/latest.json", vec![]), Error::Unreachable(_)));
     assert!(matches!(fetch("200 OK", vec![b' '; MAX_ENVELOPE as usize + 5]), Error::Format(_)));

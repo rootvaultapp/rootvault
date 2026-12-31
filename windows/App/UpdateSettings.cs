@@ -85,6 +85,7 @@ internal sealed partial class UpdateSettings : UserControl
         if (updater.Checking) return "Asking the server…";
         var last = updater.Checked is { } time ? $"Last checked {Dates.Moment(time)}." : "Not checked yet.";
         if (updater.Problem.Length > 0) return $"{updater.Problem} {last}";
+        if (!updater.Published) return updater.Checked == null ? "There is no update information on the server yet." : $"There is no update information on the server at the moment. {last}";
         // A server that hides new versions looks like one that has none. Only the date can tell.
         if (updater.Checked is { } old && DateTime.Now - old > TimeSpan.FromDays(14)) return $"{last} That is a while ago, so there may be a newer version.";
         return updater.Known == null && updater.Checked != null ? $"This is the newest version. {last}" : last;

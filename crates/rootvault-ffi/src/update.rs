@@ -8,7 +8,7 @@ use std::thread;
 use rootvault_core::update::{self, Installer, Manifest, Source, State};
 use rootvault_core::{Home, hlc};
 
-use crate::{R, RvError, invalid};
+use crate::{R, invalid};
 
 /// A version that is newer than this one.
 #[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
@@ -146,18 +146,18 @@ impl Updates {
         self.change(|s| s.offered = s.offered.max(build))
     }
 
-    /// Ask the server.
-    pub fn check(&self) -> R<Option<Update>> {
+    /// Ask the server; [`Updates::known`] has the answer then. False when nothing has been
+    /// published there yet.
+    pub fn check(&self) -> R<bool> {
         let source = self.source()?;
         with_stack(|| {
-            let answer = source.fetch()?;
+            let Some(answer) = source.fetch()? else { return Ok(false) };
             let mut state = self.state.lock().map_err(|_| invalid("poisoned"))?;
             state.answered(source, answer, hlc::now_millis())?;
             // Not kept is no reason to say nothing about the new version.
             let _ = state.save(&self.home);
-            Ok::<_, RvError>(())
-        })?;
-        Ok(self.known())
+            Ok(true)
+        })
     }
 
     /// Download the version in [`Updates::known`] and check it.

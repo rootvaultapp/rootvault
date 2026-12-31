@@ -956,11 +956,11 @@ try {
     Check ((Find-Id 'Idle').Current.HelpText -like 'Typing, clicking or scrolling*') 'and the explanation'
     if ($isInstalled) {
         Check ((Find-Id 'CheckUpdates') -and (Test-On (Find-Id 'AutomaticUpdates'))) 'an installed copy looks for updates'
-        # The real server. It has nothing, this version or a newer one.
+        # The real server. It has nothing yet, this version or a newer one.
         Press 'CheckUpdates'
         Start-Sleep -Milliseconds 300
         $answer = Wait-For { $b = Find-Id 'CheckUpdates'; $t = Get-Name 'UpdateStatus'; if ($b -and $b.Current.IsEnabled -and $t -notlike 'Asking*' -and $t -ne 'Not checked yet.') { $t } } 'the answer of the server' 60
-        Check ($answer -like '*nothing to offer at the moment*' -or $answer -like '*Last checked *' -and $answer -notlike '*alert*') "and shows what the server says: $answer"
+        Check ($answer -eq 'There is no update information on the server yet.' -or $answer -match '^(This is the newest version\. )?Last checked .+\.$') "and shows what the server says: $answer"
         Show-Element 'AutomaticUpdates'
         Save-Shot 'updates-answer-light'
     } else {
