@@ -209,6 +209,8 @@ if ($Shots) {
     Start-Sleep -Seconds 3
 }
 Save-Host
+$entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{E745790E-351A-4583-A638-AEE1F4A5D918}_is1'
+$isInstalled = (Test-Path $entry) -and (Get-ItemProperty $entry).InstallLocation.TrimEnd('\') -eq (Split-Path (Resolve-Path $App))
 # The app is in use in this account: its entry in the registry has to stay.
 $inUse = (Test-Path $reports) -and (Get-Item $reports).Property -contains 'rootvault-windows.exe'
 try {
@@ -952,7 +954,18 @@ try {
     [void](Wait-For { Find-Id 'Idle' } 'the settings' 5)
     Check ((Find-Id 'Idle').Current.Name -eq 'Lock after no input for (minutes)' -and (Find-Id 'Screen').Current.Name -eq 'Lock when Windows is locked') 'screen readers get the names of the settings'
     Check ((Find-Id 'Idle').Current.HelpText -like 'Typing, clicking or scrolling*') 'and the explanation'
-    Check ((Get-Name 'UpdateStatus') -like 'This copy was not put here by the installer*' -and -not (Find-Id 'CheckUpdates') -and -not (Find-Id 'AutomaticUpdates')) 'a copy that was not installed looks for no updates, and says so'
+    if ($isInstalled) {
+        Check ((Find-Id 'CheckUpdates') -and (Test-On (Find-Id 'AutomaticUpdates'))) 'an installed copy looks for updates'
+        # The real server. It has nothing, this version or a newer one.
+        Press 'CheckUpdates'
+        Start-Sleep -Milliseconds 300
+        $answer = Wait-For { $b = Find-Id 'CheckUpdates'; $t = Get-Name 'UpdateStatus'; if ($b -and $b.Current.IsEnabled -and $t -notlike 'Asking*' -and $t -ne 'Not checked yet.') { $t } } 'the answer of the server' 60
+        Check ($answer -like '*nothing to offer at the moment*' -or $answer -like '*Last checked *' -and $answer -notlike '*alert*') "and shows what the server says: $answer"
+        Show-Element 'AutomaticUpdates'
+        Save-Shot 'updates-answer-light'
+    } else {
+        Check ((Get-Name 'UpdateStatus') -like 'This copy was not put here by the installer*' -and -not (Find-Id 'CheckUpdates') -and -not (Find-Id 'AutomaticUpdates')) 'a copy that was not installed looks for no updates, and says so'
+    }
     Set-Number 'Idle' '4294967295'
     Check ([bool](Wait-For { (Get-Settings).idle_lock_minutes -eq 4294967295 } 'the file' 5)) 'a time can be as long as the file can hold'
     Set-Number 'Idle' '0'
