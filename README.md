@@ -6,7 +6,7 @@
 > Bugs could expose your secrets or lock you out of your vault. Test only with made-up data.
 > Do not import your existing vault or connect a real account.
 
-Rootvault is an experimental password manager for Linux and Android. Devices sync through storage you choose, such as a local folder, WebDAV or an S3-compatible bucket. You can try it without running a dedicated Rootvault server.
+Rootvault is an experimental password manager for Linux, Windows and Android. Devices sync through storage you choose, such as a local folder, WebDAV or an S3-compatible bucket. You can try it without running a dedicated Rootvault server.
 
 See the [security policy](SECURITY.md) for testing guidance and how to report a vulnerability. The [design document](docs/design.md) describes the threat model and takes precedence over this README. The [format specification](docs/format.md) describes the bytes stored in a vault.
 
@@ -51,6 +51,10 @@ There are two native apps with the same features: `rootvault-gnome` (GTK 4 + lib
 * **Shortcuts:** Ctrl+N new login, Ctrl+E edit, Ctrl+F search, Ctrl+Shift+F filters, Ctrl+B copy username, Ctrl+Shift+C copy password, Ctrl+T copy one-time code, Ctrl+U open the website, Ctrl+G generator, Ctrl+L lock, Ctrl+, preferences.
 * **Build needs** the GTK 4 and libadwaita development files for `rootvault-gnome` (`gtk4 libadwaita` on Arch, `libgtk-4-dev libadwaita-1-dev` on Debian/Ubuntu; libadwaita 1.6 or newer). Emoji pairing codes need a color emoji font (`noto-fonts-emoji`).
 * **Install:** `packaging/install-local.sh` puts the app into your application menu, pointing at this checkout's release build (`--remove` undoes it). `packaging/arch/PKGBUILD` builds a package with the CLI, TUI, GTK desktop app and browser native host.
+
+### Windows app
+
+`windows/` holds a native app for Windows 10 (version 2004 or newer) and Windows 11: C# and WinUI 3 over the same Rust core. It does what the Linux desktop apps do, unlocks with Windows Hello if you want that, and saves the vault's Wi-Fi networks in Windows. The installer is for one account and needs no administrator rights. It has no signature that Windows knows, so Windows warns about it. The terminal UI and the command line build and run on Windows too. [windows/README.md](windows/README.md) has the details, how to build it, and what was not tested.
 
 ### Browser extension
 

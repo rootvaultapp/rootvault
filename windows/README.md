@@ -1,6 +1,6 @@
-# Rootvault for Windows (in development)
+# Rootvault for Windows
 
-A native Windows app: C# and WinUI 3 on the Rust core, through the same bridge as the Android app (`crates/rootvault-ffi`, UniFFI). **It is not finished, and no human has reviewed it.**
+A native Windows app: C# and WinUI 3 on the Rust core, through the same bridge as the Android app (`crates/rootvault-ffi`, UniFFI). **It is experimental, and no human has reviewed it.**
 
 What it does:
 

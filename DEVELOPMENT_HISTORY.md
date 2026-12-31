@@ -30,6 +30,7 @@ The maintainer set the goals, made product decisions and tested builds with made
 | 13–19 December | Item history with restore, feature parity on Android, Wi-Fi networks, item type switches |
 | 20–24 December | Warnings, contributor documentation, preparation of this repository |
 | 25 December | Wi-Fi networks for the Android system, Wi-Fi QR codes and paper backups in all apps |
+| 24–31 December | Command line, terminal UI and browser extension on Windows, and a native Windows app with installer and signed updates |
 
 ## Decisions that shaped the design
 
