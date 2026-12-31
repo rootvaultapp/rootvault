@@ -88,7 +88,7 @@ This runs on Linux too. In Windows PowerShell, `>` writes a file the tool does n
 
 ## Install
 
-Start `rootvault-setup-<version>.exe`. It installs for your account only, into `%LOCALAPPDATA%\Programs\Rootvault`, and asks for no administrator rights. It needs Windows 10, version 2004 or newer, or Windows 11, for Intel and AMD processors. Rootvault does not start with Windows and takes over no file types.
+Download `rootvault-setup-<version>.exe` from [rootvault.sprei.cloud/windows](https://rootvault.sprei.cloud/windows/) and start it. It installs for your account only, into `%LOCALAPPDATA%\Programs\Rootvault`, and asks for no administrator rights. It needs Windows 10, version 2004 or newer, or Windows 11, for Intel and AMD processors. Rootvault does not start with Windows and takes over no file types.
 
 **Windows warns about it.** The installer has no signature Windows knows, so for a file from the internet SmartScreen says "Windows protected your PC". "More info" shows the button "Run anyway". The warning means that Microsoft does not know the file, not that something was found in it, and it is no proof that the file is good either. Where Smart App Control is on, Windows can refuse it without such a button. This describes what Windows is known to do; it was not tried with this installer.
 
@@ -98,7 +98,7 @@ What you can check is that the file is the one that was published. In PowerShell
 Get-FileHash rootvault-setup-0.1.612.exe
 ```
 
-The result has to be the same as in the file `.sha256` next to the download. That finds a broken download. It does not help when somebody replaced both on the server.
+The result has to be the same as on the download page. That finds a broken download. It does not help when somebody replaced both on the server.
 
 You can also use the folder from `build.ps1` without installing it. Such a copy does not update itself.
 

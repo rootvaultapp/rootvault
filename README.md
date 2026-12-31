@@ -54,7 +54,7 @@ There are two native apps with the same features: `rootvault-gnome` (GTK 4 + lib
 
 ### Windows app
 
-`windows/` holds a native app for Windows 10 (version 2004 or newer) and Windows 11: C# and WinUI 3 over the same Rust core. It does what the Linux desktop apps do, unlocks with Windows Hello if you want that, and saves the vault's Wi-Fi networks in Windows. The installer is for one account and needs no administrator rights. It has no signature that Windows knows, so Windows warns about it. The terminal UI and the command line build and run on Windows too. [windows/README.md](windows/README.md) has the details, how to build it, and what was not tested.
+`windows/` holds a native app for Windows 10 (version 2004 or newer) and Windows 11: C# and WinUI 3 over the same Rust core. It does what the Linux desktop apps do, unlocks with Windows Hello if you want that, and saves the vault's Wi-Fi networks in Windows. [The installer](https://rootvault.sprei.cloud/windows/) is for one account and needs no administrator rights. It has no signature that Windows knows, so Windows warns about it. The terminal UI and the command line build and run on Windows too. [windows/README.md](windows/README.md) has the details, how to build it, and what was not tested.
 
 ### Browser extension
 
