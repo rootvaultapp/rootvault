@@ -233,7 +233,7 @@ internal sealed partial class ItemEditor : UserControl
             return;
         }
         NewKey.Focus(FocusState.Programmatic);
-        foreach (var (field, value) in KeyFields.Zip([key.PrivateKey, key.PublicKey, key.Fingerprint]))
+        foreach (var (field, value) in KeyFields.Zip(new[] { key.PrivateKey, key.PublicKey, key.Fingerprint }))
         {
             if (targets.TryGetValue(field, out var target)) target.Set(value);
         }
