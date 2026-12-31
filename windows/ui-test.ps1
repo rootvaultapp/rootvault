@@ -1171,7 +1171,17 @@ try {
         Set-ItemProperty $theme AppsUseLightTheme 0
         Send-ThemeChange
         Save-Offers 'dark'
+        $buttons = Get-CaptionContrast
+        Check ($buttons.Minimum -lt 80 -and $buttons.Maximum -gt 100) "the buttons of the window are bright on dark ($($buttons.Minimum) to $($buttons.Maximum))"
         Save-Pages 'dark'
+        # The title bar once painted these buttons on another thread, and the app crashed now and then.
+        foreach ($i in 1..20) { foreach ($value in 1, 0) { Set-ItemProperty $theme AppsUseLightTheme $value; Send-ThemeChange; Start-Sleep -Milliseconds 700; if ($process.HasExited) { throw "the app ended after about $(2 * $i) changes between light and dark" } } }
+        Check (-not $process.HasExited) 'the app survives 40 changes between light and dark'
+        Set-ItemProperty $theme AppsUseLightTheme 1
+        Send-ThemeChange
+        Start-Sleep -Seconds 1
+        $buttons = Get-CaptionContrast
+        Check ($buttons.Minimum -lt 170 -and $buttons.Maximum -gt 200) "the buttons of the window are dark on light ($($buttons.Minimum) to $($buttons.Maximum))"
         Set-ItemProperty $theme AppsUseLightTheme $light
         Send-ThemeChange
 

@@ -21,7 +21,7 @@ internal sealed partial class TagChip : Grid
     private readonly Color color;
 
     /// <summary>Once, before the first chip.</summary>
-    public static void Follow(WindowId window) => theme = ThemeSettings.CreateForWindowId(window);
+    public static void Follow(ThemeSettings settings) => theme = settings;
 
     /// <param name="large">For the place where the tags stand out: larger, and a long name wraps.</param>
     public TagChip(string name, string color, bool large = false)

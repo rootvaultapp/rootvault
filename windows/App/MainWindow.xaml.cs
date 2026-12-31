@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.System;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -56,11 +57,12 @@ internal sealed partial class MainWindow : Window, BrowserConnection.IWindow
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
-        AppWindow.TitleBar.PreferredTheme = TitleBarTheme.UseDefaultAppMode;
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "rootvault.ico"));
         handle = WindowNative.GetWindowHandle(this);
         RestoreSize();
-        TagChip.Follow(AppWindow.Id);
+        var theme = ThemeSettings.CreateForWindowId(AppWindow.Id);
+        _ = new CaptionButtons(AppWindow, (FrameworkElement)Content, theme);
+        TagChip.Follow(theme);
         files = new Files(handle);
         dialogs = new Dialogs(() => Content.XamlRoot, () => Lock());
         AddKey(VirtualKey.L, () => { if (!Locked) Lock(); });

@@ -344,6 +344,20 @@ function Get-Color($Element, [int]$Right, [double]$Down = 0.5) {
     $graphics.Dispose(); $bitmap.Dispose()
     '{0:x2}{1:x2}{2:x2}' -f $c.R, $c.G, $c.B
 }
+# The darkest and the brightest spot, 0 to 255, where the three buttons of the window are.
+function Get-CaptionContrast {
+    $r = New-Object Test.Win+Rect
+    [void][Test.Win]::GetWindowRect($window, [ref]$r)
+    $size = [Test.Win]::GetDpiForWindow($window) / 96
+    $bitmap = New-Object System.Drawing.Bitmap(($r.Right - $r.Left), ($r.Bottom - $r.Top))
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $dc = $graphics.GetHdc()
+    [void][Test.Win]::PrintWindow($window, $dc, 2)
+    $graphics.ReleaseHdc($dc)
+    $levels = foreach ($x in ($bitmap.Width - [int](130 * $size))..($bitmap.Width - [int](20 * $size))) { foreach ($y in [int](10 * $size)..[int](24 * $size)) { $bitmap.GetPixel($x, $y).G } }
+    $graphics.Dispose(); $bitmap.Dispose()
+    $levels | Measure-Object -Minimum -Maximum
+}
 # The names of the tags in a part of the window, each with the color it is drawn on.
 function Get-Tags([string]$Part) {
     $where = Find-Id $Part
