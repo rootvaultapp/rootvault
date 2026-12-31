@@ -418,7 +418,9 @@ function Start-App([string]$Path = $App, [string]$Ready = 'Password') {
 }
 function Close-App {
     $script:root.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
-    $process.WaitForExit(10000) -and $process.ExitCode -eq 0
+    if (-not $process.WaitForExit(10000)) { Write-Host '       it still runs after 10 seconds'; return $false }
+    if ($process.ExitCode) { Write-Host ('       it ended with code 0x{0:x}' -f $process.ExitCode) }
+    $process.ExitCode -eq 0
 }
 function Go-To([string]$Entry) { Select-Element (Wait-For { Find-Id $Entry } "the entry $Entry") }
 function Lock-App {

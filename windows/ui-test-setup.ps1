@@ -598,7 +598,8 @@ try {
     Fill 'StoreFolder' $moved
     Go-To 'ItemsItem'
     Answer 'Cancel'
-    Check ((Get-Value (Find-Id 'StoreFolder')) -eq $moved) 'leaving a form that is filled in asks first'
+    # The form is out of UI Automation's sight for a moment while the question goes.
+    Check ((Get-Value (Wait-For { Find-Id 'StoreFolder' } 'the form' 5)) -eq $moved) 'leaving a form that is filled in asks first'
     Press 'MoveNow'
     [void](Wait-Text 'The vault is stored at *moved now *')
     Check (Test-Path (Join-Path $moved 'chain')) 'the vault moves to another folder'
