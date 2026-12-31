@@ -145,7 +145,7 @@ With the window, measured on the same day: 42 MiB after the start, 57 MiB unlock
 
 Both scripts give the app a folder of pictures in place of the camera and a list in a file in place of Windows' Wi-Fi networks. They never switch on a camera, and never read or change the networks of your computer.
 
-**Not tested (2026-12-30):** the installer on ARM, on Windows 10 and on a Windows that is too old; SmartScreen; updates from the real server; a real camera; saving networks in Windows itself, for which an ignored test waits for a computer with Wi-Fi (design.md §9); a paper backup on a real printer, and reading its QR code from that paper; the check for data breaches against the real service.
+**Not tested (2026-12-31):** the installer on ARM, on Windows 10 and on a Windows that is too old; SmartScreen; a real camera; saving networks in Windows itself, for which an ignored test waits for a computer with Wi-Fi (design.md §9); a paper backup on a real printer, and reading its QR code from that paper; the check for data breaches against the real service.
 
 Tried by a person, not by the scripts: opening a web address, the system tray, Travel Mode, the offers for the TPM and Windows Hello, and the menu of the extension at a login field in Edge.
 
