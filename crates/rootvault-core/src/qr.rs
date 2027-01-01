@@ -65,16 +65,25 @@ pub fn decode_picture(bytes: &[u8]) -> Result<String, String> {
         }
     }
     let gray = image::DynamicImage::ImageRgba8(rgba).into_luma8();
-    let (w, h) = (gray.width() as usize, gray.height() as usize);
-    for step in [1, 2, 3, 4, 6, 8] {
-        if w.min(h) / step < 21 {
-            break;
-        }
-        for invert in [false, true] {
-            let (tw, th, pixels) = thinned(w, h, w, gray.as_raw(), step, invert);
-            let found = source(tw, th, pixels.clone()).and_then(|s| read(HybridBinarizer::new(s)));
-            if let Some(t) = found.or_else(|| source(tw, th, pixels).and_then(|s| read(GlobalHistogramBinarizer::new(s)))) {
-                return Ok(t);
+    // Upside down as well, and then lying on its side: rxing misses about one in ten of the big
+    // codes of paper backups, however sharp they are, and always the same ones. In another
+    // position it reads them.
+    let lying = image::imageops::rotate90(&gray);
+    for picture in [gray, lying] {
+        let (w, h) = (picture.width() as usize, picture.height() as usize);
+        for step in [1, 2, 3, 4, 6, 8] {
+            if w.min(h) / step < 21 {
+                break;
+            }
+            for invert in [false, true] {
+                let (tw, th, pixels) = thinned(w, h, w, picture.as_raw(), step, invert);
+                let turned = pixels.iter().rev().copied().collect();
+                for p in [pixels, turned] {
+                    let found = source(tw, th, p.clone()).and_then(|s| read(HybridBinarizer::new(s)));
+                    if let Some(t) = found.or_else(|| source(tw, th, p).and_then(|s| read(GlobalHistogramBinarizer::new(s)))) {
+                        return Ok(t);
+                    }
+                }
             }
         }
     }

@@ -248,30 +248,46 @@ fn typing_line_by_line() {
     assert_eq!((0..=12).map(|n| left(&l[..n])).collect::<Vec<_>>(), [6, 8, 7, 6, 5, 4, 3, 2, 1, 0, 2, 1, 0]);
 }
 
+/// A picture of a code, 5 pixels per module, with a round stain over about 7 % of it, beside
+/// the finder patterns.
+#[cfg(feature = "qr")]
+fn stained(text: &str) -> Vec<u8> {
+    let c = qr_code(text).unwrap();
+    let (n, px) = (c.width(), 5);
+    let colors = c.to_colors();
+    let side = ((n + 8) * px) as u32;
+    let (center, r) = (i64::from(side) * 6 / 10, i64::from(side) * 15 / 100);
+    let img = image::GrayImage::from_fn(side, side, |x, y| {
+        if (i64::from(x) - center).pow(2) + (i64::from(y) - center).pow(2) < r * r {
+            return image::Luma([90]);
+        }
+        let (x, y) = ((x as usize / px).wrapping_sub(4), (y as usize / px).wrapping_sub(4));
+        image::Luma([if x < n && y < n && colors[y * n + x] == qrcode::Color::Dark { 40 } else { 215 }])
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
 /// A photo of a sheet with a stain on the code still reads.
 #[cfg(feature = "qr")]
 #[test]
 fn stained_picture() {
     let (b, _) = make(&PaperOptions::default(), &store());
-    let c = qr_code(b.qr_texts()[0]).unwrap();
-    let (n, px) = (c.width(), 5);
-    let colors = c.to_colors();
-    let side = ((n + 8) * px) as u32;
-    let mut img = image::GrayImage::from_fn(side, side, |x, y| {
-        let (x, y) = ((x as usize / px).wrapping_sub(4), (y as usize / px).wrapping_sub(4));
-        image::Luma([if x < n && y < n && colors[y * n + x] == qrcode::Color::Dark { 40 } else { 215 }])
-    });
-    // A round stain over about 7 % of the code, beside the finder patterns.
-    let (cx, cy, r) = (i64::from(side) * 6 / 10, i64::from(side) * 6 / 10, i64::from(side) * 15 / 100);
-    for (x, y, p) in img.enumerate_pixels_mut() {
-        if (i64::from(x) - cx).pow(2) + (i64::from(y) - cy).pow(2) < r * r {
-            p.0[0] = 90;
-        }
-    }
-    let mut out = std::io::Cursor::new(Vec::new());
-    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
     let mut i = PaperInput::new();
-    i.add_file_bytes(out.get_ref()).unwrap();
+    i.add_file_bytes(&stained(b.qr_texts()[0])).unwrap();
     i.open(b.key().unwrap(), b"hunter2").unwrap();
     assert!(PaperInput::new().add_file_bytes(b"GIF89a").is_err());
+}
+
+/// Codes as big as on a sheet, always the same ones: the decoder misses some of them unless the
+/// picture is turned.
+#[cfg(feature = "qr")]
+#[test]
+fn every_code_reads_from_a_picture() {
+    for i in 0..12u32 {
+        let text: String = (0..13u32).map(|n| Hash::of(&[i.to_be_bytes(), n.to_be_bytes()].concat()).to_hex().to_uppercase()).collect();
+        assert_eq!(qr_code(&text).unwrap().width(), 121, "as on a sheet");
+        assert_eq!(crate::qr::decode_picture(&stained(&text)), Ok(text), "code {i}");
+    }
 }
