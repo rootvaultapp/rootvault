@@ -37,6 +37,14 @@ internal static class DateCheck
             var text = Dates.Show("2027-05-09", own);
             check(text == shown && Stored(text, own) == "2027-05-09", $"the user's own format {pattern}: {text}");
         }
+        // .NET fills in the current year, so this is about dates of this year.
+        var today = new DateOnly(DateTime.Today.Year, 1, 1);
+        foreach (var pattern in new[] { "dd.MM.", "yyyy", "MM.yyyy" })
+        {
+            var own = (CultureInfo)german.Clone();
+            own.DateTimeFormat.ShortDatePattern = pattern;
+            check(Dates.Show(today, own) == Dates.Store(today), $"a day of this year is whole as well with {pattern}");
+        }
         var old = (CultureInfo)german.Clone();
         old.DateTimeFormat.ShortDatePattern = "dd.MM.yy";
         check(Stored(Dates.Show("1935-05-01", old), old) == "1935-05-01", "a format with two digits for the year does not lose the century");

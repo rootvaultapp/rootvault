@@ -19,9 +19,12 @@ internal static partial class Dates
     public static string Show(DateOnly date, CultureInfo? culture = null)
     {
         culture ??= CultureInfo.CurrentCulture;
-        var text = Format(date.ToDateTime(TimeOnly.MinValue), Pattern(culture), culture, Iso);
+        var pattern = Pattern(culture);
+        var text = Format(date.ToDateTime(TimeOnly.MinValue), pattern, culture, Iso);
         // Never something that would be read back as another day, whatever pattern the user made up.
-        return Read(text, culture) == date ? text : date.ToString(Iso, CultureInfo.InvariantCulture);
+        // Without a year it would be read back right this year, and wrong in the next.
+        var whole = "dMy".All(letter => Parts(pattern).Any(p => p.Letter == letter));
+        return whole && Read(text, culture) == date ? text : date.ToString(Iso, CultureInfo.InvariantCulture);
     }
 
     public static string Store(DateOnly date) => date.ToString(Iso, CultureInfo.InvariantCulture);
